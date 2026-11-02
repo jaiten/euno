@@ -1,0 +1,59 @@
+# Euno
+
+A native iPhone voice journal for finding what you talked about and reflecting on how you felt. SwiftUI, iOS 17+, no server, accounts, API keys, or paid AI dependency.
+
+## MVP
+
+- Multi-select audio import from Files and a Voice Memos share extension.
+- Streaming SHA-256 duplicate detection and local audio copies.
+- Persistent processing queue, pause between chunks, restart recovery, per-note retries.
+- On-device English (US) transcription, split into 45-second chunks with timestamped playback.
+- Paste an existing Apple transcript to skip recognition.
+- Search across title, transcript, topics, reflection, and mood; filter by self-reported mood.
+- Editable titles, dates, topics, mood, and reflections. Audio/transcript export and individual deletion.
+- Apple Natural Language wording sentiment and frequent-noun topic suggestions.
+- Actual audio measurements: speaking pace, average RMS level, quiet-audio fraction. These are not emotion predictions.
+- All-time counts of mood labels and recurring topics.
+
+## Importing a large library
+
+Voice Memos → Edit → select recordings → Share → Save to Euno. Open Euno afterward to drain the shared inbox. If the extension does not appear, use More in the share sheet or save audio to Files, then use Euno's + button to multi-select it. Start with a small batch to validate the workflow on your phone, then use manageable batches for an 800-note library. Keep Euno foregrounded and plugged in while transcribing.
+
+There is no public API used here to enumerate Apple's private Voice Memos database or automatically extract its native transcripts. To reuse one, copy it from Voice Memos, paste it into Euno's transcript editor, and Save. Import dates come from file creation metadata and may be export dates; correct them manually.
+
+## Build from Windows
+
+SwiftUI cannot be compiled with Apple's iOS SDK on Windows. The included GitHub Actions workflow generates the project on a macOS runner and runs simulator builds and XCTest. Push this repository, open **Actions → iOS build and tests**, and inspect results. Download the generated project artifact if you use a hosted Mac later. CI builds are unsigned simulator builds, not installable iPhone apps.
+
+For TestFlight you still need an Apple Developer membership, signing certificates/profiles, an App Store Connect app, and a hosted macOS/Xcode build service. No signing credentials are included or requested by this project. Signed distribution is not configured yet.
+
+On a Mac or hosted Mac:
+
+```sh
+brew install xcodegen
+xcodegen generate
+open Euno.xcodeproj
+```
+
+Select your signing team. Change the app/extension bundle identifiers and `group.com.euno.app` in `project.yml` and `Shared/SharedInbox.swift` to identifiers registered to your team. Enable the same App Group for both targets. Run the Euno scheme on your phone. The generated Config plist/entitlement files are build inputs and should be kept with the generated project.
+
+## Privacy and interpretation
+
+Audio and metadata are stored in Application Support. The share extension stages imports in an App Group container. Files may be included in system backups. No cloud fallback exists: the app checks `supportsOnDeviceRecognition` and sets `requiresOnDeviceRecognition`. If speech support is unavailable, paste a transcript or retry after installing support. Permissions are requested when you start processing, not on launch.
+
+Wording sentiment is a lexical signal, not a diagnosis or a reliable mood reading. Voice emotion classification is not implemented. Mood is self-reported. Quiet audio uses a fixed −40 dBFS threshold and is affected by recording gain, background noise, and other speakers. Speaking rate includes silence. Topics are frequent noun suggestions rather than semantic summaries. No pitch extraction, speaker diarization, semantic vector search, background processing guarantee, automatic emotion inference, or clinical interpretation is claimed.
+
+## Validation
+
+XCTest covers multi-field search, metadata round trips, interrupted-queue recovery, corrupt-index preservation, and empty-text analysis. Build/test requires Xcode and has not been run from the Windows authoring environment. See `docs/DEVICE_CHECKLIST.md` for the real-device release gate.
+
+## Architecture
+
+`LibraryStore` owns the observable library and foreground queue. `AudioWorker` serializes file hashing, audio decoding, chunk preparation, and acoustic measurements off the main actor. `SpeechService` owns one recognition task with a timeout and one-shot continuation completion. `TextAnalysis` provides local NLP. The extension copies provider files inside their callback lifetime, atomically publishes them to the inbox, and leaves processing to the app.
+
+The JSON index uses atomic replacement. If decoding fails the app preserves the index and disables writes. The queue persists per recording; interrupted recordings restart from their first chunk. Search is a local all-term substring scan, appropriate for the initial hundreds-of-notes scope but not a semantic search engine.
+
+## Next release
+
+Validate on-device imports and speech throughput first. Then add chunk-level checkpoints, transcript import matching, a stronger local semantic topic model, date-range trends, full-library export, and an evaluated acoustic emotion model with explicit uncertainty and user correction. Keep personal audio off a backend by default.
+

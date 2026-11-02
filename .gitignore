@@ -1,0 +1,13 @@
+.DS_Store
+DerivedData/
+build/
+*.xcuserstate
+xcuserdata/
+Euno.xcodeproj/
+*.ipa
+*.p12
+*.mobileprovision
+.validation-packages/
+.delivery-tools/
+Euno-source.zip
+
