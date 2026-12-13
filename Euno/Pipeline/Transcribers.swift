@@ -101,13 +101,16 @@ final class HostedTranscriber: SegmentTranscriber {
     private struct APIError: Decodable { struct Body: Decodable { let message: String }; let error: Body }
 }
 
-/// The hosted API key lives in the Keychain (this device only), never in UserDefaults or the library index.
-enum HostedAPIKey {
-    private static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                               kSecAttrService as String: "Euno.HostedTranscription",
-                                               kSecAttrAccount as String: "api-key"]
+/// A secret kept in the Keychain (this device only), never in UserDefaults or the library index.
+struct KeychainSecret {
+    let service: String
+    var account = "api-key"
 
-    static func load() -> String? {
+    private var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    }
+
+    func load() -> String? {
         var item: CFTypeRef?
         var lookup = query
         lookup[kSecReturnData as String] = true
@@ -115,12 +118,20 @@ enum HostedAPIKey {
         return String(data: data, encoding: .utf8)
     }
 
-    @discardableResult static func save(_ key: String) -> Bool {
+    /// Saves `value`; an empty value deletes the secret.
+    @discardableResult func save(_ value: String) -> Bool {
         SecItemDelete(query as CFDictionary)
-        guard !key.isEmpty else { return true }
+        guard !value.isEmpty else { return true }
         var item = query
-        item[kSecValueData as String] = Data(key.utf8)
+        item[kSecValueData as String] = Data(value.utf8)
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
+}
+
+/// The hosted transcription API key.
+enum HostedAPIKey {
+    static let secret = KeychainSecret(service: "Euno.HostedTranscription")
+    static func load() -> String? { secret.load() }
+    @discardableResult static func save(_ key: String) -> Bool { secret.save(key) }
 }

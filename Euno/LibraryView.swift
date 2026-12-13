@@ -4,14 +4,11 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     @EnvironmentObject private var library: LibraryStore
     @State private var query = ""
-    @State private var mood: Mood = .unassigned
-    @State private var filterMood = false
     @State private var importer = false
     @State private var help = false
-    @State private var showInsights = false
     @State private var showSettings = false
     private var filtered: [VoiceNote] {
-        library.notes.filter { $0.matches(query) && (!filterMood || $0.mood == mood) }
+        library.notes.filter { $0.matches(query) }
             .sorted { $0.recordedAt > $1.recordedAt }
     }
     var body: some View {
@@ -39,15 +36,14 @@ struct LibraryView: View {
                 if let message = library.message {
                     Section {
                         Text(message).font(.callout)
-                        Button("Dismiss") { library.message = nil }
-                    }
-                }
-                Section {
-                    Toggle("Filter by my mood", isOn: $filterMood)
-                    if filterMood {
-                        Picker("Mood", selection: $mood) {
-                            ForEach(Mood.allCases) { Text($0.rawValue.capitalized).tag($0) }
+                        HStack {
+                            if let correction = library.lastCorrection {
+                                Button("Undo") { library.undoCorrection(correction); library.lastCorrection = nil }
+                            }
+                            Spacer()
+                            Button("Dismiss") { library.message = nil; library.lastCorrection = nil }
                         }
+                        .buttonStyle(.borderless)
                     }
                 }
                 Section("Your library") {
@@ -66,7 +62,6 @@ struct LibraryView: View {
                                     Text(note.recordedAt, style: .date)
                                     Text("· \(Int(note.duration / 60))m \(Int(note.duration) % 60)s")
                                     Spacer()
-                                    if note.mood != .unassigned { Text(note.mood.rawValue.capitalized) }
                                     Image(systemName: note.status == .ready ? "checkmark.circle" : note.status == .failed ? "exclamationmark.circle" : "clock")
                                 }.font(.caption).foregroundStyle(.secondary)
                             }.padding(.vertical, 6)
@@ -81,7 +76,6 @@ struct LibraryView: View {
                 ToolbarItem(placement: .topBarLeading) { Button { help = true } label: { Image(systemName: "questionmark.circle") }.accessibilityLabel("Import help and privacy") }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
-                    Button { showInsights = true } label: { Image(systemName: "chart.bar") }.accessibilityLabel("Reflections")
                     Button { importer = true } label: { Image(systemName: "plus") }.disabled(library.importing).accessibilityLabel("Import audio")
                 }
                 ToolbarItem(placement: .bottomBar) {
@@ -96,7 +90,6 @@ struct LibraryView: View {
                 }
             }
             .sheet(isPresented: $help) { HelpView() }
-            .sheet(isPresented: $showInsights) { InsightsView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
         }
     }
@@ -114,13 +107,20 @@ struct HelpView: View {
                 Section("Existing Apple transcripts") {
                     Text("Euno cannot read the private Voice Memos library or fetch its transcripts automatically. Copy a transcript from Voice Memos and paste it into a note to skip transcription.")
                 }
+                Section("Not a therapist") {
+                    Text("Euno helps you notice patterns in your own words. It is not therapy, diagnosis or medical care and can't respond to emergencies. If you mention self-harm, Euno shows crisis lines (call or text 988 in Canada and the US) and your safety plan.")
+                }
+                Section("Recording other people") {
+                    Text("Therapy sessions and meetings involve other people. Only record with everyone's permission and where the law allows. Euno asks you to confirm consent before it analyzes those recordings, and never sends them to a hosted model.")
+                }
                 Section("Your data") {
                     Text("Audio, transcripts, and tags are stored in the app on this device. By default speech is recognized on device by Apple Speech or the optional Whisper model; there is no automatic cloud fallback or analytics SDK. System device backups may include app data.")
                     Text("A hosted Whisper API can be chosen in Settings. Only then, and only after you allow it, are speech segments uploaded to the service you enter.")
                     Text("English transcription is currently supported. Playback, manual transcripts, and mood labels work even if speech recognition is unavailable.")
                 }
                 Section("Understanding the signals") {
-                    Text("Topics are frequent nouns from the transcript. Sentiment describes wording, not your mental state. Pace, pauses, loudness and pitch are acoustic measurements affected by your microphone and surroundings. Euno does not infer emotional tone from voice. Mood labels are yours to choose.")
+                    Text("Your 1–5 check-ins are what Euno uses for mood. Pace, pauses, loudness and pitch are acoustic measurements affected by your microphone and surroundings; they are shown only as supporting detail, and Euno never infers feelings from your voice alone.")
+                    Text("Topics, people, events, feelings and commitments are found in each transcript by the model you choose in Settings: built-in rules or Apple's on-device model by default, or Claude only if you turn it on. Every quote is checked against your transcript before it is kept.")
                     Text("The date initially comes from the imported file, which may be the export date. You can correct it in the note.")
                 }
             }.navigationTitle("About Euno").toolbar { Button("Done") { dismiss() } }

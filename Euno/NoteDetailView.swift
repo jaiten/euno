@@ -25,13 +25,16 @@ struct NoteDetailView: View {
     @StateObject private var player = AudioPlayer()
     @State private var draft: VoiceNote?
     @State private var transcript = ""
-    @State private var topics = ""
     @State private var deleting = false
     @State private var report: VoiceAnalysisReport?
+    @State private var detail: EntryDetail?
     var body: some View {
         Group {
             if let note = library.notes.first(where: { $0.id == id }) {
                 Form {
+                    if detail?.entry.safetyFlag == true {
+                        Section { SupportCard(compact: true) }
+                    }
                     Section("Recording") {
                         TextField("Title", text: binding(\.title, fallback: note.title))
                         DatePicker("Recorded", selection: binding(\.recordedAt, fallback: note.recordedAt), displayedComponents: [.date, .hourAndMinute])
@@ -50,18 +53,18 @@ struct NoteDetailView: View {
                         }
                         if let error = player.error { Text(error).foregroundStyle(.red) }
                     }
-                    Section("How did you feel?") {
-                        Picker("My mood", selection: binding(\.mood, fallback: note.mood)) {
-                            ForEach(Mood.allCases) { Text($0.rawValue.capitalized).tag($0) }
-                        }
-                        TextField("Add your reflection", text: binding(\.reflection, fallback: note.reflection), axis: .vertical)
-                        Text("Your mood is self-reported. Text sentiment and voice measurements cannot determine your feelings.").font(.caption).foregroundStyle(.secondary)
+                    if let detail {
+                        EntryJournalSections(detail: detail) { player.play(library.audioURL(note), at: $0) }
                     }
-                    Section("Topics") { TextField("Separate topics with commas", text: $topics) }
-                    Section("Transcript") {
-                        TextEditor(text: $transcript).frame(minHeight: 220)
-                        Text("Paste an existing transcript to skip speech recognition. Editing text removes word-level playback timestamps.").font(.caption).foregroundStyle(.secondary)
+                    Section {
+                        DisclosureGroup("Edit transcript") {
+                            TextEditor(text: $transcript).frame(minHeight: 220)
+                            Text("Paste an existing transcript to skip speech recognition. Editing text removes per-segment timestamps; to fix a misheard name or word everywhere, use Fix name or Fix a word instead.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         ShareLink(item: note.transcript) { Label("Export transcript", systemImage: "square.and.arrow.up") }
+                    } header: {
+                        Text("Transcript")
                     }
                     if let report {
                         PaceSection(report: report, reportURL: library.reportURL(id)) { player.play(library.audioURL(note), at: $0) }
@@ -71,12 +74,6 @@ struct NoteDetailView: View {
                             LabeledContent("Pauses", value: "\(Int(features.pauseFraction * 100))%")
                             LabeledContent("Average level", value: String(format: "%.1f dBFS", features.rmsDB))
                             Text("Process this note again for pace over time, pitch and loudness per segment.").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    if let sentiment = note.sentiment {
-                        Section("Wording sentiment") {
-                            Text(sentiment > 0.2 ? "More positive wording" : sentiment < -0.2 ? "More negative wording" : "Mixed or neutral wording")
-                            Text("Apple Natural Language score: \(sentiment, specifier: "%.2f") (−1 to +1). This is not a mood diagnosis.").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     if report == nil, !note.segments.isEmpty {
@@ -94,9 +91,20 @@ struct NoteDetailView: View {
                 }
                 .disabled(note.status == .processing)
                 .navigationTitle(note.title).navigationBarTitleDisplayMode(.inline)
-                .toolbar { Button("Save") { save(note) }.disabled(note.status == .processing) }
-                .onAppear { draft = note; transcript = note.transcript; topics = note.topics.joined(separator: ", "); report = library.report(id) }
+                .toolbar {
+                    if let entry = detail?.entry {
+                        Button {
+                            try? library.journal?.setPinned(id, !entry.pinned)
+                            library.journalRevision += 1
+                        } label: { Image(systemName: entry.pinned ? "pin.fill" : "pin") }
+                        .accessibilityLabel(entry.pinned ? "Unpin" : "Pin")
+                    }
+                    Button("Save") { save(note) }.disabled(note.status == .processing)
+                }
+                .onAppear { draft = note; transcript = note.transcript; report = library.report(id) }
                 .onChange(of: note.status) { _, _ in report = library.report(id) }
+                .onChange(of: note.transcript) { _, text in transcript = text; report = library.report(id) }
+                .task(id: library.journalRevision) { detail = try? library.journal?.detail(id) }
                 .confirmationDialog("Delete this audio and its transcript from Euno?", isPresented: $deleting, titleVisibility: .visible) {
                     Button("Delete", role: .destructive) { player.stop(); library.delete(id); dismiss() }
                 }
@@ -114,9 +122,8 @@ struct NoteDetailView: View {
             value.features = nil
             value.status = transcript.isEmpty ? .queued : .ready
             value.error = nil
-            if topics == current.topics.joined(separator: ", ") { topics = TextAnalysis.topics(transcript).joined(separator: ", ") }
+            value.topics = TextAnalysis.topics(transcript)
         }
-        value.topics = topics.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         library.update(value); draft = value
         report = library.report(id)
         library.message = "Saved \(value.title)."
@@ -195,5 +202,154 @@ struct PaceSection: View {
         if let lufs = segment.loudness.lufs { parts.append(String(format: "%.0f LUFS", lufs)) }
         if let pitch = segment.pitch { parts.append("\(Int(pitch.medianHz)) Hz") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// What Euno found in a note: the check-in, people (with name fixes), topics, feelings, commitments and events.
+struct EntryJournalSections: View {
+    @EnvironmentObject private var library: LibraryStore
+    let detail: EntryDetail
+    let play: (Double) -> Void
+    @State private var score: Int?
+    @State private var fixing: NameFix?
+    @State private var fixingWord = false
+    @State private var pendingKind: EntryKind?
+
+    struct NameFix: Identifiable {
+        var wrong: String
+        var right: String
+        var id: String { wrong }
+    }
+
+    private var entry: JournalEntry { detail.entry }
+
+    var body: some View {
+        Section {
+            if detail.checkIns.isEmpty {
+                MoodPicker(score: Binding(get: { score }, set: { value in
+                    score = value
+                    if let value { library.checkIn(score: value, note: nil, entryID: entry.id) }
+                }))
+                .listRowInsets(EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10))
+            }
+            ForEach(detail.checkIns) { checkIn in
+                HStack {
+                    MoodBadge(score: Double(checkIn.score)).font(.title3)
+                    Text(MoodScale.label(checkIn.score))
+                    if let note = checkIn.note { Text("· \(note)").foregroundStyle(.secondary) }
+                    Spacer()
+                    Text(checkIn.at, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("How did you feel?")
+        } footer: {
+            Text("Your check-in is the mood signal. Voice measurements below are only supporting detail.")
+        }
+
+        Section {
+            if let summary = entry.summary { Text(summary) }
+            if !detail.people.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("People").font(.caption).foregroundStyle(.secondary)
+                    FlowLayout {
+                        ForEach(detail.people) { mention in
+                            Menu {
+                                if let suggestion = mention.suggestion {
+                                    Button("Change to \(suggestion.name)") { fixing = NameFix(wrong: mention.person.name, right: suggestion.name) }
+                                }
+                                Button("Fix name or spelling…") { fixing = NameFix(wrong: mention.person.name, right: "") }
+                            } label: {
+                                Chip(text: mention.person.name, systemImage: mention.suggestion == nil ? "person.fill" : "questionmark.circle.fill",
+                                     tint: mention.suggestion == nil ? .accentColor : .orange)
+                            }
+                        }
+                    }
+                    if let unsure = detail.people.first(where: { $0.suggestion != nil }), let suggestion = unsure.suggestion {
+                        Button("Did you mean \(suggestion.name) instead of \(unsure.person.name)?") {
+                            fixing = NameFix(wrong: unsure.person.name, right: suggestion.name)
+                        }
+                        .font(.footnote)
+                    }
+                }
+            }
+            if !detail.topics.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Topics").font(.caption).foregroundStyle(.secondary)
+                    FlowLayout { ForEach(detail.topics, id: \.self) { Chip(text: $0, systemImage: "tag.fill", tint: .secondary) } }
+                }
+            }
+            ForEach(Array(detail.emotions.enumerated()), id: \.offset) { _, emotion in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text(emotion.emotion.capitalized).font(.subheadline.weight(.medium))
+                        Text(String(repeating: "●", count: emotion.intensity) + String(repeating: "○", count: 5 - emotion.intensity))
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    if let quote = emotion.quote { Text("“\(quote)”").font(.subheadline).italic().foregroundStyle(.secondary) }
+                }
+            }
+            ForEach(detail.commitments) { commitment in
+                Button {
+                    try? library.journal?.setCommitment(commitment.id, status: commitment.status == .done ? .open : .done)
+                    library.journalRevision += 1
+                } label: {
+                    Label(commitment.text, systemImage: commitment.status == .done ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(.primary)
+                }
+            }
+            ForEach(Array(detail.events.enumerated()), id: \.offset) { _, event in
+                Label(event.occurredOn.map { "\(event.description) · \(DayKey.display($0, style: .dateTime.day().month(.abbreviated)))" } ?? event.description,
+                      systemImage: "calendar")
+                    .font(.subheadline)
+            }
+            if entry.extractionStatus == .pending, entry.kind.needsConsent, entry.consentConfirmedAt == nil {
+                Text("Confirm consent below to analyze this recording.").font(.footnote).foregroundStyle(.secondary)
+            } else if entry.extractionStatus == .pending {
+                HStack { ProgressView(); Text("Reading this note…").foregroundStyle(.secondary) }
+            } else if entry.extractionStatus == .failed {
+                Text("Couldn't read this note. Try again, or switch the model in Settings.").font(.footnote).foregroundStyle(.red)
+            }
+            HStack {
+                Button { fixingWord = true } label: { Label("Fix a word", systemImage: "character.cursor.ibeam") }
+                Spacer()
+                Button { library.reextract(entry.id) } label: { Label("Read again", systemImage: "arrow.clockwise") }
+            }
+            .buttonStyle(.borderless)
+        } header: {
+            Text("In this note")
+        } footer: {
+            if let model = entry.extractionModel { Text("Found by \(model). Quotes are checked against your transcript.") }
+        }
+
+        Section {
+            Picker("Kind", selection: Binding(get: { entry.kind }, set: { kind in
+                if kind.needsConsent { pendingKind = kind } else { setKind(kind, consent: false) }
+            })) {
+                ForEach(EntryKind.allCases) { Text($0.title).tag($0) }
+            }
+            .alert("Did everyone agree to be recorded?", isPresented: Binding(get: { pendingKind != nil }, set: { if !$0 { pendingKind = nil } })) {
+                Button("Yes, everyone agreed") { if let kind = pendingKind { setKind(kind, consent: true) }; pendingKind = nil }
+                Button("Not yet", role: .cancel) { if let kind = pendingKind { setKind(kind, consent: false) }; pendingKind = nil }
+            } message: {
+                Text("Only record other people with their permission and where the law allows. Euno won't analyze this recording until you confirm.")
+            }
+            .sheet(item: $fixing) { fix in CorrectionSheet(kind: .name, wrong: fix.wrong, right: fix.right, entryID: entry.id) }
+            .sheet(isPresented: $fixingWord) { CorrectionSheet(kind: .word, entryID: entry.id) }
+            if entry.kind.needsConsent {
+                Label(entry.consentConfirmedAt == nil ? "Consent not confirmed" : "Everyone agreed to be recorded",
+                      systemImage: entry.consentConfirmedAt == nil ? "exclamationmark.circle" : "checkmark.shield")
+                    .foregroundStyle(entry.consentConfirmedAt == nil ? Color.orange : Color.secondary)
+                if entry.consentConfirmedAt == nil { Button("Confirm consent") { pendingKind = entry.kind } }
+            }
+        } footer: {
+            Text("Therapy sessions and meetings stay on this phone: they are never sent to a hosted model.")
+        }
+    }
+
+    private func setKind(_ kind: EntryKind, consent: Bool) {
+        try? library.journal?.setKind(entry.id, kind, consentConfirmed: consent)
+        library.journalRevision += 1
+        if consent { Task { await library.extractPending() } }
     }
 }

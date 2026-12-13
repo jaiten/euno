@@ -117,18 +117,21 @@ final class WhisperModelStore: ObservableObject {
     }
 
     /// Reports bytes received through the task's Progress, leaving the downloaded file to the async API.
-    private final class ProgressDelegate: NSObject, URLSessionTaskDelegate {
+    /// `@unchecked Sendable`: the observation is set once, from URLSession's delegate queue, and only read by deinit.
+    private final class ProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         let onProgress: (Int64) -> Void
+        private let lock = NSLock()
         private var observation: NSKeyValueObservation?
         init(_ onProgress: @escaping (Int64) -> Void) { self.onProgress = onProgress }
         func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
             var reported: Int64 = 0
-            observation = task.progress.observe(\.completedUnitCount) { [onProgress] progress, _ in
+            let observation = task.progress.observe(\.completedUnitCount) { [onProgress] progress, _ in
                 // Throttle to about one UI update per megabyte.
                 guard progress.completedUnitCount - reported >= 1_048_576 else { return }
                 reported = progress.completedUnitCount
                 onProgress(reported)
             }
+            lock.withLock { self.observation = observation }
         }
     }
 }

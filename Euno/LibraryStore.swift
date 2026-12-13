@@ -10,10 +10,19 @@ final class LibraryStore: ObservableObject {
     @Published var processing = false
     @Published var progress = ""
     @Published var paused = false
+    /// Bumped whenever the journal database changes, so journal views reload.
+    @Published var journalRevision = 0
+    /// A note that just finished processing and has no mood check-in yet.
+    @Published var checkInPrompt: UUID?
+    @Published var extracting = false
+    /// The most recent correction, offered for one-tap undo.
+    @Published var lastCorrection: Int64?
     let root: URL
     let audioDirectory: URL
     let reportDirectory: URL
     let whisperModel: WhisperModelStore
+    /// Entries, people, topics, mood check-ins and corrections (journal.sqlite). Nil if it could not be opened.
+    var journal: JournalStore?
     private let speech = SpeechService()
     private var canSave = true
 
@@ -31,6 +40,7 @@ final class LibraryStore: ObservableObject {
                 for i in notes.indices where notes[i].status == .processing { notes[i].status = .queued }
             }
         } catch { canSave = false; message = "Library could not be opened: \(error.localizedDescription). Existing data has been preserved." }
+        openJournal()
     }
     @discardableResult func save() -> Bool {
         guard canSave else { return false }
@@ -120,10 +130,13 @@ final class LibraryStore: ObservableObject {
                 notes[index].sentiment = TextAnalysis.sentiment(text)
                 notes[index].features = VoiceFeatures(report)
                 notes[index].status = .ready
+                ingest(notes[index], report: report)
+                if checkInPrompt == nil, (try? journal?.checkIns(entryID: id).isEmpty) ?? false { checkInPrompt = id }
             } catch is CancellationError { notes[index].status = .queued }
             catch { notes[index].status = .failed; notes[index].error = error.localizedDescription }
             guard save() else { paused = true; return }
         }
+        await extractPending()
     }
 
     /// Builds the recognizer chosen in Settings, failing with a readable reason when it cannot run.
@@ -164,6 +177,8 @@ final class LibraryStore: ObservableObject {
         // A hand-edited transcript no longer matches the report's per-segment text and pace.
         if note.transcript != notes[i].transcript { removeReport(note.id) }
         notes[i] = note; save()
+        ingest(note, report: report(note.id))
+        Task { await extractPending() }
     }
     func delete(_ id: UUID) {
         guard canSave, !processing, let note = notes.first(where: { $0.id == id }) else { return }
@@ -173,6 +188,8 @@ final class LibraryStore: ObservableObject {
             try JSONEncoder().encode(notes).write(to: root.appendingPathComponent("library.json"), options: .atomic)
             try FileManager.default.removeItem(at: audioURL(note))
             removeReport(id)
+            try journal?.deleteEntry(id)
+            journalRevision += 1
         } catch { notes = previous; save(); message = error.localizedDescription }
     }
 }

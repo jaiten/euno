@@ -9,6 +9,10 @@ struct SettingsView: View {
     @AppStorage(HostedTranscriber.Configuration.consentKey) private var consent = false
     @State private var apiKey = ""
     @State private var keySaved = HostedAPIKey.load() != nil
+    @AppStorage(ReflectionBackend.storageKey) private var reflection = ReflectionBackend.current.rawValue
+    @AppStorage(ClaudeSettings.consentKey) private var claudeConsent = false
+    @State private var claudeKey = ""
+    @State private var claudeKeySaved = ClaudeSettings.key.load() != nil
 
     var body: some View {
         NavigationStack {
@@ -27,6 +31,45 @@ struct SettingsView: View {
                 .disabled(library.processing)
 
                 WhisperModelSection(store: library.whisperModel)
+
+                Section {
+                    Picker("Reading notes", selection: $reflection) {
+                        ForEach(ReflectionBackend.allCases) { backend in
+                            Text(backend.title).tag(backend.rawValue)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                    if reflection == ReflectionBackend.appleOnDevice.rawValue, !AppleOnDeviceModel.isAvailable {
+                        Text("Apple Intelligence isn't available on this phone, so the built-in rules are used.").font(.footnote).foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text("Finding topics, people and feelings")
+                } footer: {
+                    Text("Used to catalog each note and to answer questions in Ask. Built-in rules and Apple's model run entirely on this phone. Mood always comes from your check-ins.")
+                }
+
+                if reflection == ReflectionBackend.claude.rawValue {
+                    Section {
+                        Toggle("Allow sending journal text to Anthropic", isOn: $claudeConsent)
+                        SecureField(claudeKeySaved ? "API key saved · enter to replace" : "Anthropic API key", text: $claudeKey)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        HStack {
+                            Button("Save key") { claudeKeySaved = ClaudeSettings.key.save(claudeKey) && !claudeKey.isEmpty; claudeKey = "" }
+                                .disabled(claudeKey.isEmpty)
+                            Spacer()
+                            Button("Remove key", role: .destructive) { ClaudeSettings.key.save(""); claudeKeySaved = false }
+                                .disabled(!claudeKeySaved)
+                        }.buttonStyle(.borderless)
+                        if !claudeConsent || !claudeKeySaved {
+                            Text("Until both are set, Euno uses the built-in rules.").font(.footnote).foregroundStyle(.secondary)
+                        }
+                    } header: {
+                        Text("Claude (optional)")
+                    } footer: {
+                        Text("Off by default. When on, journal transcripts and the excerpts behind your questions are sent to Anthropic's API under your own key (model \(ClaudeLanguageModel.defaultModel)). Therapy and meeting recordings are never sent. For the strongest privacy use a key from an organization with zero data retention. The key is kept in this device's Keychain.")
+                    }
+                }
 
                 Section {
                     Toggle("Allow uploading speech segments", isOn: $consent)

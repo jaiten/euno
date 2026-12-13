@@ -14,7 +14,7 @@ enum TextAnalysis {
         var counts: [String: Int] = [:]
         tagger.enumerateTags(in: text.startIndex..<text.endIndex, unit: .word, scheme: .lexicalClass,
                             options: [.omitPunctuation, .omitWhitespace]) { tag, range in
-            if tag == .noun || tag == .personalName || tag == .placeName {
+            if tag == .noun || tag == .placeName { // names belong to People, not topics
                 let word = (tagger.tag(at: range.lowerBound, unit: .word, scheme: .lemma).0?.rawValue ?? String(text[range])).lowercased()
                 if word.count > 2 { counts[word, default: 0] += 1 }
             }

@@ -1,19 +1,30 @@
 # Euno
 
-A native iPhone voice journal for finding what you talked about and reflecting on how you felt. SwiftUI, iOS 17+, no server, accounts, or paid AI dependency by default (an optional hosted transcription API can be enabled in Settings).
+A private voice journal for iPhone (SwiftUI, iOS 17+). Record or import voice notes; Euno transcribes them, measures how you spoke, catalogs who and what you talked about, tracks your mood from quick 1–5 check-ins, and lets you search and ask questions about your own words, with dates. Product spec: [docs/SPEC.md](docs/SPEC.md).
 
-## MVP
+## Private by default
 
-- Multi-select audio import from Files and a Voice Memos share extension.
-- Streaming SHA-256 duplicate detection and local audio copies.
-- Persistent processing queue, pause between chunks, restart recovery, per-note retries.
-- Voice-note pipeline: silence trimmed, audio split at pauses, each segment transcribed by Apple Speech (on device), Whisper small.en via sherpa-onnx (on device), or an opt-in hosted Whisper API. Timestamped transcript JSON per note.
-- Paste an existing Apple transcript to skip recognition.
-- Search across title, transcript, topics, reflection, and mood; filter by self-reported mood.
-- Editable titles, dates, topics, mood, and reflections. Audio/transcript export and individual deletion.
-- Apple Natural Language wording sentiment and frequent-noun topic suggestions.
-- Per-segment delivery measurements: words per minute, articulation rate, pauses, share of time speaking, loudness (LUFS, RMS, peak) and pitch (median, range), plus a pace-over-time summary and chart. These are not emotion predictions.
-- All-time counts of mood labels and recurring topics.
+- **Everything stays on the phone.** Audio, transcripts, reports and the journal database (`journal.sqlite`, file-protected, `secure_delete` on) live in the app's Application Support folder. No account, no server, no analytics.
+- **On-device by default.** Transcription uses Apple Speech or Whisper small.en (sherpa-onnx). Cataloging and answers use built-in rules or Apple's on-device model (iOS 26 with Apple Intelligence).
+- **Hosted services are opt-in, per feature.** A hosted Whisper API or Claude (Anthropic API, `claude-opus-5-5`) runs only after you choose it, allow it, and add your own key, which is stored in the Keychain. Claude requests enable Anthropic's server-side model fallback so a refused request can be retried by another model. For no retention, use a key from an organization with zero data retention. Therapy and meeting recordings are never sent to a hosted model.
+- **Full delete.** More → Delete everything removes recordings, transcripts, reports, the journal, check-ins, corrections, saved keys and reminders. More → Export saves the whole journal as JSON.
+- **Consent.** Therapy and meeting recordings stay unanalyzed until you confirm everyone agreed to be recorded.
+- **Safety.** If a note or question mentions self-harm, Euno shows crisis lines (call or text 988 in Canada and the US, or 911) and your own safety plan first. Euno is not a therapist and does not diagnose.
+
+## What it does
+
+- **Notes:** import from Files or the Voice Memos share sheet; a persistent processing queue.
+- **Voice pipeline:** silence trimmed, audio split at pauses, per-segment words per minute, pauses, share of time speaking, loudness and pitch, a pace-over-time summary, and a timestamped transcript JSON per note (details below).
+- **Catalog:** each transcript is read for topics, people, events, emotions (with intensity) and commitments. Every quote must appear in the transcript, or it is dropped. No mood score comes from the model or the voice.
+- **Mood:** 1–5 check-ins (prompted after a note is processed) charted by day, week or month with honest gaps; your best stretches, with the people, topics, events and quotes that came up more than usual. Voice measurements appear only as supporting detail.
+- **Timeline and search:** entries by day; full-text search (SQLite FTS5) with date presets, plain-language ranges ("last month", "in March", "2025-01-01 to 2025-02-15"), and people, topic, mood and pinned filters. Results jump to the moment in the recording.
+- **Ask:** questions about your entries, answered with your own words and cited dates. Citations are checked against the excerpts, and any unknown date is flagged. It works offline with a built-in summary.
+- **Corrections:** tap a name to fix it ("Did you mean Katherine?"), choose the spelling, and apply it to just this note or everywhere. Optionally remember it for new notes. Undo from More → Corrections. Words can be fixed the same way.
+- **Quality of life:** pin notes, commitments list (done / let go), "On this day", daily reminder, people with aliases and relationships, re-read a note with another model.
+
+## Tests
+
+`Tests/JournalTests.swift` (schema, cascade delete, FTS search, mood series, happiest periods, corrections and undo, extraction validation, assistant citations, date parsing, Claude request shape) and `Tests/VoiceAnalysisTests.swift` use only invented transcripts and synthetic audio; no real recordings. CI runs them on an iOS simulator. The journal and pipeline code also builds and passes on Linux with Swift 6.0.3.
 
 ## Importing a large library
 
@@ -93,7 +104,7 @@ The sherpa-onnx xcframeworks (v1.12.20, with onnxruntime) are not committed. `sc
 
 Audio and metadata are stored in Application Support. The share extension stages imports in an App Group container. Files may be included in system backups. No cloud fallback exists: the app checks `supportsOnDeviceRecognition` and sets `requiresOnDeviceRecognition`. If speech support is unavailable, paste a transcript or retry after installing support. Permissions are requested when you start processing, not on launch.
 
-Wording sentiment is a lexical signal, not a diagnosis or a reliable mood reading. Voice emotion classification is not implemented. Mood is self-reported. Speech detection is energy-based: steady loud noise (fans, traffic) can count as speech, other speakers are not separated, and recording gain shifts loudness. Words per minute includes pauses within a segment; articulation rate excludes them. Pitch is a single-voice estimate that can jump an octave on creaky or breathy voice. Topics are frequent noun suggestions rather than semantic summaries. No speaker diarization, semantic vector search, background processing guarantee, automatic emotion inference, or clinical interpretation is claimed.
+Mood is self-reported through check-ins. Voice emotion classification is not implemented. Speech detection is energy-based: steady loud noise (fans, traffic) can count as speech, other speakers are not separated, and recording gain shifts loudness. Words per minute includes pauses within a segment; articulation rate excludes them. Pitch is a single-voice estimate that can jump an octave on creaky or breathy voice. Built-in extraction is rule-based and conservative; model extraction is validated against the transcript. No speaker diarization, semantic vector search, background processing guarantee, automatic emotion inference, or clinical interpretation is claimed.
 
 ## Validation
 
@@ -103,9 +114,9 @@ XCTest covers multi-field search, metadata round trips, interrupted-queue recove
 
 `LibraryStore` owns the observable library and foreground queue. `AudioWorker` serializes file hashing, audio decoding, and the acoustic pipeline off the main actor. Recognizers conform to `SegmentTranscriber`; `WhisperTranscriber` runs sherpa-onnx decoding on its own actor. `SpeechService` owns one recognition task with a timeout and one-shot continuation completion. `TextAnalysis` provides local NLP. The extension copies provider files inside their callback lifetime, atomically publishes them to the inbox, and leaves processing to the app.
 
-The JSON index uses atomic replacement. If decoding fails the app preserves the index and disables writes. The queue persists per recording; interrupted recordings restart from their first segment. Search is a local all-term substring scan, appropriate for the initial hundreds-of-notes scope but not a semantic search engine.
+The JSON index uses atomic replacement. If decoding fails the app preserves the index and disables writes. The queue persists per recording; interrupted recordings restart from their first segment. The journal (`Euno/Journal/`) is a SQLite database: `JournalStore` (schema, entries, check-ins, people, extraction results), `JournalStore+Corrections` (snapshot-based corrections with undo), `Insights` (timeline, mood series, happiest periods, FTS search, date-range parsing), `Extraction` and `LanguageModels` (validated extraction; rules, Apple on-device, or Claude) and `Assistant` (retrieval plus cited answers).
 
 ## Next release
 
-Validate on-device imports and speech throughput first. Then add chunk-level checkpoints, transcript import matching, a stronger local semantic topic model, date-range trends, full-library export, and an evaluated acoustic emotion model with explicit uncertainty and user correction. Keep personal audio off a backend by default.
+Validate on-device imports and speech throughput first. Then add in-app recording, chunk-level checkpoints, transcript import matching, semantic search, and therapy/meeting speaker separation. Keep personal audio off a backend by default.
 
