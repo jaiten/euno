@@ -6,6 +6,9 @@ options:
 settings:
   base:
     SWIFT_VERSION: '5.0'
+    MARKETING_VERSION: '1.0'
+    CURRENT_PROJECT_VERSION: '1'
+    VERSIONING_SYSTEM: apple-generic
     TARGETED_DEVICE_FAMILY: '1,2'
     CODE_SIGN_STYLE: Automatic
 targets:
@@ -17,6 +20,9 @@ targets:
       path: Config/App-Info.plist
       properties:
         CFBundleDisplayName: Euno
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
         NSSpeechRecognitionUsageDescription: Euno transcribes imported recordings on your device so you can search your thoughts.
         UIApplicationSceneManifest:
@@ -30,6 +36,8 @@ targets:
         # sherpa-onnx (on-device Whisper): run scripts/fetch-sherpa-onnx.sh before generating.
         SWIFT_INCLUDE_PATHS: $(PROJECT_DIR)/Vendor/SherpaOnnxC
         OTHER_LDFLAGS: [$(inherited), -lc++]
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     dependencies:
       - target: EunoShare
       - framework: Vendor/sherpa-onnx/build-ios-no-tts/sherpa-onnx.xcframework
@@ -50,6 +58,8 @@ targets:
       path: Config/Share-Info.plist
       properties:
         CFBundleDisplayName: Save to Euno
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController

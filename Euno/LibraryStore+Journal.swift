@@ -102,7 +102,7 @@ extension LibraryStore {
     /// Reads an entry again, for example after switching to a better model.
     func reextract(_ id: UUID) {
         guard let journal, let entry = try? journal.entry(id) else { return }
-        try? journal.db.run("UPDATE entries SET extraction_status = 'pending' WHERE id = ?", [.text(entry.id.uuidString)])
+        _ = try? journal.db.run("UPDATE entries SET extraction_status = 'pending' WHERE id = ?", [.text(entry.id.uuidString)])
         journalRevision += 1
         Task { await extractPending() }
     }

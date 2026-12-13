@@ -1,0 +1,39 @@
+# TestFlight builds on Codemagic. Not active until the app is added in Codemagic and the
+# one-time Apple setup in docs/TESTFLIGHT.md is done. No secrets live in this file.
+workflows:
+  testflight:
+    name: TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      # The name of the App Store Connect API key under Codemagic → Team integrations.
+      app_store_connect: Euno App Store Connect
+    environment:
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        # Profiles for the app and for the share extension (com.euno.Euno.Share) are fetched.
+        bundle_identifier: com.euno.Euno
+    triggering:
+      events: [push]
+      branch_patterns:
+        - pattern: main
+    scripts:
+      - name: Tools and frameworks
+        script: |
+          brew install xcodegen
+          ./scripts/fetch-sherpa-onnx.sh
+      - name: Generate project
+        script: xcodegen generate
+      - name: Signing profiles
+        script: xcode-project use-profiles
+      - name: Build number
+        script: agvtool new-version -all "$BUILD_NUMBER"
+      - name: Build IPA
+        script: xcode-project build-ipa --project Euno.xcodeproj --scheme Euno
+    artifacts:
+      - build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true

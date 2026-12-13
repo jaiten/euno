@@ -36,7 +36,7 @@ There is no public API used here to enumerate Apple's private Voice Memos databa
 
 SwiftUI cannot be compiled with Apple's iOS SDK on Windows. The included GitHub Actions workflow generates the project on a macOS runner and runs simulator builds and XCTest. Push this repository, open **Actions → iOS build and tests**, and inspect results. Download the generated project artifact if you use a hosted Mac later. CI builds are unsigned simulator builds, not installable iPhone apps.
 
-For TestFlight you still need an Apple Developer membership, signing certificates/profiles, an App Store Connect app, and a hosted macOS/Xcode build service. No signing credentials are included or requested by this project. Signed distribution is not configured yet.
+For TestFlight, `codemagic.yaml` builds and uploads a signed build once the app record, bundle IDs and Codemagic app exist; see [docs/TESTFLIGHT.md](docs/TESTFLIGHT.md). No signing credentials are stored in this repository.
 
 On a Mac or hosted Mac:
 
