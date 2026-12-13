@@ -25,8 +25,19 @@ targets:
       path: Config/App.entitlements
       properties:
         com.apple.security.application-groups: [group.com.euno.app]
+    settings:
+      base:
+        # sherpa-onnx (on-device Whisper): run scripts/fetch-sherpa-onnx.sh before generating.
+        SWIFT_INCLUDE_PATHS: $(PROJECT_DIR)/Vendor/SherpaOnnxC
+        OTHER_LDFLAGS: [$(inherited), -lc++]
     dependencies:
       - target: EunoShare
+      - framework: Vendor/sherpa-onnx/build-ios-no-tts/sherpa-onnx.xcframework
+        embed: false
+      - framework: Vendor/sherpa-onnx/build-ios-no-tts/ios-onnxruntime/1.17.1/onnxruntime.xcframework
+        embed: false
+      # onnxruntime's static library references its CoreML execution provider.
+      - sdk: CoreML.framework
   EunoShare:
     type: app-extension
     platform: iOS
@@ -56,6 +67,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_INCLUDE_PATHS: $(PROJECT_DIR)/Vendor/SherpaOnnxC
     sources: [Tests]
     dependencies:
       - target: Euno

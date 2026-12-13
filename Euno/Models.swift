@@ -8,15 +8,18 @@ enum Mood: String, CaseIterable, Codable, Identifiable {
 struct TranscriptSegment: Codable, Identifiable {
     var id = UUID()
     var start: Double
+    /// End of the segment's speech; nil for older word-level segments and pasted transcripts.
+    var end: Double?
     var text: String
 }
+/// Headline numbers kept in the library index for lists and search; the full per-segment report is in `Reports/<id>.json`.
 struct VoiceFeatures: Codable {
     var rmsDB: Double
     var pauseFraction: Double
     var wordsPerMinute: Double
     var description: String {
         let pace = wordsPerMinute < 110 ? "Slower speech" : wordsPerMinute > 170 ? "Faster speech" : "Moderate pace"
-        return "\(pace) · \(Int(pauseFraction * 100))% quiet audio"
+        return "\(pace) · \(Int(pauseFraction * 100))% pauses"
     }
 }
 struct VoiceNote: Codable, Identifiable {

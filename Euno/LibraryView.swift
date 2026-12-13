@@ -9,6 +9,7 @@ struct LibraryView: View {
     @State private var importer = false
     @State private var help = false
     @State private var showInsights = false
+    @State private var showSettings = false
     private var filtered: [VoiceNote] {
         library.notes.filter { $0.matches(query) && (!filterMood || $0.mood == mood) }
             .sorted { $0.recordedAt > $1.recordedAt }
@@ -79,6 +80,7 @@ struct LibraryView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button { help = true } label: { Image(systemName: "questionmark.circle") }.accessibilityLabel("Import help and privacy") }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { showSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
                     Button { showInsights = true } label: { Image(systemName: "chart.bar") }.accessibilityLabel("Reflections")
                     Button { importer = true } label: { Image(systemName: "plus") }.disabled(library.importing).accessibilityLabel("Import audio")
                 }
@@ -95,6 +97,7 @@ struct LibraryView: View {
             }
             .sheet(isPresented: $help) { HelpView() }
             .sheet(isPresented: $showInsights) { InsightsView() }
+            .sheet(isPresented: $showSettings) { SettingsView() }
         }
     }
 }
@@ -112,11 +115,12 @@ struct HelpView: View {
                     Text("Euno cannot read the private Voice Memos library or fetch its transcripts automatically. Copy a transcript from Voice Memos and paste it into a note to skip transcription.")
                 }
                 Section("Your data") {
-                    Text("Audio, transcripts, and tags are stored in the app on this device. Speech requests require on-device support; there is no cloud fallback or analytics SDK. System device backups may include app data.")
-                    Text("English (US) transcription is currently supported. Playback, manual transcripts, and mood labels work even if on-device speech support is unavailable.")
+                    Text("Audio, transcripts, and tags are stored in the app on this device. By default speech is recognized on device by Apple Speech or the optional Whisper model; there is no automatic cloud fallback or analytics SDK. System device backups may include app data.")
+                    Text("A hosted Whisper API can be chosen in Settings. Only then, and only after you allow it, are speech segments uploaded to the service you enter.")
+                    Text("English transcription is currently supported. Playback, manual transcripts, and mood labels work even if speech recognition is unavailable.")
                 }
                 Section("Understanding the signals") {
-                    Text("Topics are frequent nouns from the transcript. Sentiment describes wording, not your mental state. Pace, volume, and quiet audio are rough acoustic measurements affected by your microphone and surroundings. Euno does not infer emotional tone from voice. Mood labels are yours to choose.")
+                    Text("Topics are frequent nouns from the transcript. Sentiment describes wording, not your mental state. Pace, pauses, loudness and pitch are acoustic measurements affected by your microphone and surroundings. Euno does not infer emotional tone from voice. Mood labels are yours to choose.")
                     Text("The date initially comes from the imported file, which may be the export date. You can correct it in the note.")
                 }
             }.navigationTitle("About Euno").toolbar { Button("Done") { dismiss() } }

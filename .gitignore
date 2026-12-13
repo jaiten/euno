@@ -11,3 +11,5 @@ Euno.xcodeproj/
 .delivery-tools/
 Euno-source.zip
 
+Vendor/sherpa-onnx/
+models/

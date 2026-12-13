@@ -1,0 +1,6 @@
+// Exposes sherpa-onnx's C API to Swift as `import SherpaOnnxC`.
+// The header comes from the xcframework that scripts/fetch-sherpa-onnx.sh downloads.
+module SherpaOnnxC [system] {
+  header "../sherpa-onnx/build-ios-no-tts/sherpa-onnx.xcframework/Headers/sherpa-onnx/c-api/c-api.h"
+  export *
+}

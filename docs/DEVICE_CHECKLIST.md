@@ -2,7 +2,7 @@
 
 The Windows workspace cannot execute iOS or extension targets. Do not label this release production-ready until the macOS build and these device checks pass.
 
-- [ ] Generate with XcodeGen; build and run XCTest in CI.
+- [ ] Fetch sherpa-onnx, generate with XcodeGen; build and run XCTest (including the Whisper tiny.en integration test) in CI.
 - [ ] Register app, extension, and App Group IDs; sign both targets with one team.
 - [ ] Import one m4a, mp3, wav, and a long recording from Files; verify audio duration/playback.
 - [ ] Import the same bytes twice with different names; confirm one note survives.
@@ -10,7 +10,10 @@ The Windows workspace cannot execute iOS or extension targets. Do not label this
 - [ ] Try iCloud files still downloading and an unsupported/corrupt file; successful imports must remain available.
 - [ ] Deny speech permission; confirm manual transcript paste/save/search works.
 - [ ] On supported English speech hardware, process in airplane mode to verify local-only operation.
-- [ ] Transcribe a >2-minute recording; compare text around each 45-second boundary and timestamp playback. Boundaries may cut words; overlapping chunks and alignment are future work.
+- [ ] Transcribe a >2-minute recording with each backend; check that segment boundaries fall in pauses and that tapping a segment plays from its start.
+- [ ] Download the Whisper model on Wi-Fi, cancel and resume once, then process a 10-minute note in airplane mode. Measure time, peak memory (Xcode memory gauge), heat and battery on the oldest supported phone.
+- [ ] Hosted API: confirm nothing is uploaded until both the backend is selected and uploads are allowed; check errors for a wrong key and for no network.
+- [ ] Compare the pace, pause and pitch numbers against a hand-timed recording, in a quiet room and with background noise. Export the JSON and validate it in another app.
 - [ ] Pause and background while processing; confirm queue recovery and retry after termination.
 - [ ] Exercise 100-file imports before progressively testing the 800-note target on a charging phone. Measure memory, heat, storage, and battery rather than claiming verified throughput.
 - [ ] Edit mood, title, date, topics, reflection, transcript; restart and verify persistence/search.

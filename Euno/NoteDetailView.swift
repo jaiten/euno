@@ -1,4 +1,5 @@
 import AVFoundation
+import Charts
 import SwiftUI
 
 @MainActor
@@ -26,6 +27,7 @@ struct NoteDetailView: View {
     @State private var transcript = ""
     @State private var topics = ""
     @State private var deleting = false
+    @State private var report: VoiceAnalysisReport?
     var body: some View {
         Group {
             if let note = library.notes.first(where: { $0.id == id }) {
@@ -43,6 +45,8 @@ struct NoteDetailView: View {
                         if let error = note.error {
                             Text(error).foregroundStyle(.red)
                             Button("Queue retry") { library.retry(id) }
+                        } else if note.status == .ready {
+                            Button("Queue to process again") { library.retry(id) }
                         }
                         if let error = player.error { Text(error).foregroundStyle(.red) }
                     }
@@ -59,12 +63,14 @@ struct NoteDetailView: View {
                         Text("Paste an existing transcript to skip speech recognition. Editing text removes word-level playback timestamps.").font(.caption).foregroundStyle(.secondary)
                         ShareLink(item: note.transcript) { Label("Export transcript", systemImage: "square.and.arrow.up") }
                     }
-                    if let features = note.features {
+                    if let report {
+                        PaceSection(report: report, reportURL: library.reportURL(id)) { player.play(library.audioURL(note), at: $0) }
+                    } else if let features = note.features {
                         Section("Voice measurements") {
                             LabeledContent("Speaking pace", value: "\(Int(features.wordsPerMinute)) words/min")
-                            LabeledContent("Quiet audio", value: "\(Int(features.pauseFraction * 100))%")
+                            LabeledContent("Pauses", value: "\(Int(features.pauseFraction * 100))%")
                             LabeledContent("Average level", value: String(format: "%.1f dBFS", features.rmsDB))
-                            Text("Quiet audio uses a fixed −40 dBFS threshold. Background noise and recording gain affect these values.").font(.caption).foregroundStyle(.secondary)
+                            Text("Process this note again for pace over time, pitch and loudness per segment.").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     if let sentiment = note.sentiment {
@@ -73,10 +79,12 @@ struct NoteDetailView: View {
                             Text("Apple Natural Language score: \(sentiment, specifier: "%.2f") (−1 to +1). This is not a mood diagnosis.").font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    if !note.segments.isEmpty {
+                    if report == nil, !note.segments.isEmpty {
                         Section("Jump to words") {
-                            ForEach(Array(note.segments.enumerated()).filter { $0.offset % 20 == 0 }.map(\.element)) { segment in
-                                Button("\(Int(segment.start / 60)):\(String(format: "%02d", Int(segment.start) % 60)) · \(segment.text)") {
+                            // Older notes stored one segment per word; show every 20th as a jump point.
+                            let step = note.segments.contains { $0.end != nil } ? 1 : 20
+                            ForEach(Array(note.segments.enumerated()).filter { $0.offset % step == 0 }.map(\.element)) { segment in
+                                Button("\(timestamp(segment.start)) · \(segment.text)") {
                                     player.play(library.audioURL(note), at: segment.start)
                                 }
                             }
@@ -87,7 +95,8 @@ struct NoteDetailView: View {
                 .disabled(note.status == .processing)
                 .navigationTitle(note.title).navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Save") { save(note) }.disabled(note.status == .processing) }
-                .onAppear { draft = note; transcript = note.transcript; topics = note.topics.joined(separator: ", ") }
+                .onAppear { draft = note; transcript = note.transcript; topics = note.topics.joined(separator: ", "); report = library.report(id) }
+                .onChange(of: note.status) { _, _ in report = library.report(id) }
                 .confirmationDialog("Delete this audio and its transcript from Euno?", isPresented: $deleting, titleVisibility: .visible) {
                     Button("Delete", role: .destructive) { player.stop(); library.delete(id); dismiss() }
                 }
@@ -109,7 +118,82 @@ struct NoteDetailView: View {
         }
         value.topics = topics.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         library.update(value); draft = value
+        report = library.report(id)
         library.message = "Saved \(value.title)."
     }
 }
 
+func timestamp(_ seconds: Double) -> String { "\(Int(seconds / 60)):\(String(format: "%02d", Int(seconds) % 60))" }
+
+/// Pace over time, per-segment delivery measurements and the JSON export.
+struct PaceSection: View {
+    let report: VoiceAnalysisReport
+    let reportURL: URL
+    let play: (Double) -> Void
+
+    private var summary: PaceSummary { report.summary }
+
+    var body: some View {
+        Section {
+            if summary.timeline.count >= 2 {
+                Chart(summary.timeline) { bin in
+                    LineMark(x: .value("Time", (bin.start + bin.end) / 2), y: .value("Words per minute", bin.wordsPerMinute))
+                        .interpolationMethod(.monotone)
+                    PointMark(x: .value("Time", (bin.start + bin.end) / 2), y: .value("Words per minute", bin.wordsPerMinute))
+                        .symbolSize(20)
+                }
+                .chartXAxis { AxisMarks { value in AxisValueLabel { if let s = value.as(Double.self) { Text(timestamp(s)) } } } }
+                .chartYAxisLabel("words/min")
+                .frame(height: 160)
+                .accessibilityLabel("Speaking pace over time, \(summary.timeline.count) points of \(Int(summary.binSeconds)) seconds")
+            }
+            if let wpm = summary.wordsPerMinute { LabeledContent("Overall pace", value: "\(Int(wpm)) words/min") }
+            if let rate = summary.articulationWordsPerMinute { LabeledContent("While speaking", value: "\(Int(rate)) words/min") }
+            LabeledContent("Trend", value: trendText)
+            if let first = summary.firstThirdWordsPerMinute, let last = summary.lastThirdWordsPerMinute {
+                LabeledContent("First → last third", value: "\(Int(first)) → \(Int(last)) words/min")
+            }
+            LabeledContent("Time speaking", value: "\(Int(summary.speakingShare * 100))%")
+            if let mean = summary.pausesBetweenSegments.mean {
+                LabeledContent("Pauses between thoughts", value: "\(summary.pausesBetweenSegments.count) · avg \(String(format: "%.1f", mean)) s")
+            }
+            if let lufs = summary.loudnessLufs { LabeledContent("Loudness", value: String(format: "%.0f LUFS", lufs)) }
+            if let pitch = summary.medianPitchHz { LabeledContent("Median pitch", value: "\(Int(pitch)) Hz") }
+            LabeledContent("Trimmed silence", value: String(format: "%.1f s start · %.1f s end", report.trim.leadingSilence, report.trim.trailingSilence))
+            ShareLink(item: reportURL) { Label("Export transcript JSON", systemImage: "curlybraces") }
+        } header: {
+            Text("Pace over time")
+        } footer: {
+            Text("Measured from \(report.segments.count) segments split at pauses of \(String(format: "%.1f", report.settings.splitPauseSeconds)) s or more. Transcribed with \(report.transcriber). Pace, loudness and pitch depend on the microphone, room and recording gain; they describe delivery, not feelings.")
+        }
+        Section("Segments") {
+            ForEach(report.segments) { segment in
+                Button { play(segment.start) } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(segment.text.isEmpty ? "(no words recognized)" : segment.text).foregroundStyle(.primary)
+                        Text(details(segment)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var trendText: String {
+        switch summary.paceTrend {
+        case .speedingUp: "Speeding up"
+        case .slowingDown: "Slowing down"
+        case .steady: "Steady"
+        case .insufficientData: "Not enough speech"
+        }
+    }
+
+    private func details(_ segment: VoiceAnalysisReport.Segment) -> String {
+        var parts = [timestamp(segment.start)]
+        if let wpm = segment.wordsPerMinute { parts.append("\(Int(wpm)) wpm") }
+        parts.append("\(Int(segment.speakingShare * 100))% speaking")
+        if let pause = segment.pauseBefore { parts.append(String(format: "%.1f s pause before", pause)) }
+        if let lufs = segment.loudness.lufs { parts.append(String(format: "%.0f LUFS", lufs)) }
+        if let pitch = segment.pitch { parts.append("\(Int(pitch.medianHz)) Hz") }
+        return parts.joined(separator: " · ")
+    }
+}
