@@ -105,7 +105,8 @@ struct HelpView: View {
         NavigationStack {
             List {
                 Section("Import your recordings") {
-                    Text("In Voice Memos, tap Edit, select recordings, then Share → Save to Euno. Open Euno to finish importing. You can also save recordings to Files and select multiple audio files with the + button.")
+                    Text("In Voice Memos, share one recording (••• → Share) or several (Edit, select, Share), then tap Euno. They import as soon as you switch back to Euno, keeping their Voice Memos names and recording dates. If Euno isn't in the share sheet, tap More and turn it on.")
+                    Text("Recordings saved in Files: Open With → Euno imports straight away, or use the + button to pick several.")
                     Text("For large libraries, import in batches and keep Euno open while processing. The queue resumes when you return; failed recordings can be retried.")
                 }
                 Section("Existing Apple transcripts") {

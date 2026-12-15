@@ -7,7 +7,7 @@ struct PreparedAudio { let chunks: [URL]; let rmsDB: Double; let pauseFraction: 
 
 actor AudioWorker {
     static let shared = AudioWorker()
-    func importFile(_ source: URL, into directory: URL) throws -> ImportedAudio {
+    func importFile(_ source: URL, into directory: URL) async throws -> ImportedAudio {
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
         let handle = try FileHandle(forReadingFrom: source)
@@ -17,7 +17,10 @@ actor AudioWorker {
         let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
         let audio = try AVAudioFile(forReading: source)
         guard audio.length > 0 else { throw CocoaError(.fileReadCorruptFile) }
-        let date = (try? source.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+        // Prefer the date written into the recording (Voice Memos stores it); the file's own
+        // creation date is usually when it was shared or exported, not when it was recorded.
+        let recorded = await Self.recordingDate(of: source)
+        let date = recorded ?? (try? source.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
         let filename = "\(digest).\(source.pathExtension.lowercased())"
         let destination = directory.appendingPathComponent(filename)
         if !FileManager.default.fileExists(atPath: destination.path) {
@@ -25,6 +28,18 @@ actor AudioWorker {
         }
         return ImportedAudio(filename: filename, digest: digest, date: date,
                              duration: Double(audio.length) / audio.processingFormat.sampleRate)
+    }
+
+    /// The creation date stored in the audio file's metadata, if it has one.
+    static func recordingDate(of url: URL) async -> Date? {
+        let asset = AVURLAsset(url: url)
+        guard let item = try? await asset.load(.creationDate) else { return nil }
+        if let date = try? await item.load(.dateValue) { return date }
+        guard let text = try? await item.load(.stringValue) else { return nil }
+        let iso = ISO8601DateFormatter()
+        if let date = iso.date(from: text) { return date }
+        iso.formatOptions = [.withFullDate]
+        return iso.date(from: String(text.prefix(10)))
     }
 
     func prepare(_ url: URL, temporary: URL) throws -> PreparedAudio {

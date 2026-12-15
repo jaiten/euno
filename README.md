@@ -15,11 +15,14 @@ A native iPhone voice journal for finding what you talked about and reflecting o
 - Actual audio measurements: speaking pace, average RMS level, quiet-audio fraction. These are not emotion predictions.
 - All-time counts of mood labels and recurring topics.
 
-## Importing a large library
+## Getting recordings out of Voice Memos
 
-Voice Memos → Edit → select recordings → Share → Save to Euno. Open Euno afterward to drain the shared inbox. If the extension does not appear, use More in the share sheet or save audio to Files, then use Euno's + button to multi-select it. Start with a small batch to validate the workflow on your phone, then use manageable batches for an 800-note library. Keep Euno foregrounded and plugged in while transcribing.
+- **From Voice Memos:** share one recording (••• → Share) or select several (Edit → select → Share) and tap **Euno** (the Save to Euno extension). The sheet closes on its own; the recordings import as soon as Euno comes back to the foreground. If Euno does not appear, enable it under More in the share sheet.
+- **From Files:** Open With → **Euno** launches Euno and imports the file immediately; the + button multi-selects audio files.
 
-There is no public API used here to enumerate Apple's private Voice Memos database or automatically extract its native transcripts. To reuse one, copy it from Voice Memos, paste it into Euno's transcript editor, and Save. Import dates come from file creation metadata and may be export dates; correct them manually.
+Either way a note keeps the recording's Voice Memos name and takes its date from the recording date stored in the audio file (falling back to the file date). Re-sharing a recording that is already imported is detected by its SHA-256 and skipped. Start with a small batch to validate the workflow on your phone, then use manageable batches for an 800-note library. Keep Euno foregrounded and plugged in while transcribing.
+
+There is no public API used here to enumerate Apple's private Voice Memos database or automatically extract its native transcripts. To reuse one, copy it from Voice Memos, paste it into Euno's transcript editor, and Save. Recordings without an embedded date fall back to the file's creation date, which may be the export date; correct those manually.
 
 ## Build from Windows
 

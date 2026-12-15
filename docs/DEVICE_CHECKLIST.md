@@ -6,7 +6,8 @@ The Windows workspace cannot execute iOS or extension targets. Do not label this
 - [ ] Register app, extension, and App Group IDs; sign both targets with one team.
 - [ ] Import one m4a, mp3, wav, and a long recording from Files; verify audio duration/playback.
 - [ ] Import the same bytes twice with different names; confirm one note survives.
-- [ ] Share multiple recordings directly from Voice Memos; confirm all arrive after returning to Euno.
+- [ ] Share multiple recordings directly from Voice Memos with Save to Euno; confirm all arrive after returning to Euno with their Voice Memos titles and recording dates.
+- [ ] In Files, Open With → Euno on an m4a; confirm Euno opens and imports it immediately.
 - [ ] Try iCloud files still downloading and an unsupported/corrupt file; successful imports must remain available.
 - [ ] Deny speech permission; confirm manual transcript paste/save/search works.
 - [ ] On supported English speech hardware, process in airplane mode to verify local-only operation.

@@ -21,6 +21,15 @@ targets:
         NSSpeechRecognitionUsageDescription: Euno transcribes imported recordings on your device so you can search your thoughts.
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+        # Lists Euno in the share sheet for audio (e.g. Voice Memos) so a recording opens straight in the app.
+        # In place: Files lists only such apps under Open With. Euno copies the audio into its library either way.
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Audio recording
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Default
+            # Concrete types: Files' Open With ignores apps that only claim the abstract public.audio.
+            LSItemContentTypes: [com.apple.m4a-audio, public.mpeg-4-audio, public.mp3, com.microsoft.waveform-audio, public.aiff-audio, com.apple.coreaudio-format, public.audio]
     entitlements:
       path: Config/App.entitlements
       properties:

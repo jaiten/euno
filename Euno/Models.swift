@@ -36,6 +36,17 @@ struct VoiceNote: Codable, Identifiable {
     var features: VoiceFeatures?
     var error: String?
     var transcript: String { segments.map(\.text).joined(separator: " ") }
+    /// A note title from an imported file name. Drops the `UUID-` prefix older share-extension
+    /// builds added, so a Voice Memos recording keeps its own name.
+    static func title(forImported url: URL) -> String {
+        let name = url.deletingPathExtension().lastPathComponent
+        let prefix = name.prefix(37)
+        if prefix.count == 37, prefix.last == "-", UUID(uuidString: String(prefix.dropLast())) != nil {
+            let rest = name.dropFirst(37)
+            if !rest.isEmpty { return String(rest) }
+        }
+        return name
+    }
     func matches(_ query: String) -> Bool {
         query.split(whereSeparator: \.isWhitespace).allSatisfy { term in
             [title, transcript, topics.joined(separator: " "), mood.rawValue, reflection]
