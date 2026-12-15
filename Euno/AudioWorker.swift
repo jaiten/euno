@@ -7,7 +7,8 @@ struct PreparedAudio { let chunks: [URL]; let rmsDB: Double; let pauseFraction: 
 
 actor AudioWorker {
     static let shared = AudioWorker()
-    func importFile(_ source: URL, into directory: URL) async throws -> ImportedAudio {
+    // Uses no actor state, so several imports can run at once.
+    nonisolated func importFile(_ source: URL, into directory: URL) async throws -> ImportedAudio {
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
         let handle = try FileHandle(forReadingFrom: source)

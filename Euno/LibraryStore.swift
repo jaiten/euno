@@ -15,8 +15,12 @@ final class LibraryStore: ObservableObject {
     private let speech = SpeechService()
     private var canSave = true
 
-    init(root: URL? = nil, inboxes: [URL]? = nil) {
+    /// Start processing as soon as new recordings arrive. Off in tests.
+    let autoProcess: Bool
+
+    init(root: URL? = nil, inboxes: [URL]? = nil, autoProcess: Bool? = nil) {
         self.inboxes = inboxes
+        self.autoProcess = autoProcess ?? (root == nil)
         self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Euno")
         audioDirectory = self.root.appendingPathComponent("Audio")
         do {
@@ -48,22 +52,45 @@ final class LibraryStore: ObservableObject {
         }
         var added = 0, duplicates = 0, failures = 0
         var indexed = Set<URL>()
-        for (index, url) in urls.enumerated() {
-            progress = "Importing \(index + 1) of \(urls.count)"
-            do {
-                let imported = try await AudioWorker.shared.importFile(url, into: audioDirectory)
+        let directory = audioDirectory
+        // Read several files at once (hashing and copying are I/O bound), but add notes in order
+        // and save once per batch so a large share stays fast without risking the index.
+        let batchSize = 4
+        var done = 0
+        for start in stride(from: 0, to: urls.count, by: batchSize) {
+            let batch = Array(urls[start..<min(start + batchSize, urls.count)])
+            let results = await withTaskGroup(of: (Int, Result<ImportedAudio, Error>).self) { group in
+                for (offset, url) in batch.enumerated() {
+                    group.addTask {
+                        do { return (offset, .success(try await AudioWorker.shared.importFile(url, into: directory))) }
+                        catch { return (offset, .failure(error)) }
+                    }
+                }
+                var collected = [Result<ImportedAudio, Error>?](repeating: nil, count: batch.count)
+                for await (offset, result) in group { collected[offset] = result }
+                return collected.compactMap { $0 }
+            }
+            let before = notes.count
+            var batchIndexed: [URL] = []
+            for (url, result) in zip(batch, results) {
+                guard case .success(let imported) = result else { failures += 1; continue }
                 if notes.contains(where: { $0.digest == imported.digest }) { duplicates += 1; indexed.insert(url); continue }
                 notes.append(VoiceNote(title: VoiceNote.title(forImported: url),
                                        filename: imported.filename, digest: imported.digest,
                                        recordedAt: imported.date, duration: imported.duration))
+                batchIndexed.append(url)
+            }
+            if notes.count > before {
                 guard save() else {
-                    notes.removeLast()
-                    failures += 1
+                    failures += notes.count - before
+                    notes.removeLast(notes.count - before)
                     break
                 }
-                added += 1
-                indexed.insert(url)
-            } catch { failures += 1 }
+                added += notes.count - before
+                indexed.formUnion(batchIndexed)
+            }
+            done += batch.count
+            progress = "Importing \(done) of \(urls.count)"
         }
         progress = ""
         var parts: [String] = []
@@ -74,8 +101,9 @@ final class LibraryStore: ObservableObject {
                 : "Skipped \(duplicates) already in your library.")
         }
         if failures > 0 { parts.append("\(failures) \(failures == 1 ? "file" : "files") could not be read.") }
-        if added > 0 { parts.append("Tap Process to transcribe.") }
         message = parts.joined(separator: " ")
+        // Analyse straight after importing; no need to tap Process.
+        if added > 0, autoProcess { Task { await processQueue() } }
         return indexed
     }
 
@@ -154,27 +182,37 @@ final class LibraryStore: ObservableObject {
         guard !processing, canSave else { return }
         processing = true; paused = false
         defer { processing = false; progress = "" }
-        do { try await speech.authorize() } catch { message = error.localizedDescription; return }
+        var authorized = false
         while !paused, let id = notes.first(where: { $0.status == .queued })?.id {
             guard let index = notes.firstIndex(where: { $0.id == id }) else { break }
+            // A note that arrived with a transcript (e.g. from Voice Memos) only needs analysis,
+            // so speech permission is requested only once a note actually needs transcribing.
+            let hasTranscript = !notes[index].segments.isEmpty
+            if !hasTranscript, !authorized {
+                do { try await speech.authorize(); authorized = true } catch { message = error.localizedDescription; return }
+            }
             let url = audioURL(notes[index])
             notes[index].status = .processing; notes[index].error = nil
             guard save() else { notes[index].status = .queued; return }
             let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             do {
                 let prepared = try await AudioWorker.shared.prepare(url, temporary: temporary)
-                var segments: [TranscriptSegment] = []
-                for (chunk, chunkURL) in prepared.chunks.enumerated() {
-                    if paused { throw CancellationError() }
-                    progress = "\(notes[index].title) · part \(chunk + 1)/\(prepared.chunks.count)"
-                    segments += try await speech.recognize(chunkURL, offset: Double(chunk) * 45)
+                if !hasTranscript {
+                    var segments: [TranscriptSegment] = []
+                    for (chunk, chunkURL) in prepared.chunks.enumerated() {
+                        if paused { throw CancellationError() }
+                        progress = "\(notes[index].title) · part \(chunk + 1)/\(prepared.chunks.count)"
+                        segments += try await speech.recognize(chunkURL, offset: Double(chunk) * 45)
+                    }
+                    notes[index].segments = segments
+                } else {
+                    progress = "Analysing \(notes[index].title)"
                 }
-                notes[index].segments = segments
                 let text = notes[index].transcript
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     throw NSError(domain: "Euno", code: 2, userInfo: [NSLocalizedDescriptionKey: "No speech was recognized. Paste a transcript or retry."])
                 }
-                notes[index].topics = TextAnalysis.topics(text)
+                if notes[index].topics.isEmpty { notes[index].topics = TextAnalysis.topics(text) }
                 notes[index].sentiment = TextAnalysis.sentiment(text)
                 notes[index].features = VoiceFeatures(rmsDB: prepared.rmsDB, pauseFraction: prepared.pauseFraction,
                     wordsPerMinute: Double(text.split(whereSeparator: \.isWhitespace).count) / max(notes[index].duration / 60, 0.01))

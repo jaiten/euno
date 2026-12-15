@@ -142,4 +142,20 @@ final class EunoTests: XCTestCase {
         let plain = await AudioWorker.recordingDate(of: wav)
         XCTAssertNil(plain)
     }
+
+    @MainActor func testProcessingNeverRedoesAnalysedOrFailedNotes() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = LibraryStore(root: directory)
+        var ready = VoiceNote(title: "Done", filename: "a.m4a", digest: "a", recordedAt: Date(), duration: 5)
+        ready.status = .ready; ready.segments = [TranscriptSegment(start: 0, text: "kept as is")]; ready.topics = ["garden"]
+        var failed = VoiceNote(title: "Broken", filename: "b.m4a", digest: "b", recordedAt: Date(), duration: 5)
+        failed.status = .failed; failed.error = "earlier failure"
+        store.notes = [ready, failed]; store.save()
+        await store.processQueue()
+        XCTAssertEqual(store.notes.map(\.status), [.ready, .failed])
+        XCTAssertEqual(store.notes.first?.transcript, "kept as is")
+        XCTAssertEqual(store.notes.first?.topics, ["garden"])
+        XCTAssertNil(store.message, "no permission prompt or error when nothing is queued")
+    }
 }
