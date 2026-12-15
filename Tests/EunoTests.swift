@@ -227,12 +227,17 @@ final class EunoTests: XCTestCase {
         return note
     }
 
-    func testHistoryGroupsByDayNewestFirst() {
+    func testLibraryGroupsByRecencyNewestFirst() {
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
-        let morning = Date(timeIntervalSince1970: 1_699_948_800), evening = morning.addingTimeInterval(8 * 3600)
-        let nextDay = morning.addingTimeInterval(86_400)
-        let days = History.days([note("a", morning), note("b", evening), note("c", nextDay)], calendar: calendar)
-        XCTAssertEqual(days.map { $0.notes.map(\.title) }, [["c"], ["b", "a"]])
+        let now = Date(timeIntervalSince1970: 1_699_995_600) // Tue 14 Nov 2023, 21:00 UTC
+        let groups = LibraryGroup.make([
+            note("morning", now.addingTimeInterval(-12 * 3600)), note("evening", now.addingTimeInterval(-3600)),
+            note("yesterday", now.addingTimeInterval(-86_400)), note("lastWeek", now.addingTimeInterval(-4 * 86_400)),
+            note("october", now.addingTimeInterval(-30 * 86_400)), note("lastYear", now.addingTimeInterval(-400 * 86_400))
+        ], now: now, calendar: calendar)
+        XCTAssertEqual(groups.map(\.notes).map { $0.map(\.title) },
+                       [["evening", "morning"], ["yesterday"], ["lastWeek"], ["october"], ["lastYear"]])
+        XCTAssertEqual(Array(groups.map(\.title).prefix(3)), ["Today", "Yesterday", "Previous 7 Days"])
     }
 
     func testWeeklyMoodsCountsOnlyLabelledNotesInRange() {

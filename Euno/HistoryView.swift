@@ -20,15 +20,7 @@ extension Mood {
 
 /// Pure grouping logic for the History screen, kept separate so it can be tested.
 enum History {
-    struct Day: Identifiable { let date: Date; let notes: [VoiceNote]; var id: Date { date } }
     struct WeekMood: Identifiable { let week: Date; let mood: Mood; let count: Int; var id: String { "\(week.timeIntervalSince1970)-\(mood.rawValue)" } }
-
-    /// Notes grouped by the day they were recorded, newest day and newest note first.
-    static func days(_ notes: [VoiceNote], calendar: Calendar = .current) -> [Day] {
-        Dictionary(grouping: notes) { calendar.startOfDay(for: $0.recordedAt) }
-            .map { Day(date: $0.key, notes: $0.value.sorted { $0.recordedAt > $1.recordedAt }) }
-            .sorted { $0.date > $1.date }
-    }
 
     /// How many notes carry each mood label, per week, for the `weeks` weeks ending with `now`'s week.
     static func weeklyMoods(_ notes: [VoiceNote], weeks: Int = 12, now: Date = Date(), calendar: Calendar = .current) -> [WeekMood] {
@@ -63,7 +55,6 @@ struct HistoryView: View {
         let start = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? .distantPast
         return library.notes.filter { $0.recordedAt >= start && !$0.transcript.isEmpty }
     }
-    private var days: [History.Day] { History.days(library.notes) }
     private var weekly: [History.WeekMood] { History.weeklyMoods(library.notes) }
 
     var body: some View {
@@ -88,23 +79,9 @@ struct HistoryView: View {
                 } header: {
                     Text("This week")
                 }
-                if days.isEmpty {
-                    ContentUnavailableView("No recordings yet", systemImage: "clock",
-                        description: Text("Your notes appear here by the day you recorded them."))
-                }
-                ForEach(days) { day in
-                    Section {
-                        ForEach(day.notes) { note in
-                            NavigationLink(value: note.id) { HistoryRow(note: note) }
-                        }
-                    } header: {
-                        DayHeader(day: day)
-                    }
-                }
             }
             .navigationTitle("History")
             .listStyle(.insetGrouped)
-            .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
             .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
         }
     }
@@ -144,50 +121,5 @@ struct HistoryView: View {
         .frame(height: 180)
         .padding(.vertical, 8)
         .accessibilityLabel("Mood labels per week")
-    }
-}
-
-private struct DayHeader: View {
-    let day: History.Day
-    var body: some View {
-        HStack {
-            Text(day.date, format: .dateTime.weekday(.wide).month(.abbreviated).day())
-            Spacer()
-            HStack(spacing: 3) {
-                ForEach(day.notes.filter { $0.mood != .unassigned }) { note in
-                    Circle().fill(note.mood.color).frame(width: 8, height: 8)
-                }
-            }.accessibilityHidden(true)
-        }
-    }
-}
-
-private struct HistoryRow: View {
-    let note: VoiceNote
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(note.title).font(.body.weight(.semibold)).lineLimit(1)
-                    Spacer()
-                    Text(note.recordedAt, format: .dateTime.hour().minute()).font(.subheadline).foregroundStyle(.secondary)
-                }
-                if !note.transcript.isEmpty {
-                    Text(note.transcript).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                }
-                HStack(spacing: 6) {
-                    if note.mood == .unassigned, let suggestion = note.insight?.suggestedMood {
-                        MoodBadge(mood: suggestion, suggested: true)
-                    } else if note.mood != .unassigned {
-                        MoodBadge(mood: note.mood)
-                    }
-                    if !note.topics.isEmpty {
-                        Text(note.topics.prefix(3).joined(separator: " · ")).font(.footnote).foregroundStyle(.tertiary).lineLimit(1)
-                    }
-                }
-            }
-        }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
     }
 }
