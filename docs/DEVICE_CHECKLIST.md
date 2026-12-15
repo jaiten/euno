@@ -10,6 +10,7 @@ The Windows workspace cannot execute iOS or extension targets. Do not label this
 - [ ] Share a Voice Memos recording that shows a transcript in Voice Memos; confirm Euno's note has that transcript immediately and no speech prompt appears.
 - [ ] In Files, Open With → Euno on an m4a; confirm Euno opens and imports it immediately.
 - [ ] Try iCloud files still downloading and an unsupported/corrupt file; successful imports must remain available.
+- [ ] Record a note, lock the screen mid-recording, unlock and save; confirm the full length is kept and it transcribes. Take a phone call while recording and confirm it pauses cleanly.
 - [ ] Deny speech permission; confirm manual transcript paste/save/search works.
 - [ ] On supported English speech hardware, process in airplane mode to verify local-only operation.
 - [ ] Transcribe a >2-minute recording; compare text around each 45-second boundary and timestamp playback. Boundaries may cut words; overlapping chunks and alignment are future work.

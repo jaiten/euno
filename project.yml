@@ -19,6 +19,9 @@ targets:
         CFBundleDisplayName: Euno
         UILaunchScreen: {}
         NSSpeechRecognitionUsageDescription: Euno transcribes imported recordings on your device so you can search your thoughts.
+        NSMicrophoneUsageDescription: Euno records voice notes on your iPhone so you can transcribe and reflect on them.
+        # Keep recording when the screen locks.
+        UIBackgroundModes: [audio]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         # Lists Euno in the share sheet for audio (e.g. Voice Memos) so a recording opens straight in the app.

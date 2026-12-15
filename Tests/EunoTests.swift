@@ -248,4 +248,28 @@ final class EunoTests: XCTestCase {
         XCTAssertEqual(History.mostCommonMood([note("a", now, .calm), note("b", now, .calm), note("c", now, .sad)]), .calm)
         XCTAssertNil(History.mostCommonMood([note("a", now)]))
     }
+
+    // MARK: Recorder
+
+    func testRecordingFilenameMakesAReadableTitle() {
+        var components = DateComponents(); components.year = 2026; components.month = 12; components.day = 14; components.hour = 18; components.minute = 5
+        let date = Calendar.current.date(from: components)!
+        let name = VoiceRecorder.filename(for: date)
+        XCTAssertEqual(name, "Recording Dec 14 at 6.05 PM.m4a")
+        XCTAssertEqual(VoiceNote.title(forImported: URL(fileURLWithPath: "/tmp/\(name)")), "Recording Dec 14 at 6.05 PM")
+    }
+
+    @MainActor func testSavedRecordingIsImportedThroughTheInbox() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let inbox = base.appendingPathComponent("Inbox"), scratch = base.appendingPathComponent("rec")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let recording = scratch.appendingPathComponent("Recording Dec 14 at 6.05 PM.wav")
+        try makeAudio(at: recording)
+        let store = LibraryStore(root: base.appendingPathComponent("Library"), inboxes: [inbox])
+        await store.addRecording(recording)
+        XCTAssertEqual(store.notes.map(\.title), ["Recording Dec 14 at 6.05 PM"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: inbox.path), [])
+    }
 }

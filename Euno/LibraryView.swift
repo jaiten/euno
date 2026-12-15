@@ -10,6 +10,7 @@ struct LibraryView: View {
     @State private var help = false
     @State private var showInsights = false
     @State private var showHistory = false
+    @State private var recording = false
     private var filtered: [VoiceNote] {
         library.notes.filter { $0.matches(query) && (!filterMood || $0.mood == mood) }
             .sorted { $0.recordedAt > $1.recordedAt }
@@ -85,6 +86,10 @@ struct LibraryView: View {
                     Button { importer = true } label: { Image(systemName: "plus") }.disabled(library.importing).accessibilityLabel("Import audio")
                 }
                 ToolbarItem(placement: .bottomBar) {
+                    Button { recording = true } label: { Label("Record", systemImage: "mic.fill") }
+                        .accessibilityLabel("Record a voice note")
+                }
+                ToolbarItem(placement: .bottomBar) {
                     Button { Task { await library.processQueue() } } label: { Label("Process queued notes", systemImage: "sparkles") }
                         .disabled(library.processing || library.importing || !library.notes.contains { $0.status == .queued })
                 }
@@ -98,6 +103,7 @@ struct LibraryView: View {
             .sheet(isPresented: $help) { HelpView() }
             .sheet(isPresented: $showInsights) { InsightsView() }
             .sheet(isPresented: $showHistory) { HistoryView() }
+            .fullScreenCover(isPresented: $recording) { RecorderView() }
         }
     }
 }

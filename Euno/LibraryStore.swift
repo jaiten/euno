@@ -171,6 +171,22 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// A recording made in Euno. It goes through the inbox like a share, so it is imported even
+    /// if another import is running, then analysed automatically.
+    func addRecording(_ url: URL) async {
+        guard let inbox = inboxDirectories().first else { return }
+        let folder = inbox.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: url, to: folder.appendingPathComponent(url.lastPathComponent))
+            try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+        } catch {
+            message = "Couldn't save the recording: \(error.localizedDescription)"
+            return
+        }
+        await drainInbox()
+    }
+
     /// A file another app opened in Euno. Files iOS copied into Documents/Inbox are drained;
     /// anything else is imported directly.
     func open(_ url: URL) async {

@@ -4,7 +4,7 @@ A native iPhone voice journal for finding what you talked about and reflecting o
 
 ## MVP
 
-- Multi-select audio import from Files and a Voice Memos share extension.
+- Record voice notes in the app (keeps recording with the screen locked), or import from Voice Memos and Files.
 - Streaming SHA-256 duplicate detection and local audio copies.
 - Persistent processing queue, pause between chunks, restart recovery, per-note retries.
 - On-device English (US) transcription, split into 45-second chunks with timestamped playback.
