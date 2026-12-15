@@ -10,6 +10,16 @@ final class LibraryStore: ObservableObject {
     @Published var processing = false
     @Published var progress = ""
     @Published var paused = false
+    /// What the companion has learned about the person; see Memory.swift.
+    @Published private(set) var memories: [Memory] = []
+    /// Whether the companion adds new memories after reflecting. Existing ones are still used.
+    @Published var learningEnabled = true { didSet { saveMemories() } }
+    /// The cloud model to use; `.none` reads Settings. Tests inject one along with a mock session.
+    var companionCloud: CloudAI.Configuration?? = .none
+    var companionSession: URLSession = .shared
+    private var deepReflectionAvailable: Bool {
+        Companion.appleAvailable || (companionCloud ?? CloudAI.Configuration.current()) != nil
+    }
     let root: URL
     let audioDirectory: URL
     private let speech = SpeechService()
@@ -30,6 +40,10 @@ final class LibraryStore: ObservableObject {
                 notes = try JSONDecoder().decode([VoiceNote].self, from: Data(contentsOf: index))
                 for i in notes.indices where notes[i].status == .processing { notes[i].status = .queued }
             }
+            let memoryFile = self.root.appendingPathComponent("memories.json")
+            if let data = try? Data(contentsOf: memoryFile), let stored = try? JSONDecoder().decode(StoredMemories.self, from: data) {
+                memories = stored.items; learningEnabled = stored.learning
+            }
         } catch { canSave = false; message = "Library could not be opened: \(error.localizedDescription). Existing data has been preserved." }
     }
     @discardableResult func save() -> Bool {
@@ -40,6 +54,95 @@ final class LibraryStore: ObservableObject {
         } catch { message = "Could not save: \(error.localizedDescription)"; return false }
     }
     func audioURL(_ note: VoiceNote) -> URL { audioDirectory.appendingPathComponent(note.filename) }
+
+    // MARK: Companion memory
+
+    private struct StoredMemories: Codable { var learning: Bool; var items: [Memory] }
+    private func saveMemories() {
+        guard canSave else { return }
+        try? JSONEncoder().encode(StoredMemories(learning: learningEnabled, items: memories))
+            .write(to: root.appendingPathComponent("memories.json"), options: [.atomic, .completeFileProtection])
+    }
+    func addMemory(_ text: String) {
+        let text = MemoryBook.clean(text)
+        guard !text.isEmpty else { return }
+        memories.append(Memory(text: text, sourceNote: nil, addedByYou: true)); saveMemories()
+    }
+    func editMemory(_ id: UUID, text: String) {
+        guard let i = memories.firstIndex(where: { $0.id == id }) else { return }
+        let text = MemoryBook.clean(text)
+        if text.isEmpty { memories.remove(at: i) } else { memories[i].text = text; memories[i].addedByYou = true }
+        saveMemories()
+    }
+    func forgetMemory(_ id: UUID) { memories.removeAll { $0.id == id }; saveMemories() }
+    func forgetEverything() { memories.removeAll(); saveMemories() }
+    func memories(from note: UUID) -> [Memory] { memories.filter { $0.sourceNote == note } }
+
+    /// Everything the companion should know when reflecting on `note`.
+    func context(for note: VoiceNote) -> CompanionContext {
+        CompanionContext.make(for: note, in: notes, memories: memories)
+    }
+
+    /// Reflects on one note with full context, stores the result, and learns from it.
+    @discardableResult private func generateInsight(for id: UUID) async -> NoteInsight? {
+        guard let note = notes.first(where: { $0.id == id }), !note.transcript.isEmpty else { return nil }
+        let insight = await Companion.insight(title: note.title, transcript: note.transcript, sentiment: note.sentiment,
+                                              recordedAt: note.recordedAt, context: context(for: note),
+                                              cloud: companionCloud, session: companionSession)
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return nil }
+        var stored = insight
+        if !learningEnabled { stored.learned = nil }
+        notes[index].insight = stored
+        if learningEnabled, let learned = insight.learned, !learned.isEmpty {
+            // Re-reflecting replaces what this note taught, rather than piling up near-duplicates.
+            memories.removeAll { $0.sourceNote == id && !$0.addedByYou }
+            memories = MemoryBook.merge(learned, into: memories, source: id)
+            saveMemories()
+            await consolidateMemoriesIfNeeded()
+        }
+        if let reason = insight.fallbackReason { message = "Used a simple suggestion for \(note.title). \(reason)" }
+        return insight
+    }
+
+    private var consolidating = false
+    private func consolidateMemoriesIfNeeded() async {
+        guard memories.count > MemoryBook.consolidateAbove, !consolidating else { return }
+        consolidating = true
+        defer { consolidating = false }
+        let learned = memories.filter { !$0.addedByYou }
+        guard let merged = await Companion.consolidate(learned.map(\.text), cloud: companionCloud, session: companionSession) else { return }
+        // Consolidated facts can't be traced to one note, so they're kept until the person removes them.
+        let kept = memories.filter(\.addedByYou)
+        memories = MemoryBook.merge(merged, into: kept, source: nil)
+        saveMemories()
+    }
+
+    /// Notes whose reflection is a simple suggestion and could now get a deeper one.
+    var notesWithSimpleReflections: [VoiceNote] {
+        notes.filter { $0.status == .ready && !$0.transcript.isEmpty && $0.insight?.isDeep != true }
+    }
+
+    /// Re-reflects every note that only has a simple suggestion, oldest first so memories build up in order.
+    func deepenReflections() async {
+        guard !processing, deepReflectionAvailable else { return }
+        processing = true; paused = false
+        defer { processing = false; progress = "" }
+        let targets = notesWithSimpleReflections.sorted { $0.recordedAt < $1.recordedAt }.map(\.id)
+        var done = 0, failed = 0
+        for (number, id) in targets.enumerated() {
+            if paused { break }
+            progress = "Reflecting on note \(number + 1) of \(targets.count)"
+            reflecting.insert(id)
+            let insight = await generateInsight(for: id)
+            reflecting.remove(id)
+            if insight?.isDeep == true { done += 1 } else { failed += 1 }
+            save()
+            // Stop early rather than burn through a free tier's daily limit on failures.
+            if failed >= 3, done == 0 { break }
+        }
+        message = failed == 0 ? "Reflected on \(done) \(done == 1 ? "note" : "notes")."
+            : "Reflected on \(done) of \(targets.count) notes. \(message ?? "")"
+    }
     /// Imports audio files and returns the ones whose audio is now in the library
     /// (newly added or already present), so callers can safely discard staged copies.
     @discardableResult func importFiles(_ urls: [URL]) async -> Set<URL> {
@@ -237,10 +340,8 @@ final class LibraryStore: ObservableObject {
                     wordsPerMinute: Double(text.split(whereSeparator: \.isWhitespace).count) / max(notes[index].duration / 60, 0.01))
                 notes[index].status = .ready
                 // The companion's reflection; a suggestion only, so it never touches `mood`.
-                let title = notes[index].title, sentiment = notes[index].sentiment
-                progress = "Reflecting on \(title)"
-                let insight = await Companion.insight(title: title, transcript: text, sentiment: sentiment)
-                if let current = notes.firstIndex(where: { $0.id == id }) { notes[current].insight = insight }
+                progress = "Reflecting on \(notes[index].title)"
+                await generateInsight(for: id)
             } catch is CancellationError { notes[index].status = .queued }
             catch { notes[index].status = .failed; notes[index].error = error.localizedDescription }
             try? FileManager.default.removeItem(at: temporary)
@@ -253,9 +354,8 @@ final class LibraryStore: ObservableObject {
         guard let note = notes.first(where: { $0.id == id }), !note.transcript.isEmpty, !reflecting.contains(id) else { return }
         reflecting.insert(id)
         defer { reflecting.remove(id) }
-        let insight = await Companion.insight(title: note.title, transcript: note.transcript, sentiment: note.sentiment)
-        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
-        notes[index].insight = insight
+        _ = note
+        await generateInsight(for: id)
         save()
     }
     func acceptSuggestedMood(_ id: UUID) {
@@ -278,6 +378,8 @@ final class LibraryStore: ObservableObject {
         do {
             try JSONEncoder().encode(notes).write(to: root.appendingPathComponent("library.json"), options: .atomic)
             try FileManager.default.removeItem(at: audioURL(note))
+            // Deleting a note also forgets what the companion learned from it.
+            if memories.contains(where: { $0.sourceNote == id }) { memories.removeAll { $0.sourceNote == id }; saveMemories() }
         } catch { notes = previous; save(); message = error.localizedDescription }
     }
 }

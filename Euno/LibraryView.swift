@@ -10,6 +10,7 @@ struct LibraryView: View {
     @State private var showInsights = false
     @State private var showHistory = false
     @State private var recording = false
+    @State private var showAI = false
     @State private var pendingDelete: VoiceNote?
 
     private var filtered: [VoiceNote] {
@@ -56,6 +57,7 @@ struct LibraryView: View {
             .sheet(isPresented: $help) { HelpView() }
             .sheet(isPresented: $showInsights) { InsightsView() }
             .sheet(isPresented: $showHistory) { HistoryView() }
+            .sheet(isPresented: $showAI) { AISettingsView() }
             .fullScreenCover(isPresented: $recording) { RecorderView() }
         }
     }
@@ -65,6 +67,7 @@ struct LibraryView: View {
             Menu {
                 Button { showHistory = true } label: { Label("History", systemImage: "calendar") }
                 Button { showInsights = true } label: { Label("Patterns", systemImage: "chart.bar.xaxis") }
+                Button { showAI = true } label: { Label("AI Model & Memory", systemImage: "sparkles") }
                 Divider()
                 Button { help = true } label: { Label("Help & Privacy", systemImage: "questionmark.circle") }
             } label: { Image(systemName: "ellipsis") }
@@ -193,7 +196,7 @@ struct LibraryGroup: Identifiable {
 struct NoteRow: View {
     let note: VoiceNote
     private var preview: String {
-        if let insight = note.insight, insight.source == .onDeviceAI, !insight.summary.isEmpty { return insight.summary }
+        if let insight = note.insight, insight.isDeep, !insight.summary.isEmpty { return insight.summary }
         if !note.transcript.isEmpty { return note.transcript }
         switch note.status {
         case .queued: return "Waiting to be analysed"
@@ -243,7 +246,8 @@ struct HelpView: View {
                     Text("For large libraries, import in batches and keep Euno open while processing. The queue resumes when you return; failed recordings can be retried.")
                 }
                 Section("Euno's reflections") {
-                    Text("After a note is transcribed, Euno suggests a mood, names the feelings it hears, and offers a gentle observation and a question to reflect on. On iPhones with Apple Intelligence this uses Apple's on-device model, so your words never leave your phone. Elsewhere, suggestions come from word choice alone.")
+                    Text("After a note is transcribed, Euno suggests a mood, names the feelings it hears, and offers a gentle observation and a question to reflect on. On iPhones with Apple Intelligence this uses Apple's on-device model, so your words never leave your phone. On other iPhones you can add a free AI model in AI Model & Memory. Without one, suggestions come from word choice alone.")
+                    Text("Euno can remember lasting things you share, like the people in your life and what helps you, so later reflections understand you better. You can see, edit, or delete every memory, or turn learning off, in AI Model & Memory.")
                     Text(Companion.disclaimer)
                     Text("If you're struggling or thinking about harming yourself, please reach out to someone you trust, or call or text 988 in the US, or your local emergency number.")
                 }
@@ -251,7 +255,7 @@ struct HelpView: View {
                     Text("When a shared recording already has a Voice Memos transcript, Euno uses it instead of transcribing again. If one doesn't come through, copy the transcript from Voice Memos and paste it into the note.")
                 }
                 Section("Your data") {
-                    Text("Audio, transcripts, and tags are stored in the app on this device. Speech requests require on-device support; there is no cloud fallback or analytics SDK. System device backups may include app data.")
+                    Text("Audio, transcripts, and tags are stored in the app on this device. Speech recognition runs on-device and there is no analytics SDK. Nothing is sent anywhere unless you add an AI model in AI Model & Memory: then each note's transcript, what Euno remembers about you, and short summaries of related notes go to the provider you chose. Audio never leaves your phone. System device backups may include app data.")
                     Text("English (US) transcription is currently supported. Playback, manual transcripts, and mood labels work even if on-device speech support is unavailable.")
                 }
                 Section("Understanding the signals") {

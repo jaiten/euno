@@ -292,7 +292,7 @@ final class EunoTests: XCTestCase {
         XCTAssertTrue(Companion.mentionsCrisis("Sometimes I think everyone would be better off without me"))
         XCTAssertTrue(Companion.mentionsCrisis("I keep thinking about Suicide"))
         XCTAssertFalse(Companion.mentionsCrisis("This deadline is killing me, I could die of embarrassment"))
-        let insight = await Companion.insight(title: "Night", transcript: "I want to die, I can't do this", sentiment: -0.9)
+        let insight = await Companion.insight(title: "Night", transcript: "I want to die, I can't do this", sentiment: -0.9, cloud: .some(nil))
         XCTAssertTrue(insight.needsSupport)
     }
 
@@ -308,10 +308,10 @@ final class EunoTests: XCTestCase {
     }
 
     func testOnDeviceAIReflectsWhenAvailable() async throws {
-        guard Companion.aiAvailable else { throw XCTSkip(Companion.unavailableReason ?? "On-device AI unavailable") }
+        guard Companion.appleAvailable else { throw XCTSkip("Apple Intelligence isn't available here") }
         let insight = await Companion.insight(title: "Evening",
             transcript: "Finally finished the big project at work. I'm exhausted but honestly so relieved, and I celebrated with a long walk by the river.",
-            sentiment: 0.4)
+            sentiment: 0.4, cloud: .some(nil))
         print("AI insight:", insight)
         XCTAssertEqual(insight.source, .onDeviceAI)
         XCTAssertFalse(insight.summary.isEmpty)

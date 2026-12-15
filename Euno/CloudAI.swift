@@ -1,0 +1,382 @@
+import Foundation
+import Security
+
+/// A cloud (or local-network) language model Euno can use for reflections when Apple Intelligence isn't available.
+/// Everything speaks the OpenAI-compatible chat API, which Gemini, Groq, Ollama and most others offer.
+enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
+    case off, gemini, groq, ollama, custom
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .off: "Off"
+        case .gemini: "Google Gemini"
+        case .groq: "Groq"
+        case .ollama: "Ollama on your Mac"
+        case .custom: "Custom"
+        }
+    }
+
+    var tagline: String {
+        switch self {
+        case .off: "Simple suggestions from word choice only."
+        case .gemini: "Free API key. Best quality. Transcripts are sent to Google."
+        case .groq: "Free API key. Very fast open models. Transcripts are sent to Groq."
+        case .ollama: "Free and private. Runs on your Mac; works on the same Wi-Fi."
+        case .custom: "Any OpenAI-compatible endpoint."
+        }
+    }
+
+    var defaultBaseURL: String {
+        switch self {
+        case .gemini: "https://generativelanguage.googleapis.com/v1beta/openai"
+        case .groq: "https://api.groq.com/openai/v1"
+        case .off, .ollama, .custom: ""
+        }
+    }
+
+    /// Example address shown in the empty field.
+    var addressHint: String {
+        switch self {
+        case .ollama: "http://your-mac.local:11434/v1"
+        case .custom: "https://example.com/v1"
+        default: defaultBaseURL
+        }
+    }
+
+    /// A sensible starting model; the settings screen lists what the provider actually offers.
+    /// Gemini's alias always points at Google's current Flash model, so it survives model retirements.
+    var defaultModel: String {
+        switch self {
+        case .gemini: "gemini-flash-latest"
+        case .groq: "openai/gpt-oss-120b"
+        case .ollama: "gemma3:12b"
+        case .off, .custom: ""
+        }
+    }
+
+    var needsKey: Bool { self == .gemini || self == .groq }
+    var keyOptional: Bool { self == .custom }
+
+    var keyURL: URL? {
+        switch self {
+        case .gemini: URL(string: "https://aistudio.google.com/apikey")
+        case .groq: URL(string: "https://console.groq.com/keys")
+        default: nil
+        }
+    }
+
+    /// Reasoning models think before answering; "medium" is a good balance of care and speed for a journal note.
+    var reasoningEffort: String? {
+        switch self {
+        case .gemini, .groq: "medium"
+        default: nil
+        }
+    }
+
+    /// Spacing between requests so a free tier's per-minute limit isn't hit when many notes are processed.
+    var minimumInterval: TimeInterval {
+        switch self {
+        case .gemini: 6
+        case .groq: 2.5
+        default: 0
+        }
+    }
+
+    /// Local models can take a while to load into memory on the first request.
+    var timeout: TimeInterval { self == .ollama ? 180 : 90 }
+
+    var privacyNote: String {
+        switch self {
+        case .off: "Nothing leaves your iPhone."
+        case .gemini: "Each note's transcript and title, what Euno remembers about you, and summaries of related notes are sent to Google to write the reflection. On the free tier Google may use this data to improve its products and people may review it. Audio never leaves your iPhone."
+        case .groq: "Each note's transcript and title, what Euno remembers about you, and summaries of related notes are sent to Groq to write the reflection. Groq may keep requests for up to 30 days for troubleshooting. Audio never leaves your iPhone."
+        case .ollama: "Transcripts and memories go only to your Mac over your Wi-Fi. Nothing reaches the internet."
+        case .custom: "Transcripts and memories are sent to the server you enter. Audio never leaves your iPhone."
+        }
+    }
+}
+
+enum CloudAIError: LocalizedError, Equatable {
+    case notConfigured
+    case badURL
+    case unauthorized
+    case rateLimited
+    case modelNotFound(String)
+    case server(Int, String)
+    case network(String)
+    case timedOut
+    case unreadable
+
+    var errorDescription: String? {
+        switch self {
+        case .notConfigured: "No AI model is set up."
+        case .badURL: "The server address isn't a valid URL."
+        case .unauthorized: "The API key was rejected. Check it in Settings → AI Model."
+        case .rateLimited: "The free tier's request limit was reached. Try again in a minute, or tomorrow if the daily limit is used up."
+        case .modelNotFound(let model): "The model \"\(model)\" isn't available. Choose another in Settings → AI Model."
+        case .server(let code, let message): "The AI service returned an error (\(code))\(message.isEmpty ? "" : ": \(message)")."
+        case .network(let message): "Couldn't reach the AI service: \(message)"
+        case .timedOut: "The AI service took too long to answer."
+        case .unreadable: "The AI's answer couldn't be read."
+        }
+    }
+}
+
+struct CloudAI: Sendable {
+    struct Configuration: Sendable, Equatable {
+        var provider: AIProvider
+        var baseURL: URL
+        var model: String
+        var apiKey: String?
+        /// Use the cloud model even where Apple Intelligence is available.
+        var preferOverApple = false
+
+        var displayName: String { "\(model) via \(provider.name)" }
+
+        /// The saved configuration, or nil when AI is off or incomplete.
+        static func current(defaults: UserDefaults = .standard) -> Configuration? {
+            guard let connection = connection(defaults: defaults), !connection.model.isEmpty else { return nil }
+            return connection
+        }
+
+        /// Enough to talk to the server (address and key), even before a model is chosen; used to list models.
+        static func connection(defaults: UserDefaults = .standard) -> Configuration? {
+            let settings = AISettings.Stored.load(defaults: defaults)
+            guard settings.provider != .off else { return nil }
+            let entry = settings.entry(for: settings.provider)
+            let key = Keychain.read(account: settings.provider.rawValue)
+            guard let url = URL(string: entry.baseURL.trimmingCharacters(in: .whitespaces)),
+                  let scheme = url.scheme, ["http", "https"].contains(scheme.lowercased()), url.host != nil,
+                  !settings.provider.needsKey || !(key ?? "").isEmpty else { return nil }
+            return Configuration(provider: settings.provider, baseURL: url, model: entry.model.trimmingCharacters(in: .whitespaces),
+                                 apiKey: key, preferOverApple: settings.preferOverApple)
+        }
+    }
+
+    let configuration: Configuration
+    var session: URLSession = .shared
+    /// Waits between retries; replaced in tests so they don't sleep.
+    var sleep: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+
+    // MARK: Chat
+
+    /// Sends one system + user message pair and returns the reply text.
+    /// Retries rate limits and transient server errors, and drops optional parameters a server rejects.
+    func chat(system: String, user: String, json: Bool, maxTokens: Int = 2_000) async throws -> String {
+        var options = RequestOptions(json: json, reasoning: configuration.provider.reasoningEffort)
+        var attempt = 0
+        while true {
+            attempt += 1
+            await Pacer.shared.wait(for: configuration.provider)
+            let (data, response) = try await send(path: "chat/completions", body: body(system: system, user: user, maxTokens: maxTokens, options: options))
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            switch status {
+            case 200..<300:
+                return try Self.content(from: data)
+            case 400:
+                let message = Self.errorMessage(from: data)
+                // Not every model supports JSON mode or reasoning effort; retry plainly before giving up.
+                let lowered = message.lowercased()
+                if options.json || options.reasoning != nil,
+                   ["response_format", "json", "reasoning", "thinking", "unsupported", "not supported", "invalid argument"].contains(where: lowered.contains) {
+                    if options.reasoning != nil { options.reasoning = nil } else { options.json = false }
+                    continue
+                }
+                throw CloudAIError.server(400, message)
+            case 401, 403:
+                throw CloudAIError.unauthorized
+            case 404:
+                throw CloudAIError.modelNotFound(configuration.model)
+            case 429, 500, 502, 503, 504:
+                guard attempt < 3 else { throw status == 429 ? CloudAIError.rateLimited : CloudAIError.server(status, Self.errorMessage(from: data)) }
+                let retryAfter = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+                await sleep(min(retryAfter ?? (attempt == 1 ? 4 : 12), 30))
+            default:
+                throw CloudAIError.server(status, Self.errorMessage(from: data))
+            }
+        }
+    }
+
+    /// Model IDs the provider offers, best guesses for journaling first.
+    func models() async throws -> [String] {
+        let (data, response) = try await send(path: "models", body: nil)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            if status == 401 || status == 403 { throw CloudAIError.unauthorized }
+            throw CloudAIError.server(status, Self.errorMessage(from: data))
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = object["data"] as? [[String: Any]] else { throw CloudAIError.unreadable }
+        let ids = list.compactMap { $0["id"] as? String }.map { $0.hasPrefix("models/") ? String($0.dropFirst(7)) : $0 }
+        return Self.chatModels(ids)
+    }
+
+    /// Drops embedding, speech, image and moderation models, which can't write reflections.
+    static func chatModels(_ ids: [String]) -> [String] {
+        let excluded = ["embed", "tts", "whisper", "audio", "image", "imagen", "veo", "guard", "moderation", "transcribe",
+                        "live", "lyria", "nano-banana", "aqa", "vision-preview", "distil", "playai", "compound", "omni", "genie"]
+        return Array(Set(ids)).filter { id in !excluded.contains { id.lowercased().contains($0) } }.sorted()
+    }
+
+    // MARK: Plumbing
+
+    struct RequestOptions { var json: Bool; var reasoning: String? }
+
+    private func body(system: String, user: String, maxTokens: Int, options: RequestOptions) -> [String: Any] {
+        var body: [String: Any] = [
+            "model": configuration.model,
+            "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
+            "temperature": 0.6,
+            "max_completion_tokens": maxTokens
+        ]
+        if options.json { body["response_format"] = ["type": "json_object"] }
+        if let effort = options.reasoning { body["reasoning_effort"] = effort }
+        return body
+    }
+
+    private func send(path: String, body: [String: Any]?) async throws -> (Data, URLResponse) {
+        let base = configuration.baseURL.absoluteString.hasSuffix("/") ? configuration.baseURL : configuration.baseURL.appendingPathComponent("")
+        guard let url = URL(string: path, relativeTo: base)?.absoluteURL else { throw CloudAIError.badURL }
+        var request = URLRequest(url: url, timeoutInterval: configuration.provider.timeout)
+        request.httpMethod = body == nil ? "GET" : "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let key = configuration.apiKey, !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+        if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body) }
+        do {
+            return try await session.data(for: request)
+        } catch let error as URLError {
+            if error.code == .timedOut { throw CloudAIError.timedOut }
+            if error.code == .cancelled { throw CancellationError() }
+            throw CloudAIError.network(error.localizedDescription)
+        }
+    }
+
+    static func content(from data: Data) throws -> String {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = object["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any] else { throw CloudAIError.unreadable }
+        var text = (message["content"] as? String) ?? ""
+        // Some local reasoning models put their thinking inline.
+        while let start = text.range(of: "<think>"), let end = text.range(of: "</think>", range: start.upperBound..<text.endIndex) {
+            text.removeSubrange(start.lowerBound..<end.upperBound)
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw CloudAIError.unreadable }
+        return text
+    }
+
+    static func errorMessage(from data: Data) -> String {
+        if let object = try? JSONSerialization.jsonObject(with: data) {
+            if let dict = object as? [String: Any] {
+                if let error = dict["error"] as? [String: Any], let message = error["message"] as? String { return message }
+                if let message = dict["error"] as? String { return message }
+                if let message = dict["message"] as? String { return message }
+            }
+            if let list = object as? [[String: Any]], let error = list.first?["error"] as? [String: Any],
+               let message = error["message"] as? String { return message }
+        }
+        return String(data: data.prefix(300), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    /// The first JSON object in a reply, tolerating code fences and stray text around it.
+    static func jsonObject(in text: String) -> [String: Any]? {
+        guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
+              let data = String(text[start...end]).data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+}
+
+/// Keeps requests to one provider at least `minimumInterval` apart.
+actor Pacer {
+    static let shared = Pacer()
+    private var next: [AIProvider: Date] = [:]
+    func wait(for provider: AIProvider) async {
+        let interval = provider.minimumInterval
+        guard interval > 0 else { return }
+        let now = Date()
+        let start = max(now, next[provider] ?? now)
+        next[provider] = start.addingTimeInterval(interval)
+        let delay = start.timeIntervalSince(now)
+        if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+    }
+}
+
+/// API keys live in the iPhone's Keychain, only on this device, never in iCloud backups or the repo.
+enum Keychain {
+    static let service = "com.euno.ai-keys"
+
+    static func read(account: String) -> String? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                    kSecAttrAccount as String: account, kSecReturnData as String: true,
+                                    kSecMatchLimit as String: kSecMatchLimitOne]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    @discardableResult static func save(_ value: String, account: String) -> OSStatus {
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                   kSecAttrAccount as String: account]
+        SecItemDelete(base as CFDictionary)
+        guard !value.isEmpty else { return errSecSuccess }
+        var item = base
+        item[kSecValueData as String] = Data(value.utf8)
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(item as CFDictionary, nil)
+    }
+}
+
+/// The AI choices the person made in Settings. Keys are kept separately in the Keychain.
+@MainActor
+final class AISettings: ObservableObject {
+    struct Entry: Codable, Equatable { var baseURL: String; var model: String }
+    struct Stored: Codable, Equatable {
+        var provider: AIProvider = .off
+        var entries: [AIProvider: Entry] = [:]
+        var preferOverApple = false
+
+        func entry(for provider: AIProvider) -> Entry {
+            entries[provider] ?? Entry(baseURL: provider.defaultBaseURL, model: provider.defaultModel)
+        }
+        static let key = "aiSettings"
+        static func load(defaults: UserDefaults = .standard) -> Stored {
+            defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Stored.self, from: $0) } ?? Stored()
+        }
+        func save(defaults: UserDefaults = .standard) {
+            if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key) }
+        }
+    }
+
+    @Published var stored: Stored { didSet { stored.save(defaults: defaults) } }
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        stored = Stored.load(defaults: defaults)
+    }
+
+    var provider: AIProvider {
+        get { stored.provider }
+        set { stored.provider = newValue }
+    }
+    var baseURL: String {
+        get { stored.entry(for: provider).baseURL }
+        set { var entry = stored.entry(for: provider); entry.baseURL = newValue; stored.entries[provider] = entry }
+    }
+    var model: String {
+        get { stored.entry(for: provider).model }
+        set { var entry = stored.entry(for: provider); entry.model = newValue; stored.entries[provider] = entry }
+    }
+    var preferOverApple: Bool {
+        get { stored.preferOverApple }
+        set { stored.preferOverApple = newValue }
+    }
+    func apiKey(for provider: AIProvider) -> String { Keychain.read(account: provider.rawValue) ?? "" }
+    func setAPIKey(_ key: String, for provider: AIProvider) {
+        Keychain.save(key.trimmingCharacters(in: .whitespacesAndNewlines), account: provider.rawValue)
+        objectWillChange.send()
+    }
+    var configuration: CloudAI.Configuration? { CloudAI.Configuration.current(defaults: defaults) }
+}
+extension AIProvider: CodingKeyRepresentable {}

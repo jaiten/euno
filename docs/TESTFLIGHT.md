@@ -50,10 +50,16 @@ Bump `MARKETING_VERSION` in `Signing.xcconfig` (1.0 → 1.1) when you start a ne
 
 ## App Privacy answers
 
-App Store Connect asks what data the app collects. For Euno the answer is **Data Not Collected**:
+App Store Connect asks what data the app collects. With the default setup the answer is **Data Not Collected**:
 audio, transcripts and reflections never leave the device (speech recognition and Euno's
 reflection both run on-device; there are no analytics or servers). This matches
 `Privacy/App/PrivacyInfo.xcprivacy`.
+
+The optional AI model (AI Model & Memory) is off by default and set up by each user with their
+own key. When it's on, transcripts, memories and related-note summaries go to the provider they
+chose. For a private TestFlight build for yourself this needs nothing extra. Before a public
+release, describe this in the privacy policy, and if Euno ever ships its own key or server,
+App Privacy must list User Content (Other User Content) as collected but not linked or tracked.
 
 ## Notes for review
 

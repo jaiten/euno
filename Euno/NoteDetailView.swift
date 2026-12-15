@@ -44,6 +44,7 @@ struct NoteDetailView: View {
     @State private var transcript = ""
     @State private var topics = ""
     @State private var deleting = false
+    @State private var showAI = false
     @FocusState private var editing: Bool
 
     var body: some View {
@@ -205,17 +206,31 @@ struct NoteDetailView: View {
             HStack {
                 Label("Reflection", systemImage: "sparkles")
                 Spacer()
-                if note.insight != nil, !note.transcript.isEmpty, !isReflecting {
+                if note.insight != nil, !note.transcript.isEmpty, !isReflecting, !library.processing {
                     Button { Task { await library.reflect(id) } } label: { Image(systemName: "arrow.clockwise") }
                         .accessibilityLabel("Reflect again")
                 }
             }
         } footer: {
             if let insight = note.insight {
-                Text(insight.source == .onDeviceAI ? "Generated on this iPhone. \(Companion.disclaimer)"
-                     : "Based on word choice only. \(Companion.unavailableReason ?? "")")
+                VStack(alignment: .leading, spacing: 6) {
+                    if let learned = insight.learned, !learned.isEmpty, library.learningEnabled {
+                        Text("Euno will remember: " + learned.joined(separator: "; ") + ".")
+                    }
+                    switch insight.source {
+                    case .onDeviceAI: Text("Written on this iPhone by Apple Intelligence. \(Companion.disclaimer)")
+                    case .cloudAI: Text("Written by \(insight.model ?? "your AI model"). \(Companion.disclaimer)")
+                    case .basic:
+                        if let reason = insight.fallbackReason { Text("\(reason) Tap ↻ to try again.") }
+                        Text("Based on word choice only.")
+                        if !Companion.aiAvailable {
+                            Button("Set Up a Free AI Model for Deeper Reflections") { showAI = true }.font(.footnote.weight(.semibold))
+                        }
+                    }
+                }
             }
         }
+        .sheet(isPresented: $showAI) { AISettingsView() }
     }
 
     private func moodSection(_ note: VoiceNote) -> some View {

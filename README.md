@@ -1,6 +1,6 @@
 # Euno
 
-A native iPhone voice journal for finding what you talked about and reflecting on how you felt. SwiftUI, iOS 17+, no server, accounts, API keys, or paid AI dependency. On iPhones with Apple Intelligence, a gentle on-device companion suggests moods and reflects with you.
+A native iPhone voice journal for finding what you talked about and reflecting on how you felt. SwiftUI, iOS 17+, no server, accounts, or paid AI dependency. On iPhones with Apple Intelligence, a gentle on-device companion suggests moods and reflects with you; on older iPhones you can plug in a free AI model (Google Gemini, Groq, or Ollama on your own Mac).
 
 ## MVP
 
@@ -14,7 +14,7 @@ A native iPhone voice journal for finding what you talked about and reflecting o
 - Apple Natural Language wording sentiment and frequent-noun topic suggestions.
 - Actual audio measurements: speaking pace, average RMS level, quiet-audio fraction. These are not emotion predictions.
 - All-time counts of mood labels and recurring topics; a History timeline with a 12-week mood chart.
-- Euno's reflection (Apple's on-device Foundation Models, iOS 26+ with Apple Intelligence): a summary, a suggested mood you can accept with one tap, named feelings, a gentle observation, a reflective question, and a weekly look back. Without Apple Intelligence it falls back to a word-choice mood suggestion. It never overwrites your own mood, never diagnoses, and shows crisis resources (988) when a note mentions self-harm. It is not a therapist.
+- Euno's reflection (Apple's on-device Foundation Models, iOS 26+ with Apple Intelligence): a summary, a suggested mood you can accept with one tap, named feelings, a gentle observation, a reflective question, and a weekly look back. Without Apple Intelligence it can use a free AI model you set up (below), and otherwise falls back to a word-choice mood suggestion. It never overwrites your own mood, never diagnoses, and shows crisis resources (988) when a note mentions self-harm. It is not a therapist.
 
 ## Getting recordings out of Voice Memos
 
@@ -41,15 +41,32 @@ open Euno.xcodeproj
 
 Select your signing team. Change the app/extension bundle identifiers and `group.com.euno.app` in `project.yml` and `Shared/SharedInbox.swift` to identifiers registered to your team. Enable the same App Group for both targets. Run the Euno scheme on your phone. The generated Config plist/entitlement files are build inputs and should be kept with the generated project.
 
+## AI model for older iPhones
+
+On iPhones without Apple Intelligence (e.g. iPhone 13 Pro), open **… → AI Model & Memory** and pick a provider. Any OpenAI-compatible endpoint works:
+
+| Provider | Cost | Privacy | Setup |
+| --- | --- | --- | --- |
+| Google Gemini (default `gemini-flash-latest`) | Free tier | Free-tier prompts may be used by Google to improve products and read by reviewers | Get a key at aistudio.google.com/apikey and paste it in |
+| Groq (`openai/gpt-oss-120b`) | Free tier | May retain requests up to 30 days | Key from console.groq.com/keys |
+| Ollama on your Mac | Free | Nothing leaves your Wi-Fi | `OLLAMA_HOST=0.0.0.0 ollama serve`, then enter `http://<mac>.local:11434/v1` |
+| Custom | Varies | Varies | Base URL + model (+ optional key) |
+
+Keys are kept in the Keychain (this device only), never in the repo. Requests are paced for free-tier limits, retried on 429/5xx, and fall back to the basic suggestion with a visible reason if the model fails. Crisis detection runs locally and always shows support, whatever the model says. **Test with a Sample Note** checks the connection; **Reflect on N Earlier Notes** upgrades old basic reflections, oldest first.
+
+### Memory
+
+After each reflection the model may note up to three lasting facts ("Has a close friend, Sam"). These are stored on the device in `memories.json` with file protection, deduplicated, consolidated by the model past 60, and capped at 80 (your own entries are kept first). Each reflection gets these memories plus your five most recent earlier notes and three earlier notes on the same topics. You can add, edit or delete memories, turn learning off, or forget everything; deleting a note forgets what was learned from it.
+
 ## Privacy and interpretation
 
-Audio and metadata are stored in Application Support. The share extension stages imports in an App Group container. Files may be included in system backups. No cloud fallback exists: the app checks `supportsOnDeviceRecognition` and sets `requiresOnDeviceRecognition`. If speech support is unavailable, paste a transcript or retry after installing support. Permissions are requested when you start processing, not on launch.
+Audio and metadata are stored in Application Support. The share extension stages imports in an App Group container. Files may be included in system backups. Speech has no cloud fallback: the app checks `supportsOnDeviceRecognition` and sets `requiresOnDeviceRecognition`. If speech support is unavailable, paste a transcript or retry after installing support. Permissions are requested when you start processing, not on launch.
 
 Wording sentiment is a lexical signal, not a diagnosis or a reliable mood reading. Voice emotion classification is not implemented. Mood is self-reported. Quiet audio uses a fixed −40 dBFS threshold and is affected by recording gain, background noise, and other speakers. Speaking rate includes silence. Topics are frequent noun suggestions rather than semantic summaries. No pitch extraction, speaker diarization, semantic vector search, background processing guarantee, automatic emotion inference, or clinical interpretation is claimed.
 
 ## Validation
 
-XCTest (22 tests) covers search, metadata round trips, queue recovery, corrupt-index preservation, Voice Memos transfer and transcripts, History, the recorder, and the companion (the live on-device AI test skips where Apple Intelligence isn't available). See `docs/DEVICE_CHECKLIST.md` for the real-device release gate.
+XCTest (41 tests) covers search, metadata round trips, queue recovery, corrupt-index preservation, Voice Memos transfer and transcripts, History, the recorder, the companion, the cloud AI client (mocked network: retries, rate limits, unsupported options, bad replies) and memory. The live Apple Intelligence test skips where it isn't available; the live Gemini test runs only with `TEST_RUNNER_GEMINI_API_KEY` set. See `docs/DEVICE_CHECKLIST.md` for the real-device release gate.
 
 ## Architecture
 
@@ -59,5 +76,5 @@ The JSON index uses atomic replacement. If decoding fails the app preserves the 
 
 ## Next release
 
-Validate on-device imports and speech throughput first. Then add chunk-level checkpoints, transcript import matching, a stronger local semantic topic model, date-range trends, full-library export, and an evaluated acoustic emotion model with explicit uncertainty and user correction. Keep personal audio off a backend by default.
+Validate on-device imports and speech throughput first. Then add chunk-level checkpoints, transcript import matching, a stronger local semantic topic model, date-range trends, full-library export, and an evaluated acoustic emotion model with explicit uncertainty and user correction. Keep personal audio off a backend by default. If you add a cloud AI model, transcripts, memories and related-note summaries go to that provider; audio never does.
 

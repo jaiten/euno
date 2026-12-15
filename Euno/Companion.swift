@@ -5,7 +5,7 @@ import FoundationModels
 
 /// What Euno's companion noticed in one note. Stored with the note; suggestions only.
 struct NoteInsight: Codable, Equatable {
-    enum Source: String, Codable { case onDeviceAI, basic }
+    enum Source: String, Codable { case onDeviceAI, cloudAI, basic }
     var summary: String
     var suggestedMood: Mood?
     var feelings: [String]
@@ -14,6 +14,14 @@ struct NoteInsight: Codable, Equatable {
     var needsSupport: Bool
     var source: Source
     var generatedAt = Date()
+    /// Which model wrote it, for cloud reflections ("gemini-flash-latest via Google Gemini").
+    var model: String? = nil
+    /// Why a deeper reflection wasn't possible this time, shown with simple suggestions.
+    var fallbackReason: String? = nil
+    /// Lasting things the companion learned about the person from this note.
+    var learned: [String]? = nil
+
+    var isDeep: Bool { source != .basic }
 }
 
 /// A warm, reflective companion that reads a note's transcript and suggests a mood.
@@ -24,43 +32,73 @@ enum Companion {
     /// Shown whenever a note suggests someone may be in danger.
     static let supportMessage = "It sounds like things may be really hard right now. You don't have to carry this alone. Consider reaching out to someone you trust. If you might act on thoughts of harming yourself, call or text 988 (US) or your local emergency number now."
 
-    static var aiAvailable: Bool {
+    /// Apple's on-device model is ready on this iPhone.
+    static var appleAvailable: Bool {
         #if canImport(FoundationModels)
         if #available(iOS 26, *) { return SystemLanguageModel.default.isAvailable }
         #endif
         return false
     }
 
-    /// Why on-device AI isn't available, in plain words, or nil when it is.
+    /// Some model (Apple's or a cloud one from Settings) can write deeper reflections.
+    static var aiAvailable: Bool { appleAvailable || CloudAI.Configuration.current() != nil }
+
+    /// Why deeper reflections aren't available, in plain words, or nil when they are.
     static var unavailableReason: String? {
+        if aiAvailable { return nil }
+        return (appleReason ?? "") + " You can add a free AI model in Settings → AI Model."
+    }
+
+    private static var appleReason: String? {
         #if canImport(FoundationModels)
         if #available(iOS 26, *) {
             switch SystemLanguageModel.default.availability {
             case .available: return nil
-            case .unavailable(.appleIntelligenceNotEnabled): return "Turn on Apple Intelligence in Settings for deeper reflections."
-            case .unavailable(.modelNotReady): return "Apple Intelligence is still downloading. Deeper reflections will appear once it's ready."
-            case .unavailable: return "This iPhone doesn't support Apple Intelligence, so Euno uses simpler suggestions."
+            case .unavailable(.appleIntelligenceNotEnabled): return "Apple Intelligence is turned off."
+            case .unavailable(.modelNotReady): return "Apple Intelligence is still downloading."
+            case .unavailable: return "This iPhone doesn't support Apple Intelligence."
             }
         }
         #endif
-        return "Deeper reflections need Apple Intelligence (iOS 26 or later)."
+        return "Apple Intelligence needs iOS 26 and an iPhone 15 Pro or newer."
     }
 
     // MARK: One note
 
-    static func insight(title: String, transcript: String, sentiment: Double?) async -> NoteInsight {
+    /// A reflection on one note: Apple's on-device model first, then the cloud model from Settings,
+    /// then a simple word-choice suggestion. `context` is what the companion knows about the person.
+    static func insight(title: String, transcript: String, sentiment: Double?, recordedAt: Date? = nil,
+                        context: CompanionContext = .init(), cloud: CloudAI.Configuration?? = .none,
+                        session: URLSession = .shared) async -> NoteInsight {
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         let crisis = mentionsCrisis(text)
+        let cloud: CloudAI.Configuration? = cloud ?? CloudAI.Configuration.current()
+        var failure: String?
+        guard !text.isEmpty else { return basicInsight(transcript: text, sentiment: sentiment) }
+
         #if canImport(FoundationModels)
-        if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, !text.isEmpty {
-            if var insight = try? await aiInsight(title: title, transcript: text) {
+        if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, cloud?.preferOverApple != true {
+            if var insight = try? await aiInsight(title: title, transcript: text, recordedAt: recordedAt, context: context) {
                 insight.needsSupport = insight.needsSupport || crisis
                 return insight
             }
         }
         #endif
+        if let cloud {
+            do {
+                var insight = try await cloudInsight(title: title, transcript: text, recordedAt: recordedAt, context: context,
+                                                     client: CloudAI(configuration: cloud, session: session))
+                insight.needsSupport = insight.needsSupport || crisis
+                return insight
+            } catch is CancellationError {
+                failure = "Reflection was cancelled."
+            } catch {
+                failure = "\(cloud.provider.name): \(error.localizedDescription)"
+            }
+        }
         var basic = basicInsight(transcript: text, sentiment: sentiment)
         basic.needsSupport = crisis
+        basic.fallbackReason = failure
         return basic
     }
 
@@ -89,27 +127,134 @@ enum Companion {
     // MARK: Across notes
 
     /// A short reflection on recent notes, or nil without on-device AI.
-    static func weekReflection(notes: [VoiceNote]) async -> String? {
-        #if canImport(FoundationModels)
-        guard #available(iOS 26, *), SystemLanguageModel.default.isAvailable, !notes.isEmpty else { return nil }
-        let lines = notes.sorted { $0.recordedAt < $1.recordedAt }.suffix(14).map { note -> String in
-            let day = note.recordedAt.formatted(.dateTime.weekday(.wide))
+    static func weekReflection(notes: [VoiceNote], memories: [String] = [], cloud: CloudAI.Configuration?? = .none,
+                               session: URLSession = .shared) async -> String? {
+        guard !notes.isEmpty else { return nil }
+        let cloud: CloudAI.Configuration? = cloud ?? CloudAI.Configuration.current()
+        let ordered = notes.sorted { $0.recordedAt < $1.recordedAt }
+        let lines = ordered.suffix(cloud == nil ? 14 : 40).map { note -> String in
+            let day = note.recordedAt.formatted(.dateTime.weekday(.wide).hour())
             let mood = note.mood != .unassigned ? note.mood.rawValue : (note.insight?.suggestedMood?.rawValue).map { "maybe \($0)" } ?? "no mood"
-            let gist = note.insight?.summary ?? String(note.transcript.prefix(300))
+            let gist = note.insight?.isDeep == true ? note.insight!.summary : String(note.transcript.prefix(cloud == nil ? 300 : 1_200))
             return "- \(day), \(mood): \(gist)"
         }
-        let session = LanguageModelSession(instructions: instructions + """
+        let weekInstructions = instructions + """
 
-            You are now looking back over several of the person's recent voice notes. In 3 to 5 short sentences, \
+            You are now looking back over several of the person's recent voice notes. In 3 to 6 short sentences, \
             speaking to them as "you", gently describe patterns in how they've felt and what keeps coming up, \
             name one thing that seemed to help, and end with one kind, open question for the week ahead. \
-            Do not list every note. Plain text only.
-            """)
-        return try? await session.respond(to: "My recent notes:\n" + lines.joined(separator: "\n")).content
-        #else
-        return nil
+            Do not list every note. Plain text only, no headings or bullet points.
+            """
+        let known = CompanionContext(memories: Array(memories.suffix(cloud == nil ? 25 : 60))).prompt
+        let prompt = known + "My recent notes:\n" + lines.joined(separator: "\n")
+        #if canImport(FoundationModels)
+        if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, cloud?.preferOverApple != true {
+            if let reply = try? await LanguageModelSession(instructions: weekInstructions).respond(to: prompt).content { return reply }
+        }
         #endif
+        guard let cloud else { return nil }
+        return try? await CloudAI(configuration: cloud, session: session).chat(system: weekInstructions, user: prompt, json: false, maxTokens: 1_500)
     }
+
+    // MARK: Cloud model
+
+    /// Asks the cloud model for the same reflection Apple's model writes, as JSON, and validates every field.
+    static func cloudInsight(title: String, transcript: String, recordedAt: Date?, context: CompanionContext,
+                             client: CloudAI) async throws -> NoteInsight {
+        let prompt = notePrompt(title: title, transcript: transcript, recordedAt: recordedAt, context: context, limit: 24_000)
+        let reply = try await client.chat(system: instructions + "\n\n" + cloudFormat, user: prompt, json: true)
+        guard let object = CloudAI.jsonObject(in: reply) else { throw CloudAIError.unreadable }
+        return try parseCloudInsight(object, model: client.configuration.displayName)
+    }
+
+    static func parseCloudInsight(_ object: [String: Any], model: String) throws -> NoteInsight {
+        func text(_ key: String) -> String { (object[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+        let summary = text("summary")
+        guard !summary.isEmpty else { throw CloudAIError.unreadable }
+        let moodName = text("mood").lowercased()
+        let feelings = ((object["feelings"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty && $0.count <= 40 }
+        let support: Bool
+        switch object["needs_support"] ?? object["needsSupport"] {
+        case let flag as Bool: support = flag
+        case let flag as String: support = flag.lowercased() == "true"
+        case let flag as NSNumber: support = flag.boolValue
+        default: support = false
+        }
+        let remember = ((object["remember"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return NoteInsight(summary: summary,
+                           suggestedMood: Mood(rawValue: moodName).flatMap { $0 == .unassigned ? nil : $0 },
+                           feelings: Array(feelings.prefix(4)),
+                           observation: text("observation"),
+                           question: text("question"),
+                           needsSupport: support, source: .cloudAI, model: model,
+                           learned: Array(remember.prefix(3)))
+    }
+
+    /// The note plus everything the companion knows, as one prompt.
+    static func notePrompt(title: String, transcript: String, recordedAt: Date?, context: CompanionContext, limit: Int) -> String {
+        var prompt = context.prompt
+        prompt += "This voice note:\nTitle: \(title)\n"
+        if let recordedAt {
+            prompt += "Recorded: \(recordedAt.formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()))\n"
+        }
+        prompt += "Transcript:\n\"\"\"\n\(transcript.prefix(limit))\n\"\"\"\n"
+        return prompt
+    }
+
+    /// What's worth remembering, shared by both models.
+    static let rememberGuide = """
+        Lasting facts the person shared that would help you understand them in future notes: people in their life \
+        and who they are, ongoing situations, goals, what helps them, what drains them, what matters to them. \
+        Write each as a short third-person statement, e.g. "Has a sister, Maya, who lives in Lisbon" or \
+        "Running helps them reset after hard days". Only things they actually said, never guesses, diagnoses \
+        or passing details. Skip anything already in what you know. Usually zero or one; at most three.
+        """
+
+    /// Merges overlapping memories into a shorter list, or nil when no model is available.
+    static func consolidate(_ memories: [String], cloud: CloudAI.Configuration?? = .none, session: URLSession = .shared) async -> [String]? {
+        let cloud: CloudAI.Configuration? = cloud ?? CloudAI.Configuration.current()
+        let system = """
+            You maintain a private list of lasting facts about a person, used by their journaling companion. \
+            Merge duplicates and overlapping facts, keep names and specifics, drop anything trivial or outdated by a \
+            newer fact, and keep at most 40 facts. Reply with only a JSON object: {"facts": ["...", "..."]}.
+            """
+        let user = "Current facts:\n" + memories.map { "- \($0)" }.joined(separator: "\n")
+        #if canImport(FoundationModels)
+        if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, cloud?.preferOverApple != true,
+           let reply = try? await LanguageModelSession(instructions: system).respond(to: user).content,
+           let facts = CloudAI.jsonObject(in: reply)?["facts"] as? [String], !facts.isEmpty {
+            return facts
+        }
+        #endif
+        guard let cloud,
+              let reply = try? await CloudAI(configuration: cloud, session: session).chat(system: system, user: user, json: true, maxTokens: 3_000),
+              let facts = CloudAI.jsonObject(in: reply)?["facts"] as? [String], !facts.isEmpty else { return nil }
+        return facts
+    }
+
+    private static let cloudFormat = """
+        Read the whole transcript carefully before answering; voice notes ramble, and the most important \
+        feeling is often near the end or said in passing. Notice shifts in feeling within the note.
+
+        Reply with only a JSON object, no other text, using exactly these keys:
+        {
+          "summary": "1 to 3 sentences on what the person talked about and how it seemed to sit with them, starting with \\"You\\".",
+          "mood": "the one mood that best fits overall: one of happy, excited, calm, sad, anxious, frustrated, mixed",
+          "feelings": ["up to 4 feelings the person expressed or clearly implied, each one or two plain lowercase words"],
+          "observation": "2 or 3 gentle sentences: first validate, then point out something they might not have noticed, such as a shift, a need, or something that helped. Ground it in their words.",
+          "question": "one short, open, kind question to help them reflect further",
+          "needs_support": true only if they express thoughts of suicide, self-harm, or being in danger, otherwise false,
+          "remember": ["0 to 3 new lasting facts worth remembering, as described below"]
+        }
+
+        What to remember: \(rememberGuide)
+
+        If you know things about me from earlier notes, use them the way a friend who has been listening would: \
+        connect this note to what came before only where it genuinely fits ("this sounds like the pressure you \
+        described last week"), and notice progress or recurring patterns. Never invent history.
+        """
 
     private static let instructions = """
         You are Euno, a warm, calm reflection companion inside a private voice journal. \
@@ -123,13 +268,16 @@ enum Companion {
 
     #if canImport(FoundationModels)
     @available(iOS 26, *)
-    private static func aiInsight(title: String, transcript: String) async throws -> NoteInsight {
-        let session = LanguageModelSession(instructions: instructions)
-        let prompt = """
-            Title: \(title)
-            Transcript of my voice note:
-            \(transcript.prefix(5_000))
-            """
+    private static func aiInsight(title: String, transcript: String, recordedAt: Date?, context: CompanionContext) async throws -> NoteInsight {
+        let session = LanguageModelSession(instructions: instructions + """
+
+            If you know things about the person from earlier notes, connect this note to them only where it \
+            genuinely fits, like a friend who has been listening. Never invent history.
+            """)
+        // Apple's model has a small context window, so keep the background brief.
+        var brief = context
+        brief.memories = Array(brief.memories.suffix(25)); brief.recent = Array(brief.recent.suffix(3)); brief.related = Array(brief.related.prefix(2))
+        let prompt = notePrompt(title: title, transcript: transcript, recordedAt: recordedAt, context: brief, limit: 5_000)
         let result = try await session.respond(to: prompt, generating: GeneratedInsight.self).content
         return NoteInsight(
             summary: result.summary.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -137,7 +285,8 @@ enum Companion {
             feelings: Array(result.feelings.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }.prefix(3)),
             observation: result.observation.trimmingCharacters(in: .whitespacesAndNewlines),
             question: result.question.trimmingCharacters(in: .whitespacesAndNewlines),
-            needsSupport: result.needsSupport, source: .onDeviceAI)
+            needsSupport: result.needsSupport, source: .onDeviceAI, model: "Apple Intelligence",
+            learned: Array(result.remember.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(3)))
     }
     #endif
 }
@@ -159,5 +308,7 @@ struct GeneratedInsight {
     var question: String
     @Guide(description: "True only if the person expresses thoughts of suicide, self-harm, or being in danger.")
     var needsSupport: Bool
+    @Guide(description: Companion.rememberGuide, .maximumCount(3))
+    var remember: [String]
 }
 #endif

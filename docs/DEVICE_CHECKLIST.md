@@ -18,6 +18,8 @@ The Windows workspace cannot execute iOS or extension targets. Do not label this
 - [ ] Exercise 100-file imports before progressively testing the 800-note target on a charging phone. Measure memory, heat, storage, and battery rather than claiming verified throughput.
 - [ ] Edit mood, title, date, topics, reflection, transcript; restart and verify persistence/search.
 - [ ] On an Apple Intelligence iPhone, check reflections on neutral, happy, sad and mixed notes: they should stay close to what was said and never diagnose. Say a crisis phrase in a test note and confirm the 988 support card appears. On a non-Apple-Intelligence iPhone, confirm the basic suggestion and explanation appear.
+- [ ] On a non-Apple-Intelligence iPhone (e.g. 13 Pro): AI Model & Memory → Google Gemini → paste a free key → Test with a Sample Note shows "Working". Reflect on a note and confirm the footer says "Written by … via Google Gemini". Turn on airplane mode and reflect: the basic suggestion appears with a readable reason.
+- [ ] Mention a person or habit in two notes; confirm "Euno will remember" appears, the memory shows in What Euno Remembers, and the second note's reflection uses it. Delete the first note and confirm its memories go too. Run Reflect on N Earlier Notes on 10+ notes and confirm it paces without rate-limit failures.
 - [ ] Verify sentiment and topic suggestions with ambiguous and negative text; present them as suggestions.
 - [ ] Verify failed queue items have readable errors and retries.
 - [ ] Delete a recording and verify it leaves both the index and audio directory.

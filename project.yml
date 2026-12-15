@@ -35,6 +35,10 @@ targets:
         # Euno only uses Apple's built-in encryption (HTTPS isn't even used); no export paperwork needed.
         ITSAppUsesNonExemptEncryption: false
         EunoAppGroup: $(EUNO_APP_GROUP)
+        # Cloud AI uses HTTPS; this only allows plain HTTP to a Mac on the same network (Ollama).
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Euno connects to an AI model running on your Mac (Ollama) when you choose that in Settings.
         UILaunchScreen: {}
         NSSpeechRecognitionUsageDescription: Euno transcribes imported recordings on your device so you can search your thoughts.
         NSMicrophoneUsageDescription: Euno records voice notes on your iPhone so you can transcribe and reflect on them.

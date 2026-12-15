@@ -21,6 +21,15 @@
 				<string>3B52.1</string>
 			</array>
 		</dict>
+		<dict>
+			<!-- AI model choices, read only by Euno itself. -->
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

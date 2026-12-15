@@ -95,7 +95,7 @@ struct HistoryView: View {
         } else if lastSevenDays.isEmpty {
             Text("Record or import a few notes this week and Euno can reflect on them with you.").foregroundStyle(.secondary)
         } else if !Companion.aiAvailable {
-            Text(Companion.unavailableReason ?? "Weekly reflections need Apple Intelligence.").foregroundStyle(.secondary)
+            Text(Companion.unavailableReason ?? "Weekly reflections need an AI model.").foregroundStyle(.secondary)
         } else {
             Text("A gentle look back at \(lastSevenDays.count) \(lastSevenDays.count == 1 ? "note" : "notes") from the last 7 days.")
                 .foregroundStyle(.secondary)
@@ -106,7 +106,7 @@ struct HistoryView: View {
     private func reflectOnWeek() async {
         reflectingOnWeek = true
         defer { reflectingOnWeek = false }
-        weekReflection = await Companion.weekReflection(notes: lastSevenDays)
+        weekReflection = await Companion.weekReflection(notes: lastSevenDays, memories: library.memories.map(\.text))
             ?? "Euno couldn't reflect on this week just now. Try again in a moment."
     }
 
