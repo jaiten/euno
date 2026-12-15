@@ -1,8 +1,8 @@
 import Foundation
 
 enum SharedInbox {
-    // Change in BOTH entitlements when registering your own App Group.
-    static let groupID = "group.com.euno.app"
+    /// Set once in Signing.xcconfig (EUNO_APP_GROUP), which feeds both targets' entitlements and Info.plist.
+    static let groupID = Bundle.main.object(forInfoDictionaryKey: "EunoAppGroup") as? String ?? "group.com.euno.app"
     static func directory() throws -> URL {
         guard let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupID) else {
             throw NSError(domain: "Euno", code: 1, userInfo: [NSLocalizedDescriptionKey: "The shared container is unavailable. Check App Group signing."])

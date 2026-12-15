@@ -29,7 +29,7 @@ If a shared recording carries Voice Memos' own transcript (the undocumented `tsr
 
 SwiftUI cannot be compiled with Apple's iOS SDK on Windows. The included GitHub Actions workflow generates the project on a macOS runner and runs simulator builds and XCTest. Push this repository, open **Actions → iOS build and tests**, and inspect results. Download the generated project artifact if you use a hosted Mac later. CI builds are unsigned simulator builds, not installable iPhone apps.
 
-For TestFlight you still need an Apple Developer membership, signing certificates/profiles, an App Store Connect app, and a hosted macOS/Xcode build service. No signing credentials are included or requested by this project. Signed distribution is not configured yet.
+TestFlight: the app icon, privacy manifests, export-compliance flag and versioning are set up. Add your team ID and own bundle ID / App Group to `Signing.local.xcconfig`, then run `scripts/testflight.sh`. Step by step: [docs/TESTFLIGHT.md](docs/TESTFLIGHT.md). No signing credentials are stored in the repo.
 
 On a Mac or hosted Mac:
 
@@ -49,7 +49,7 @@ Wording sentiment is a lexical signal, not a diagnosis or a reliable mood readin
 
 ## Validation
 
-XCTest covers multi-field search, metadata round trips, interrupted-queue recovery, corrupt-index preservation, and empty-text analysis. Build/test requires Xcode and has not been run from the Windows authoring environment. See `docs/DEVICE_CHECKLIST.md` for the real-device release gate.
+XCTest (22 tests) covers search, metadata round trips, queue recovery, corrupt-index preservation, Voice Memos transfer and transcripts, History, the recorder, and the companion (the live on-device AI test skips where Apple Intelligence isn't available). See `docs/DEVICE_CHECKLIST.md` for the real-device release gate.
 
 ## Architecture
 
