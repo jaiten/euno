@@ -9,6 +9,7 @@ struct LibraryView: View {
     @State private var importer = false
     @State private var help = false
     @State private var showInsights = false
+    @State private var showHistory = false
     private var filtered: [VoiceNote] {
         library.notes.filter { $0.matches(query) && (!filterMood || $0.mood == mood) }
             .sorted { $0.recordedAt > $1.recordedAt }
@@ -79,6 +80,7 @@ struct LibraryView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button { help = true } label: { Image(systemName: "questionmark.circle") }.accessibilityLabel("Import help and privacy") }
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { showHistory = true } label: { Image(systemName: "calendar") }.accessibilityLabel("History")
                     Button { showInsights = true } label: { Image(systemName: "chart.bar") }.accessibilityLabel("Reflections")
                     Button { importer = true } label: { Image(systemName: "plus") }.disabled(library.importing).accessibilityLabel("Import audio")
                 }
@@ -95,6 +97,7 @@ struct LibraryView: View {
             }
             .sheet(isPresented: $help) { HelpView() }
             .sheet(isPresented: $showInsights) { InsightsView() }
+            .sheet(isPresented: $showHistory) { HistoryView() }
         }
     }
 }

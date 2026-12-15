@@ -61,6 +61,12 @@ final class EunoTests: XCTestCase {
         try file.write(from: buffer)
     }
 
+    /// The async export API is iOS 18+; the app targets iOS 17.
+    private func exportM4A(_ export: AVAssetExportSession, to url: URL) async throws {
+        guard #available(iOS 18, *) else { throw XCTSkip("Needs iOS 18 to write test m4a files") }
+        try await export.export(to: url, as: .m4a)
+    }
+
     func testImportTitleKeepsVoiceMemosName() {
         XCTAssertEqual(VoiceNote.title(forImported: URL(fileURLWithPath: "/x/Grocery thoughts.m4a")), "Grocery thoughts")
         let legacy = URL(fileURLWithPath: "/x/\(UUID().uuidString)-New Recording 12.m4a")
@@ -133,7 +139,7 @@ final class EunoTests: XCTestCase {
         item.value = ISO8601DateFormatter().string(from: recorded) as NSString
         let export = try XCTUnwrap(AVAssetExportSession(asset: AVURLAsset(url: wav), presetName: AVAssetExportPresetAppleM4A))
         export.metadata = [item]
-        try await export.export(to: m4a, as: .m4a)
+        try await exportM4A(export, to: m4a)
 
         let date = await AudioWorker.recordingDate(of: m4a)
         XCTAssertEqual(try XCTUnwrap(date).timeIntervalSince1970, recorded.timeIntervalSince1970, accuracy: 1)
@@ -195,7 +201,7 @@ final class EunoTests: XCTestCase {
         let wav = base.appendingPathComponent("raw.wav"), memo = base.appendingPathComponent("Walk home.m4a")
         try makeAudio(at: wav, seconds: 1)
         let export = try XCTUnwrap(AVAssetExportSession(asset: AVURLAsset(url: wav), presetName: AVAssetExportPresetAppleM4A))
-        try await export.export(to: memo, as: .m4a)
+        try await exportM4A(export, to: memo)
         // Append the transcript as a trailing metadata box, as a Voice Memos export carries one.
         let handle = try FileHandle(forWritingTo: memo)
         try handle.seekToEnd(); try handle.write(contentsOf: box("udta", box("tsrp", Data(memoJSON.utf8)))); try handle.close()
@@ -211,5 +217,35 @@ final class EunoTests: XCTestCase {
         XCTAssertEqual(analysed.status, .ready, analysed.error ?? "")
         XCTAssertEqual(analysed.transcript, "I walked home. Felt calm.")
         XCTAssertNotNil(analysed.features)
+    }
+
+    // MARK: History
+
+    private func note(_ title: String, _ date: Date, _ mood: Mood = .unassigned) -> VoiceNote {
+        var note = VoiceNote(title: title, filename: "\(title).m4a", digest: title, recordedAt: date, duration: 10)
+        note.mood = mood
+        return note
+    }
+
+    func testHistoryGroupsByDayNewestFirst() {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
+        let morning = Date(timeIntervalSince1970: 1_699_948_800), evening = morning.addingTimeInterval(8 * 3600)
+        let nextDay = morning.addingTimeInterval(86_400)
+        let days = History.days([note("a", morning), note("b", evening), note("c", nextDay)], calendar: calendar)
+        XCTAssertEqual(days.map { $0.notes.map(\.title) }, [["c"], ["b", "a"]])
+    }
+
+    func testWeeklyMoodsCountsOnlyLabelledNotesInRange() {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let lastWeek = now.addingTimeInterval(-7 * 86_400), longAgo = now.addingTimeInterval(-200 * 86_400)
+        let weekly = History.weeklyMoods([note("a", now, .calm), note("b", now, .calm), note("c", now, .sad),
+                                          note("d", lastWeek, .happy), note("e", now), note("f", longAgo, .sad)],
+                                         weeks: 12, now: now, calendar: calendar)
+        XCTAssertEqual(weekly.map(\.count).reduce(0, +), 4)
+        XCTAssertEqual(weekly.filter { $0.mood == .calm }.first?.count, 2)
+        XCTAssertEqual(Set(weekly.map(\.week)).count, 2)
+        XCTAssertEqual(History.mostCommonMood([note("a", now, .calm), note("b", now, .calm), note("c", now, .sad)]), .calm)
+        XCTAssertNil(History.mostCommonMood([note("a", now)]))
     }
 }
