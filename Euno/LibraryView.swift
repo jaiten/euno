@@ -10,51 +10,49 @@ struct LibraryView: View {
     @State private var showInsights = false
     @State private var showHistory = false
     @State private var recording = false
+    @State private var pendingDelete: VoiceNote?
+
     private var filtered: [VoiceNote] {
         library.notes.filter { $0.matches(query) && (moodFilter == nil || $0.mood == moodFilter) }
             .sorted { $0.recordedAt > $1.recordedAt }
-    }
-    private var thisWeek: Int {
-        let start = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? .distantPast
-        return library.notes.filter { $0.recordedAt >= start }.count
     }
     private var queued: Int { library.notes.filter { $0.status == .queued }.count }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    header
-                    recordCard
-                    if library.importing || library.processing || queued > 0 { activityCard }
-                    if let message = library.message { messageCard(message) }
-                    if !library.notes.isEmpty { moodFilterRow }
-                    notesSection
+            List {
+                statusSection
+                if filtered.isEmpty {
+                    emptyState.listRowBackground(Color.clear)
+                } else {
+                    ForEach(LibraryGroup.make(filtered)) { group in
+                        Section(group.title) {
+                            ForEach(group.notes) { note in
+                                NavigationLink(value: note.id) { NoteRow(note: note) }
+                                    .swipeActions(edge: .trailing) {
+                                        Button(role: .destructive) { pendingDelete = note } label: { Label("Delete", systemImage: "trash") }
+                                    }
+                            }
+                        }
+                    }
                 }
-                .padding(.horizontal, 18).padding(.bottom, 40)
             }
-            .scrollDismissesKeyboard(.interactively)
-            .background(CalmBackground())
-            .navigationTitle("Euno")
-            .toolbarTitleDisplayMode(.inline)
+            .listStyle(.insetGrouped)
+            .animation(.default, value: library.notes.map(\.id))
+            .navigationTitle(moodFilter.map { "\($0.label) notes" } ?? "Euno")
             .searchable(text: $query, prompt: "Search thoughts, topics, feelings")
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { help = true } label: { Image(systemName: "questionmark.circle") }.accessibilityLabel("Help and privacy")
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { showHistory = true } label: { Image(systemName: "calendar") }.accessibilityLabel("History")
-                    Button { showInsights = true } label: { Image(systemName: "chart.bar") }.accessibilityLabel("Reflections")
-                    Button { importer = true } label: { Image(systemName: "plus") }.disabled(library.importing).accessibilityLabel("Import audio")
-                }
-            }
+            .toolbar { toolbar }
             .fileImporter(isPresented: $importer, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
                 switch result {
                 case .success(let urls): Task { await library.importFiles(urls) }
                 case .failure(let error): library.message = error.localizedDescription
                 }
             }
+            .confirmationDialog("Delete \(pendingDelete?.title ?? "this note")?", isPresented: Binding(
+                get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
+                Button("Delete Recording", role: .destructive) { if let note = pendingDelete { library.delete(note.id) } }
+            } message: { Text("The audio, transcript and reflection are removed from Euno.") }
             .sheet(isPresented: $help) { HelpView() }
             .sheet(isPresented: $showInsights) { InsightsView() }
             .sheet(isPresented: $showHistory) { HistoryView() }
@@ -62,162 +60,174 @@ struct LibraryView: View {
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(Theme.greeting()).font(.largeTitle.weight(.bold))
-            Text(library.notes.isEmpty ? "Your thoughts, in your own voice."
-                 : "\(library.notes.count) notes · \(thisWeek) this week")
-                .foregroundStyle(.secondary)
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Menu {
+                Button { showHistory = true } label: { Label("History", systemImage: "calendar") }
+                Button { showInsights = true } label: { Label("Patterns", systemImage: "chart.bar.xaxis") }
+                Divider()
+                Button { help = true } label: { Label("Help & Privacy", systemImage: "questionmark.circle") }
+            } label: { Image(systemName: "ellipsis") }
+            .accessibilityLabel("More")
         }
-        .padding(.top, 6)
-    }
-
-    private var recordCard: some View {
-        Button { recording = true } label: {
-            HStack(spacing: 16) {
-                Image(systemName: "mic.fill").font(.title2.weight(.semibold)).foregroundStyle(.white)
-                    .frame(width: 58, height: 58).background(Theme.sage.gradient, in: Circle())
-                    .shadow(color: Theme.sage.opacity(0.35), radius: 10, y: 4)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Record a thought").font(.headline).foregroundStyle(.primary)
-                    Text("Talk it through. Euno listens and reflects.").font(.subheadline).foregroundStyle(.secondary)
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            Menu {
+                Picker("Mood", selection: $moodFilter) {
+                    Label("All Notes", systemImage: "tray.full").tag(Mood?.none)
+                    ForEach(Mood.labeled) { mood in Label(mood.label, systemImage: mood.symbol).tag(Mood?.some(mood)) }
                 }
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            } label: {
+                Image(systemName: moodFilter == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
             }
-            .card()
+            .accessibilityLabel("Filter by mood")
+            Button { importer = true } label: { Image(systemName: "plus") }
+                .disabled(library.importing).accessibilityLabel("Import audio")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Record a voice note")
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            // iOS 26: search and Record share the bottom toolbar, like Notes and Mail.
+            DefaultToolbarItem(kind: .search, placement: .bottomBar)
+            ToolbarSpacer(.fixed, placement: .bottomBar)
+        }
+        #endif
+        ToolbarItem(placement: .bottomBar) { recordButton }
     }
 
-    private var activityCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if library.importing || library.processing {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text(library.progress.isEmpty ? "Getting ready…" : library.progress).font(.subheadline).lineLimit(2)
+    @ViewBuilder private var statusSection: some View {
+        if library.importing || library.processing || queued > 0 || library.message != nil {
+            Section {
+                if library.importing || library.processing {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text(library.progress.isEmpty ? "Getting ready…" : library.progress)
+                            .font(.subheadline).lineLimit(2)
+                        Spacer(minLength: 0)
+                        if library.processing {
+                            Button(library.paused ? "Pausing…" : "Pause") { library.paused = true }
+                                .font(.subheadline).disabled(library.paused)
+                        }
+                    }
+                } else if queued > 0 {
+                    Button { Task { await library.processQueue() } } label: {
+                        HStack {
+                            Label("\(queued) waiting to be analysed", systemImage: "waveform.badge.magnifyingglass")
+                            Spacer()
+                            Text("Analyse").fontWeight(.semibold)
+                        }
+                    }
                 }
-                if library.processing {
-                    Button(library.paused ? "Pausing after this part…" : "Pause") { library.paused = true }
-                        .font(.subheadline.weight(.medium)).disabled(library.paused)
-                }
-            } else {
-                HStack {
-                    Label("\(queued) waiting to be analysed", systemImage: "sparkles").font(.subheadline)
-                    Spacer()
-                    Button("Analyse") { Task { await library.processQueue() } }
-                        .buttonStyle(.borderedProminent).controlSize(.small)
-                }
-            }
-        }
-        .card(padding: 14)
-    }
-
-    private func messageCard(_ message: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "info.circle").foregroundStyle(Theme.sage)
-            Text(message).font(.subheadline)
-            Spacer(minLength: 0)
-            Button { withAnimation { library.message = nil } } label: { Image(systemName: "xmark").font(.caption.weight(.bold)) }
-                .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Dismiss")
-        }
-        .card(padding: 14)
-        .transition(.opacity.combined(with: .move(edge: .top)))
-    }
-
-    private var moodFilterRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                filterChip(title: "All", emoji: nil, color: Theme.sage, selected: moodFilter == nil) { moodFilter = nil }
-                ForEach(Mood.labeled) { mood in
-                    filterChip(title: mood.label, emoji: mood.emoji, color: mood.color, selected: moodFilter == mood) {
-                        moodFilter = moodFilter == mood ? nil : mood
+                if let message = library.message {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Image(systemName: "info.circle.fill").foregroundStyle(.tint)
+                        Text(message).font(.subheadline)
+                        Spacer(minLength: 0)
+                        Button { withAnimation { library.message = nil } } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Dismiss")
                     }
                 }
             }
-            .padding(.vertical, 2)
         }
-        .scrollClipDisabled()
     }
 
-    private func filterChip(title: String, emoji: String?, color: Color, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button { withAnimation(.snappy) { action() } } label: {
-            HStack(spacing: 4) {
-                if let emoji { Text(emoji) }
-                Text(title).font(.subheadline.weight(.medium))
-            }
-            .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(selected ? color.opacity(0.25) : Color.primary.opacity(0.05), in: Capsule())
-            .overlay(Capsule().strokeBorder(selected ? color : .clear, lineWidth: 1.5))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    @ViewBuilder private var notesSection: some View {
-        if filtered.isEmpty {
-            VStack(spacing: 10) {
-                Image(systemName: "waveform").font(.system(size: 40)).foregroundStyle(Theme.sage.opacity(0.7))
-                Text(library.notes.isEmpty ? "Start with your voice" : "No matching notes").font(.headline)
-                Text(library.notes.isEmpty ? "Record a thought, or share recordings from Voice Memos to Euno."
-                     : "Try a different word, topic, or mood.")
-                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity).padding(.vertical, 30)
-        } else {
-            SectionLabel("Your notes", systemImage: "waveform")
-            LazyVStack(spacing: 12) {
-                ForEach(filtered) { note in
-                    NavigationLink(value: note.id) { NoteCard(note: note) }.buttonStyle(.plain)
+    private var emptyState: some View {
+        Group {
+            if library.notes.isEmpty {
+                ContentUnavailableView {
+                    Label("No Recordings", systemImage: "waveform")
+                } description: {
+                    Text("Record a thought, or share recordings from Voice Memos to Euno.")
+                } actions: {
+                    Button("Import from Files") { importer = true }
                 }
+            } else if !query.isEmpty {
+                ContentUnavailableView.search(text: query)
+            } else {
+                ContentUnavailableView("No \(moodFilter?.label ?? "") Notes", systemImage: moodFilter?.symbol ?? "waveform",
+                                       description: Text("Notes you mark with this mood appear here."))
             }
         }
+        .padding(.top, 40)
+    }
+
+    private var recordButton: some View {
+        Button { recording = true } label: {
+            Image(systemName: "mic.fill").font(.body.weight(.semibold))
+        }
+        .prominentGlass()
+        .tint(.red)
+        .accessibilityLabel("Record a voice note")
     }
 }
 
-struct NoteCard: View {
+/// Notes bucketed the way Notes and Voice Memos do: Today, Yesterday, Previous 7 Days, then by month.
+struct LibraryGroup: Identifiable {
+    let title: String
+    let notes: [VoiceNote]
+    var id: String { title }
+
+    static func make(_ notes: [VoiceNote], now: Date = Date(), calendar: Calendar = .current) -> [LibraryGroup] {
+        let today = calendar.startOfDay(for: now)
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        let weekAgo = calendar.date(byAdding: .day, value: -7, to: today) ?? today
+        var order: [String] = []
+        var buckets: [String: [VoiceNote]] = [:]
+        for note in notes.sorted(by: { $0.recordedAt > $1.recordedAt }) {
+            let title: String
+            if note.recordedAt >= today { title = "Today" }
+            else if note.recordedAt >= yesterday { title = "Yesterday" }
+            else if note.recordedAt >= weekAgo { title = "Previous 7 Days" }
+            else if calendar.isDate(note.recordedAt, equalTo: now, toGranularity: .year) {
+                title = note.recordedAt.formatted(.dateTime.month(.wide))
+            } else {
+                title = note.recordedAt.formatted(.dateTime.month(.wide).year())
+            }
+            if buckets[title] == nil { order.append(title) }
+            buckets[title, default: []].append(note)
+        }
+        return order.map { LibraryGroup(title: $0, notes: buckets[$0] ?? []) }
+    }
+}
+
+struct NoteRow: View {
     let note: VoiceNote
     private var preview: String {
-        if let summary = note.insight?.summary, note.insight?.source == .onDeviceAI { return summary }
+        if let insight = note.insight, insight.source == .onDeviceAI, !insight.summary.isEmpty { return insight.summary }
         if !note.transcript.isEmpty { return note.transcript }
         switch note.status {
-        case .queued: return "Waiting to be analysed…"
-        case .processing: return "Listening…"
-        case .failed: return note.error ?? "Couldn't transcribe this one."
-        case .ready: return "No words found."
+        case .queued: return "Waiting to be analysed"
+        case .processing: return "Transcribing…"
+        case .failed: return "Couldn't transcribe. Open to retry or paste a transcript."
+        case .ready: return "No speech found"
         }
     }
+    private var dateText: String {
+        Calendar.current.isDateInToday(note.recordedAt) || Calendar.current.isDateInYesterday(note.recordedAt)
+            ? note.recordedAt.formatted(date: .omitted, time: .shortened)
+            : note.recordedAt.formatted(.dateTime.month(.abbreviated).day())
+    }
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .fill(note.mood != .unassigned ? note.mood.color : (note.insight?.suggestedMood?.color ?? Color.secondary).opacity(0.35))
-                .frame(width: 5)
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(note.title).font(.headline).lineLimit(1)
-                    Spacer()
-                    Text(note.recordedAt, format: .relative(presentation: .named)).font(.caption).foregroundStyle(.secondary)
-                }
-                Text(preview).font(.subheadline).foregroundStyle(note.status == .failed ? .red : .secondary).lineLimit(2)
-                HStack(spacing: 6) {
-                    if note.mood != .unassigned { MoodChip(mood: note.mood) }
-                    else if let suggestion = note.insight?.suggestedMood { MoodChip(mood: suggestion, suggested: true) }
-                    if let feeling = note.insight?.feelings.first {
-                        Text(feeling).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer()
-                    Text(Duration.seconds(note.duration).formatted(.time(pattern: note.duration >= 3600 ? .hourMinuteSecond : .minuteSecond)))
-                        .font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
-                    if note.status != .ready {
-                        Image(systemName: note.status == .failed ? "exclamationmark.circle" : "clock")
-                            .font(.caption).foregroundStyle(note.status == .failed ? .red : .secondary)
-                    }
-                }
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(note.title).font(.body.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(dateText).font(.subheadline).foregroundStyle(.secondary)
             }
+            Text(preview)
+                .font(.subheadline)
+                .foregroundStyle(note.status == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                .lineLimit(2)
+            HStack(spacing: 10) {
+                if note.mood != .unassigned { MoodBadge(mood: note.mood) }
+                else if let suggestion = note.insight?.suggestedMood { MoodBadge(mood: suggestion, suggested: true) }
+                if note.status == .processing { ProgressView().controlSize(.mini) }
+                Spacer(minLength: 0)
+                Text(note.duration.clock).font(.footnote.monospacedDigit()).foregroundStyle(.tertiary)
+            }
+            .padding(.top, 2)
         }
-        .card(padding: 16)
-        .contentShape(Rectangle())
+        .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
     }
 }

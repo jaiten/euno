@@ -7,6 +7,9 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @Published private(set) var state: State = .idle
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var level: Float = 0
+    /// Recent levels, oldest first, for the scrolling waveform.
+    @Published private(set) var levels: [Float] = Array(repeating: 0, count: VoiceRecorder.waveformLength)
+    nonisolated static let waveformLength = 56
     @Published var error: String?
     private var recorder: AVAudioRecorder?
     private var meter: Timer?
@@ -75,6 +78,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         if let folder = fileURL?.deletingLastPathComponent() { try? FileManager.default.removeItem(at: folder) }
         recorder = nil; fileURL = nil
         stopMeter(); state = .idle; elapsed = 0; level = 0
+        levels = Array(repeating: 0, count: Self.waveformLength)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
@@ -86,6 +90,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 self.elapsed = recorder.currentTime > 0 ? recorder.currentTime : self.elapsed
                 // Map −50…0 dBFS to 0…1 for the level ring.
                 self.level = self.state == .recording ? max(0, min(1, (recorder.averagePower(forChannel: 0) + 50) / 50)) : 0
+                if self.state == .recording { self.levels.append(self.level); self.levels.removeFirst() }
             }
         }
     }
@@ -101,61 +106,83 @@ struct RecorderView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var recorder = VoiceRecorder()
     @State private var confirmDiscard = false
+    private var active: Bool { recorder.state == .recording || recorder.state == .paused }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 32) {
+            VStack(spacing: 0) {
                 Spacer()
-                Text(timeString(recorder.elapsed))
-                    .font(.system(size: 56, weight: .light, design: .rounded).monospacedDigit())
+                Waveform(levels: recorder.levels, live: recorder.state == .recording)
+                    .frame(height: 140)
+                    .padding(.horizontal, 24)
+                    .accessibilityHidden(true)
+                Text(recorder.elapsed.clock)
+                    .font(.system(size: 64, weight: .light).monospacedDigit())
+                    .contentTransition(.numericText())
+                    .padding(.top, 36)
                     .accessibilityLabel("Recorded \(Int(recorder.elapsed)) seconds")
-                Text(statusText).foregroundStyle(.secondary)
-                ZStack {
-                    Circle().stroke(Theme.sage.opacity(0.15), lineWidth: 10)
-                    Circle().trim(from: 0, to: CGFloat(recorder.level)).stroke(Theme.sage, style: StrokeStyle(lineWidth: 10, lineCap: .round))
-                        .rotationEffect(.degrees(-90)).animation(.linear(duration: 0.05), value: recorder.level)
-                    Button(action: primaryAction) {
-                        Image(systemName: recorder.state == .recording ? "pause.fill" : recorder.state == .paused ? "record.circle" : "mic.fill")
-                            .font(.system(size: 44, weight: .semibold))
-                            .frame(width: 120, height: 120)
-                            .background(recorder.state == .recording ? Color.red : Theme.sage, in: Circle())
-                            .opacity(recorder.state == .starting ? 0.6 : 1)
-                            .foregroundStyle(.white)
-                    }
-                    .accessibilityLabel(recorder.state == .recording ? "Pause" : recorder.state == .paused ? "Resume" : "Start recording")
+                Text(statusText).font(.subheadline).foregroundStyle(.secondary).padding(.top, 4)
+                if let error = recorder.error {
+                    Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).padding(.horizontal).padding(.top, 12)
                 }
-                .frame(width: 170, height: 170)
-                if recorder.state == .recording || recorder.state == .paused {
-                    Button { save() } label: {
-                        Label("Save to Euno", systemImage: "checkmark").frame(maxWidth: 260).padding(.vertical, 6)
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                if let error = recorder.error { Text(error).foregroundStyle(.red).multilineTextAlignment(.center).padding(.horizontal) }
                 Spacer()
+                controls
                 Text("Recordings stay on this iPhone and are transcribed on-device after you save.")
-                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal)
+                    .font(.footnote).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                    .padding(.horizontal, 32).padding(.top, 28).padding(.bottom, 8)
             }
-            .padding()
-            .background(CalmBackground())
-            .navigationTitle("New recording").navigationBarTitleDisplayMode(.inline)
+            .frame(maxWidth: .infinity)
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle(active ? "" : "New Recording").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { recorder.state == .idle ? dismiss() : (confirmDiscard = true) }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if active { Button("Save") { save() }.fontWeight(.semibold) }
                 }
             }
             .confirmationDialog("Discard this recording?", isPresented: $confirmDiscard, titleVisibility: .visible) {
                 Button("Discard", role: .destructive) { recorder.discard(); dismiss() }
             }
             .interactiveDismissDisabled(recorder.state != .idle)
+            .sensoryFeedback(.impact, trigger: recorder.state)
+        }
+    }
+
+    /// The Voice Memos-style control: a red dot starts, the red square stops and saves; pause sits to the left.
+    private var controls: some View {
+        HStack(spacing: 44) {
+            Button { recorder.togglePause() } label: {
+                Image(systemName: recorder.state == .paused ? "play.fill" : "pause.fill")
+                    .font(.title3).frame(width: 52, height: 52)
+                    .background(Color(.tertiarySystemFill), in: Circle())
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.plain)
+            .opacity(active ? 1 : 0).disabled(!active)
+            .accessibilityLabel(recorder.state == .paused ? "Resume recording" : "Pause recording")
+            Button(action: primaryAction) {
+                ZStack {
+                    Circle().strokeBorder(Color.secondary.opacity(0.35), lineWidth: 4).frame(width: 84, height: 84)
+                    RoundedRectangle(cornerRadius: active ? 8 : 34, style: .continuous)
+                        .fill(Color.red)
+                        .frame(width: active ? 34 : 68, height: active ? 34 : 68)
+                        .opacity(recorder.state == .starting ? 0.5 : 1)
+                }
+                .animation(.spring(duration: 0.3), value: recorder.state)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(active ? "Stop and save" : "Start recording")
+            Color.clear.frame(width: 52, height: 52)
         }
     }
 
     private var statusText: String {
         switch recorder.state {
-        case .idle: "Tap to start"
+        case .idle: "Tap to record"
         case .starting: "Starting…"
-        case .recording: "Recording…"
+        case .recording: "Recording"
         case .paused: "Paused"
         }
     }
@@ -164,7 +191,7 @@ struct RecorderView: View {
         switch recorder.state {
         case .idle: Task { await recorder.start() }
         case .starting: break
-        case .recording, .paused: recorder.togglePause()
+        case .recording, .paused: save()
         }
     }
 
@@ -173,10 +200,26 @@ struct RecorderView: View {
         Task { await library.addRecording(url) }
         dismiss()
     }
+}
 
-    private func timeString(_ time: TimeInterval) -> String {
-        let total = Int(time)
-        return total >= 3600 ? String(format: "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60)
-            : String(format: "%d:%02d", total / 60, total % 60)
+/// Symmetric bars for recent input levels, newest on the right.
+private struct Waveform: View {
+    let levels: [Float]
+    let live: Bool
+    var body: some View {
+        GeometryReader { proxy in
+            let count = max(levels.count, 1)
+            let spacing: CGFloat = 3
+            let width = max(1, (proxy.size.width - spacing * CGFloat(count - 1)) / CGFloat(count))
+            HStack(alignment: .center, spacing: spacing) {
+                ForEach(Array(levels.enumerated()), id: \.offset) { index, level in
+                    Capsule()
+                        .fill(index > count - 4 && live ? Color.red : Color.primary.opacity(0.75))
+                        .frame(width: width, height: max(3, CGFloat(level) * proxy.size.height))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.linear(duration: 0.05), value: levels)
+        }
     }
 }

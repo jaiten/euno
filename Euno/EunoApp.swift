@@ -7,8 +7,7 @@ struct EunoApp: App {
     var body: some Scene {
         WindowGroup {
             LibraryView().environmentObject(library)
-                .tint(Theme.sage)
-                .fontDesign(.rounded)
+                .tint(Theme.accent)
                 .task { await library.drainInbox() }
                 // Share sheet → Euno: iOS opens the app with the recording.
                 .onOpenURL { url in Task { await library.open(url) } }

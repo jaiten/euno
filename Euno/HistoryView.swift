@@ -77,7 +77,7 @@ struct HistoryView: View {
                         moodChart
                     }
                 } header: {
-                    Text("Your moods · last 12 weeks")
+                    Text("Moods, last 12 weeks")
                 } footer: {
                     if let common = History.mostCommonMood(library.notes) {
                         Text("Most often: \(common.label). Moods are the labels you chose.")
@@ -86,7 +86,7 @@ struct HistoryView: View {
                 Section {
                     weekCard
                 } header: {
-                    Label("Your week with Euno", systemImage: "sparkles")
+                    Text("This week")
                 }
                 if days.isEmpty {
                     ContentUnavailableView("No recordings yet", systemImage: "clock",
@@ -102,11 +102,10 @@ struct HistoryView: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(CalmBackground())
             .navigationTitle("History")
+            .listStyle(.insetGrouped)
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
-            .toolbar { Button("Done") { dismiss() } }
+            .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
         }
     }
 
@@ -115,7 +114,7 @@ struct HistoryView: View {
             HStack(spacing: 10) { ProgressView(); Text("Looking back over your week…").foregroundStyle(.secondary) }
         } else if let weekReflection {
             Text(weekReflection)
-            Button("Reflect again") { Task { await reflectOnWeek() } }.font(.subheadline)
+            Button("Reflect Again") { Task { await reflectOnWeek() } }
         } else if lastSevenDays.isEmpty {
             Text("Record or import a few notes this week and Euno can reflect on them with you.").foregroundStyle(.secondary)
         } else if !Companion.aiAvailable {
@@ -123,8 +122,7 @@ struct HistoryView: View {
         } else {
             Text("A gentle look back at \(lastSevenDays.count) \(lastSevenDays.count == 1 ? "note" : "notes") from the last 7 days.")
                 .foregroundStyle(.secondary)
-            Button { Task { await reflectOnWeek() } } label: { Label("Reflect on my week", systemImage: "sparkles") }
-                .buttonStyle(.borderedProminent)
+            Button { Task { await reflectOnWeek() } } label: { Label("Reflect on My Week", systemImage: "sparkles") }
         }
     }
 
@@ -153,7 +151,7 @@ private struct DayHeader: View {
     let day: History.Day
     var body: some View {
         HStack {
-            Text(day.date, format: .dateTime.weekday(.wide).month(.wide).day().year())
+            Text(day.date, format: .dateTime.weekday(.wide).month(.abbreviated).day())
             Spacer()
             HStack(spacing: 3) {
                 ForEach(day.notes.filter { $0.mood != .unassigned }) { note in
@@ -168,25 +166,23 @@ private struct HistoryRow: View {
     let note: VoiceNote
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            RoundedRectangle(cornerRadius: 2).fill(note.mood.color.opacity(note.mood == .unassigned ? 0.3 : 1))
-                .frame(width: 4).padding(.vertical, 2)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(note.title).font(.headline).lineLimit(1)
+                    Text(note.title).font(.body.weight(.semibold)).lineLimit(1)
                     Spacer()
-                    Text(note.recordedAt, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(.secondary)
+                    Text(note.recordedAt, format: .dateTime.hour().minute()).font(.subheadline).foregroundStyle(.secondary)
                 }
                 if !note.transcript.isEmpty {
                     Text(note.transcript).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 HStack(spacing: 6) {
                     if note.mood == .unassigned, let suggestion = note.insight?.suggestedMood {
-                        MoodChip(mood: suggestion, suggested: true)
-                    } else {
-                        MoodChip(mood: note.mood)
+                        MoodBadge(mood: suggestion, suggested: true)
+                    } else if note.mood != .unassigned {
+                        MoodBadge(mood: note.mood)
                     }
                     if !note.topics.isEmpty {
-                        Text(note.topics.prefix(3).joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(note.topics.prefix(3).joined(separator: " · ")).font(.footnote).foregroundStyle(.tertiary).lineLimit(1)
                     }
                 }
             }
