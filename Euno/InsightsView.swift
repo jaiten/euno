@@ -5,9 +5,15 @@ struct InsightsView: View {
     @Environment(\.dismiss) private var dismiss
     private var labels: [VoiceNote] { library.notes.filter { $0.mood != .unassigned } }
     private var topics: [(String, Int)] {
-        let all = library.notes.flatMap { Set($0.topics) }
-        return Dictionary(grouping: all, by: { $0 }).map { ($0.key, $0.value.count) }
-            .sorted { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }.prefix(10).map { $0 }
+        var counts: [String: Int] = [:]
+        for note in library.notes {
+            for topic in Set(note.topics) { counts[topic, default: 0] += 1 }
+        }
+        let sorted: [(String, Int)] = counts.map { (key: String, value: Int) in (key, value) }
+            .sorted { (a: (String, Int), b: (String, Int)) -> Bool in
+                a.1 == b.1 ? a.0 < b.0 : a.1 > b.1
+            }
+        return Array(sorted.prefix(10))
     }
     var body: some View {
         NavigationStack {
