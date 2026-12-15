@@ -158,4 +158,58 @@ final class EunoTests: XCTestCase {
         XCTAssertEqual(store.notes.first?.topics, ["garden"])
         XCTAssertNil(store.message, "no permission prompt or error when nothing is queued")
     }
+
+    // MARK: Voice Memos transcripts
+
+    private let memoJSON = #"{"attributedString":{"attributeTable":[{"timeRange":[0,0.5]},{"timeRange":[0.5,1.2]},{"timeRange":[1.2,2]},{"timeRange":[3,3.4]},{"timeRange":[3.4,4.1]}],"runs":["I",0," walked",1," home.",2," Felt",3," calm.",4]},"locale":{"identifier":"en_US","current":0}}"#
+
+    private func box(_ type: String, _ body: Data) -> Data {
+        var size = UInt32(8 + body.count).bigEndian
+        var data = Data(bytes: &size, count: 4)
+        data.append(Data(type.utf8)); data.append(body)
+        return data
+    }
+
+    func testParsesVoiceMemosTranscriptRuns() throws {
+        let segments = try XCTUnwrap(VoiceMemosTranscript.segments(fromJSON: Data(memoJSON.utf8)))
+        XCTAssertEqual(segments.map(\.text), ["I walked home.", "Felt calm."])
+        XCTAssertEqual(segments.map(\.start), [0, 3])
+        XCTAssertNil(VoiceMemosTranscript.segments(fromJSON: Data("not json".utf8)))
+        XCTAssertNil(VoiceMemosTranscript.segments(fromJSON: Data(#"{"attributedString":{"runs":[]}}"#.utf8)))
+    }
+
+    func testFindsTsrpBoxNestedInMetadata() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let file = box("ftyp", Data("M4A ".utf8)) + box("moov", box("trak", box("udta", box("tsrp", Data(memoJSON.utf8))))) + box("mdat", Data(count: 64))
+        try file.write(to: url)
+        XCTAssertEqual(VoiceMemosTranscript.segments(in: url)?.count, 2)
+        try (box("ftyp", Data()) + box("mdat", Data(count: 32))).write(to: url)
+        XCTAssertNil(VoiceMemosTranscript.segments(in: url))
+    }
+
+    @MainActor func testImportUsesEmbeddedTranscriptAndAnalysesWithoutSpeech() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let wav = base.appendingPathComponent("raw.wav"), memo = base.appendingPathComponent("Walk home.m4a")
+        try makeAudio(at: wav, seconds: 1)
+        let export = try XCTUnwrap(AVAssetExportSession(asset: AVURLAsset(url: wav), presetName: AVAssetExportPresetAppleM4A))
+        try await export.export(to: memo, as: .m4a)
+        // Append the transcript as a trailing metadata box, as a Voice Memos export carries one.
+        let handle = try FileHandle(forWritingTo: memo)
+        try handle.seekToEnd(); try handle.write(contentsOf: box("udta", box("tsrp", Data(memoJSON.utf8)))); try handle.close()
+
+        let store = LibraryStore(root: base.appendingPathComponent("Library"))
+        await store.importFiles([memo])
+        let note = try XCTUnwrap(store.notes.first)
+        XCTAssertEqual(note.transcript, "I walked home. Felt calm.")
+        XCTAssertEqual(note.status, .queued)
+
+        await store.processQueue()
+        let analysed = try XCTUnwrap(store.notes.first)
+        XCTAssertEqual(analysed.status, .ready, analysed.error ?? "")
+        XCTAssertEqual(analysed.transcript, "I walked home. Felt calm.")
+        XCTAssertNotNil(analysed.features)
+    }
 }

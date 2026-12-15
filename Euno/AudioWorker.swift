@@ -2,7 +2,11 @@ import AVFoundation
 import CryptoKit
 import Foundation
 
-struct ImportedAudio { let filename: String; let digest: String; let date: Date; let duration: Double }
+struct ImportedAudio {
+    let filename: String; let digest: String; let date: Date; let duration: Double
+    /// The transcript Voice Memos embedded in the file, if any.
+    var transcript: [TranscriptSegment]? = nil
+}
 struct PreparedAudio { let chunks: [URL]; let rmsDB: Double; let pauseFraction: Double }
 
 actor AudioWorker {
@@ -28,7 +32,8 @@ actor AudioWorker {
             try FileManager.default.copyItem(at: source, to: destination)
         }
         return ImportedAudio(filename: filename, digest: digest, date: date,
-                             duration: Double(audio.length) / audio.processingFormat.sampleRate)
+                             duration: Double(audio.length) / audio.processingFormat.sampleRate,
+                             transcript: VoiceMemosTranscript.segments(in: source))
     }
 
     /// The creation date stored in the audio file's metadata, if it has one.

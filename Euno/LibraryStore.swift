@@ -75,9 +75,12 @@ final class LibraryStore: ObservableObject {
             for (url, result) in zip(batch, results) {
                 guard case .success(let imported) = result else { failures += 1; continue }
                 if notes.contains(where: { $0.digest == imported.digest }) { duplicates += 1; indexed.insert(url); continue }
-                notes.append(VoiceNote(title: VoiceNote.title(forImported: url),
-                                       filename: imported.filename, digest: imported.digest,
-                                       recordedAt: imported.date, duration: imported.duration))
+                var note = VoiceNote(title: VoiceNote.title(forImported: url),
+                                     filename: imported.filename, digest: imported.digest,
+                                     recordedAt: imported.date, duration: imported.duration)
+                // Voice Memos' own transcript: keep it, so processing only analyses.
+                if let transcript = imported.transcript { note.segments = transcript }
+                notes.append(note)
                 batchIndexed.append(url)
             }
             if notes.count > before {

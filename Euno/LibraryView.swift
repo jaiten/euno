@@ -110,7 +110,7 @@ struct HelpView: View {
                     Text("For large libraries, import in batches and keep Euno open while processing. The queue resumes when you return; failed recordings can be retried.")
                 }
                 Section("Existing Apple transcripts") {
-                    Text("Euno cannot read the private Voice Memos library or fetch its transcripts automatically. Copy a transcript from Voice Memos and paste it into a note to skip transcription.")
+                    Text("When a shared recording already has a Voice Memos transcript, Euno uses it instead of transcribing again. If one doesn't come through, copy the transcript from Voice Memos and paste it into the note.")
                 }
                 Section("Your data") {
                     Text("Audio, transcripts, and tags are stored in the app on this device. Speech requests require on-device support; there is no cloud fallback or analytics SDK. System device backups may include app data.")

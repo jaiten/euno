@@ -8,7 +8,7 @@ A native iPhone voice journal for finding what you talked about and reflecting o
 - Streaming SHA-256 duplicate detection and local audio copies.
 - Persistent processing queue, pause between chunks, restart recovery, per-note retries.
 - On-device English (US) transcription, split into 45-second chunks with timestamped playback.
-- Paste an existing Apple transcript to skip recognition.
+- Reuses the transcript Voice Memos embeds in shared recordings, or a pasted one, to skip recognition.
 - Search across title, transcript, topics, reflection, and mood; filter by self-reported mood.
 - Editable titles, dates, topics, mood, and reflections. Audio/transcript export and individual deletion.
 - Apple Natural Language wording sentiment and frequent-noun topic suggestions.
@@ -22,7 +22,7 @@ A native iPhone voice journal for finding what you talked about and reflecting o
 
 Either way a note keeps the recording's Voice Memos name and takes its date from the recording date stored in the audio file (falling back to the file date). Re-sharing a recording that is already imported is detected by its SHA-256 and skipped. Start with a small batch to validate the workflow on your phone, then use manageable batches for an 800-note library. Keep Euno foregrounded and plugged in while transcribing.
 
-There is no public API used here to enumerate Apple's private Voice Memos database or automatically extract its native transcripts. To reuse one, copy it from Voice Memos, paste it into Euno's transcript editor, and Save. Recordings without an embedded date fall back to the file's creation date, which may be the export date; correct those manually.
+If a shared recording carries Voice Memos' own transcript (the undocumented `tsrp` metadata box written by iOS 18+), Euno imports it with its timings and skips speech recognition; the note is still analysed for topics, sentiment and audio measurements. This format is not a public API, so when it is absent or changes Euno falls back to on-device transcription, and you can always paste a transcript. Euno cannot browse the Voice Memos library itself. Recordings without an embedded date fall back to the file's creation date, which may be the export date; correct those manually.
 
 ## Build from Windows
 
