@@ -330,12 +330,21 @@ enum EunoAI {
         return token.hasPrefix("$(") ? "" : token
     }
     /// A random ID for this install, so usage limits apply per phone. It identifies nothing else.
+    /// Kept in the Keychain so it survives reinstalls; falls back to app storage where the Keychain
+    /// isn't available (unsigned simulator builds), so it never changes between requests.
     static var installID: String {
-        if let id = Keychain.read(account: "install-id"), UUID(uuidString: id) != nil { return id }
-        let id = UUID().uuidString
-        Keychain.save(id, account: "install-id")
+        lock.lock(); defer { lock.unlock() }
+        if let cachedID { return cachedID }
+        let id = [Keychain.read(account: "install-id"), UserDefaults.standard.string(forKey: "eunoInstallID")]
+            .compactMap { $0 }.first { UUID(uuidString: $0) != nil } ?? UUID().uuidString
+        if Keychain.read(account: "install-id") != id, Keychain.save(id, account: "install-id") != errSecSuccess {
+            UserDefaults.standard.set(id, forKey: "eunoInstallID")
+        }
+        cachedID = id
         return id
     }
+    nonisolated(unsafe) private static var cachedID: String?
+    private static let lock = NSLock()
 }
 
 /// Keeps requests to one provider at least `minimumInterval` apart.
