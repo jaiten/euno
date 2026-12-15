@@ -17,6 +17,7 @@ The Windows workspace cannot execute iOS or extension targets. Do not label this
 - [ ] Pause and background while processing; confirm queue recovery and retry after termination.
 - [ ] Exercise 100-file imports before progressively testing the 800-note target on a charging phone. Measure memory, heat, storage, and battery rather than claiming verified throughput.
 - [ ] Edit mood, title, date, topics, reflection, transcript; restart and verify persistence/search.
+- [ ] On an Apple Intelligence iPhone, check reflections on neutral, happy, sad and mixed notes: they should stay close to what was said and never diagnose. Say a crisis phrase in a test note and confirm the 988 support card appears. On a non-Apple-Intelligence iPhone, confirm the basic suggestion and explanation appear.
 - [ ] Verify sentiment and topic suggestions with ambiguous and negative text; present them as suggestions.
 - [ ] Verify failed queue items have readable errors and retries.
 - [ ] Delete a recording and verify it leaves both the index and audio directory.

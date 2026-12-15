@@ -1,6 +1,6 @@
 # Euno
 
-A native iPhone voice journal for finding what you talked about and reflecting on how you felt. SwiftUI, iOS 17+, no server, accounts, API keys, or paid AI dependency.
+A native iPhone voice journal for finding what you talked about and reflecting on how you felt. SwiftUI, iOS 17+, no server, accounts, API keys, or paid AI dependency. On iPhones with Apple Intelligence, a gentle on-device companion suggests moods and reflects with you.
 
 ## MVP
 
@@ -13,7 +13,8 @@ A native iPhone voice journal for finding what you talked about and reflecting o
 - Editable titles, dates, topics, mood, and reflections. Audio/transcript export and individual deletion.
 - Apple Natural Language wording sentiment and frequent-noun topic suggestions.
 - Actual audio measurements: speaking pace, average RMS level, quiet-audio fraction. These are not emotion predictions.
-- All-time counts of mood labels and recurring topics.
+- All-time counts of mood labels and recurring topics; a History timeline with a 12-week mood chart.
+- Euno's reflection (Apple's on-device Foundation Models, iOS 26+ with Apple Intelligence): a summary, a suggested mood you can accept with one tap, named feelings, a gentle observation, a reflective question, and a weekly look back. Without Apple Intelligence it falls back to a word-choice mood suggestion. It never overwrites your own mood, never diagnoses, and shows crisis resources (988) when a note mentions self-harm. It is not a therapist.
 
 ## Getting recordings out of Voice Memos
 

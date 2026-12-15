@@ -236,11 +236,32 @@ final class LibraryStore: ObservableObject {
                 notes[index].features = VoiceFeatures(rmsDB: prepared.rmsDB, pauseFraction: prepared.pauseFraction,
                     wordsPerMinute: Double(text.split(whereSeparator: \.isWhitespace).count) / max(notes[index].duration / 60, 0.01))
                 notes[index].status = .ready
+                // The companion's reflection; a suggestion only, so it never touches `mood`.
+                let title = notes[index].title, sentiment = notes[index].sentiment
+                progress = "Reflecting on \(title)"
+                let insight = await Companion.insight(title: title, transcript: text, sentiment: sentiment)
+                if let current = notes.firstIndex(where: { $0.id == id }) { notes[current].insight = insight }
             } catch is CancellationError { notes[index].status = .queued }
             catch { notes[index].status = .failed; notes[index].error = error.localizedDescription }
             try? FileManager.default.removeItem(at: temporary)
             guard save() else { paused = true; return }
         }
+    }
+    @Published var reflecting: Set<UUID> = []
+    /// Generate (or regenerate) the companion's reflection for one note on request.
+    func reflect(_ id: UUID) async {
+        guard let note = notes.first(where: { $0.id == id }), !note.transcript.isEmpty, !reflecting.contains(id) else { return }
+        reflecting.insert(id)
+        defer { reflecting.remove(id) }
+        let insight = await Companion.insight(title: note.title, transcript: note.transcript, sentiment: note.sentiment)
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        notes[index].insight = insight
+        save()
+    }
+    func acceptSuggestedMood(_ id: UUID) {
+        guard let i = notes.firstIndex(where: { $0.id == id }), let mood = notes[i].insight?.suggestedMood else { return }
+        notes[i].mood = mood
+        save()
     }
     func retry(_ id: UUID) {
         guard let i = notes.firstIndex(where: { $0.id == id }), notes[i].status != .processing else { return }

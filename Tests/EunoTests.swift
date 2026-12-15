@@ -272,4 +272,46 @@ final class EunoTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: scratch.path))
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: inbox.path), [])
     }
+
+    // MARK: Companion
+
+    func testBasicInsightSuggestsMoodFromWordingOnly() {
+        XCTAssertEqual(Companion.basicInsight(transcript: "Great day", sentiment: 0.8).suggestedMood, .happy)
+        XCTAssertEqual(Companion.basicInsight(transcript: "Awful day", sentiment: -0.7).suggestedMood, .sad)
+        XCTAssertEqual(Companion.basicInsight(transcript: "Went to the shop", sentiment: 0).suggestedMood, .calm)
+        XCTAssertNil(Companion.basicInsight(transcript: "", sentiment: nil).suggestedMood)
+        XCTAssertEqual(Companion.basicInsight(transcript: "x", sentiment: 0.5).source, .basic)
+    }
+
+    func testCrisisLanguageAlwaysShowsSupport() async {
+        XCTAssertTrue(Companion.mentionsCrisis("Sometimes I think everyone would be better off without me"))
+        XCTAssertTrue(Companion.mentionsCrisis("I keep thinking about Suicide"))
+        XCTAssertFalse(Companion.mentionsCrisis("This deadline is killing me, I could die of embarrassment"))
+        let insight = await Companion.insight(title: "Night", transcript: "I want to die, I can't do this", sentiment: -0.9)
+        XCTAssertTrue(insight.needsSupport)
+    }
+
+    func testCompanionNeverOverwritesOwnMoodAndOldLibrariesStillLoad() throws {
+        let old = #"[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","title":"Old","filename":"a.m4a","digest":"d","importedAt":0,"recordedAt":0,"duration":1,"status":"ready","segments":[],"topics":[],"mood":"calm","reflection":""}]"#
+        var notes = try JSONDecoder().decode([VoiceNote].self, from: Data(old.utf8))
+        XCTAssertNil(notes[0].insight)
+        notes[0].insight = Companion.basicInsight(transcript: "Brilliant", sentiment: 0.9)
+        XCTAssertEqual(notes[0].mood, .calm)
+        XCTAssertEqual(notes[0].insight?.suggestedMood, .happy)
+        let round = try JSONDecoder().decode([VoiceNote].self, from: JSONEncoder().encode(notes))
+        XCTAssertEqual(round[0].insight, notes[0].insight)
+    }
+
+    func testOnDeviceAIReflectsWhenAvailable() async throws {
+        guard Companion.aiAvailable else { throw XCTSkip(Companion.unavailableReason ?? "On-device AI unavailable") }
+        let insight = await Companion.insight(title: "Evening",
+            transcript: "Finally finished the big project at work. I'm exhausted but honestly so relieved, and I celebrated with a long walk by the river.",
+            sentiment: 0.4)
+        print("AI insight:", insight)
+        XCTAssertEqual(insight.source, .onDeviceAI)
+        XCTAssertFalse(insight.summary.isEmpty)
+        XCTAssertFalse(insight.question.isEmpty)
+        XCTAssertNotNil(insight.suggestedMood)
+        XCTAssertFalse(insight.needsSupport)
+    }
 }

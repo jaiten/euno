@@ -3,7 +3,7 @@ import SwiftUI
 
 @MainActor
 final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
-    enum State { case idle, recording, paused }
+    enum State { case idle, starting, recording, paused }
     @Published private(set) var state: State = .idle
     @Published private(set) var elapsed: TimeInterval = 0
     @Published private(set) var level: Float = 0
@@ -22,8 +22,10 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
     func start() async {
         guard state == .idle else { return }
+        state = .starting
         guard await AVAudioApplication.requestRecordPermission() else {
             error = "Allow microphone access in Settings to record in Euno."
+            state = .idle
             return
         }
         do {
@@ -46,6 +48,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             startMeter()
         } catch {
             self.error = "Couldn't start recording: \(error.localizedDescription)"
+            state = .idle
         }
     }
 
@@ -108,20 +111,21 @@ struct RecorderView: View {
                     .accessibilityLabel("Recorded \(Int(recorder.elapsed)) seconds")
                 Text(statusText).foregroundStyle(.secondary)
                 ZStack {
-                    Circle().stroke(Color.accentColor.opacity(0.15), lineWidth: 10)
-                    Circle().trim(from: 0, to: CGFloat(recorder.level)).stroke(Color.accentColor, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    Circle().stroke(Theme.sage.opacity(0.15), lineWidth: 10)
+                    Circle().trim(from: 0, to: CGFloat(recorder.level)).stroke(Theme.sage, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                         .rotationEffect(.degrees(-90)).animation(.linear(duration: 0.05), value: recorder.level)
                     Button(action: primaryAction) {
-                        Image(systemName: recorder.state == .idle ? "mic.fill" : recorder.state == .recording ? "pause.fill" : "record.circle")
+                        Image(systemName: recorder.state == .recording ? "pause.fill" : recorder.state == .paused ? "record.circle" : "mic.fill")
                             .font(.system(size: 44, weight: .semibold))
                             .frame(width: 120, height: 120)
-                            .background(recorder.state == .recording ? Color.red : Color.accentColor, in: Circle())
+                            .background(recorder.state == .recording ? Color.red : Theme.sage, in: Circle())
+                            .opacity(recorder.state == .starting ? 0.6 : 1)
                             .foregroundStyle(.white)
                     }
-                    .accessibilityLabel(recorder.state == .idle ? "Start recording" : recorder.state == .recording ? "Pause" : "Resume")
+                    .accessibilityLabel(recorder.state == .recording ? "Pause" : recorder.state == .paused ? "Resume" : "Start recording")
                 }
                 .frame(width: 170, height: 170)
-                if recorder.state != .idle {
+                if recorder.state == .recording || recorder.state == .paused {
                     Button { save() } label: {
                         Label("Save to Euno", systemImage: "checkmark").frame(maxWidth: 260).padding(.vertical, 6)
                     }
@@ -133,6 +137,7 @@ struct RecorderView: View {
                     .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal)
             }
             .padding()
+            .background(CalmBackground())
             .navigationTitle("New recording").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -149,13 +154,18 @@ struct RecorderView: View {
     private var statusText: String {
         switch recorder.state {
         case .idle: "Tap to start"
+        case .starting: "Starting…"
         case .recording: "Recording…"
         case .paused: "Paused"
         }
     }
 
     private func primaryAction() {
-        if recorder.state == .idle { Task { await recorder.start() } } else { recorder.togglePause() }
+        switch recorder.state {
+        case .idle: Task { await recorder.start() }
+        case .starting: break
+        case .recording, .paused: recorder.togglePause()
+        }
     }
 
     private func save() {

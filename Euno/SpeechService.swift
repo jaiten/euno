@@ -32,7 +32,10 @@ final class SpeechService {
                             TranscriptSegment(start: offset + $0.timestamp, text: $0.substring)
                         }
                         self?.finish(.success(segments), id: id)
-                    } else if let error { self?.finish(.failure(error), id: id) }
+                    } else if let error {
+                        // Recognizer errors are cryptic ("Failed to initialize recognizer"); say what to do instead.
+                        self?.finish(.failure(self?.failure("Speech recognition couldn't run on this device just now. Try again, or paste a transcript.") ?? error), id: id)
+                    }
                 }
             }
             timeout = Task { [weak self] in

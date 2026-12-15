@@ -35,6 +35,8 @@ struct VoiceNote: Codable, Identifiable {
     var reflection = ""
     var features: VoiceFeatures?
     var error: String?
+    /// Euno's reflection and mood suggestion. Never overrides `mood`, which is the person's own label.
+    var insight: NoteInsight?
     var transcript: String { segments.map(\.text).joined(separator: " ") }
     /// A note title from an imported file name. Drops the `UUID-` prefix older share-extension
     /// builds added, so a Voice Memos recording keeps its own name.
@@ -49,7 +51,7 @@ struct VoiceNote: Codable, Identifiable {
     }
     func matches(_ query: String) -> Bool {
         query.split(whereSeparator: \.isWhitespace).allSatisfy { term in
-            [title, transcript, topics.joined(separator: " "), mood.rawValue, reflection]
+            [title, transcript, topics.joined(separator: " "), mood.rawValue, reflection, insight?.feelings.joined(separator: " ") ?? ""]
                 .joined(separator: " ").localizedCaseInsensitiveContains(String(term))
         }
     }

@@ -57,6 +57,12 @@ enum History {
 struct HistoryView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
+    @State private var weekReflection: String?
+    @State private var reflectingOnWeek = false
+    private var lastSevenDays: [VoiceNote] {
+        let start = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? .distantPast
+        return library.notes.filter { $0.recordedAt >= start && !$0.transcript.isEmpty }
+    }
     private var days: [History.Day] { History.days(library.notes) }
     private var weekly: [History.WeekMood] { History.weeklyMoods(library.notes) }
 
@@ -77,6 +83,11 @@ struct HistoryView: View {
                         Text("Most often: \(common.label). Moods are the labels you chose.")
                     }
                 }
+                Section {
+                    weekCard
+                } header: {
+                    Label("Your week with Euno", systemImage: "sparkles")
+                }
                 if days.isEmpty {
                     ContentUnavailableView("No recordings yet", systemImage: "clock",
                         description: Text("Your notes appear here by the day you recorded them."))
@@ -91,10 +102,37 @@ struct HistoryView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(CalmBackground())
             .navigationTitle("History")
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
             .toolbar { Button("Done") { dismiss() } }
         }
+    }
+
+    @ViewBuilder private var weekCard: some View {
+        if reflectingOnWeek {
+            HStack(spacing: 10) { ProgressView(); Text("Looking back over your week…").foregroundStyle(.secondary) }
+        } else if let weekReflection {
+            Text(weekReflection)
+            Button("Reflect again") { Task { await reflectOnWeek() } }.font(.subheadline)
+        } else if lastSevenDays.isEmpty {
+            Text("Record or import a few notes this week and Euno can reflect on them with you.").foregroundStyle(.secondary)
+        } else if !Companion.aiAvailable {
+            Text(Companion.unavailableReason ?? "Weekly reflections need Apple Intelligence.").foregroundStyle(.secondary)
+        } else {
+            Text("A gentle look back at \(lastSevenDays.count) \(lastSevenDays.count == 1 ? "note" : "notes") from the last 7 days.")
+                .foregroundStyle(.secondary)
+            Button { Task { await reflectOnWeek() } } label: { Label("Reflect on my week", systemImage: "sparkles") }
+                .buttonStyle(.borderedProminent)
+        }
+    }
+
+    private func reflectOnWeek() async {
+        reflectingOnWeek = true
+        defer { reflectingOnWeek = false }
+        weekReflection = await Companion.weekReflection(notes: lastSevenDays)
+            ?? "Euno couldn't reflect on this week just now. Try again in a moment."
     }
 
     private var moodChart: some View {
@@ -142,10 +180,11 @@ private struct HistoryRow: View {
                     Text(note.transcript).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 HStack(spacing: 6) {
-                    Text(note.mood.label)
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 8).padding(.vertical, 2)
-                        .background(note.mood.color.opacity(0.18), in: Capsule())
+                    if note.mood == .unassigned, let suggestion = note.insight?.suggestedMood {
+                        MoodChip(mood: suggestion, suggested: true)
+                    } else {
+                        MoodChip(mood: note.mood)
+                    }
                     if !note.topics.isEmpty {
                         Text(note.topics.prefix(3).joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
