@@ -294,7 +294,7 @@ struct HelpView: View {
                     Text("A daily check-in takes 30 seconds: pick a mood and rate your energy, sleep, stress and connection from 1 to 5. History shows how they change, and Euno's reflections take them into account. You can turn on a daily reminder in History.")
                 }
                 Section("Euno's reflections") {
-                    Text("After a note is transcribed, Euno suggests a mood, names the feelings it hears, and offers a gentle observation and a question to reflect on. On iPhones with Apple Intelligence this uses Apple's on-device model, so your words never leave your phone. On other iPhones you can add a free AI model in AI Model & Memory. Without one, suggestions come from word choice alone.")
+                    Text("After a note is transcribed, Euno suggests a mood, names the feelings it hears, and offers a gentle observation and a question to reflect on. On iPhones with Apple Intelligence this uses Apple's on-device model, so your words never leave your phone. On other iPhones Euno AI writes them, or a model you choose in AI Model & Memory. Without one, suggestions come from word choice alone.")
                     Text("Euno can remember lasting things you share, like the people in your life and what helps you, so later reflections understand you better. You can see, edit, or delete every memory, or turn learning off, in AI Model & Memory.")
                     Text(Companion.disclaimer)
                     Text("If you're struggling or thinking about harming yourself, please reach out to someone you trust, or call or text 988 in the US, or your local emergency number.")

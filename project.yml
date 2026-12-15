@@ -35,6 +35,9 @@ targets:
         # Euno only uses Apple's built-in encryption (HTTPS isn't even used); no export paperwork needed.
         ITSAppUsesNonExemptEncryption: false
         EunoAppGroup: $(EUNO_APP_GROUP)
+        # Euno AI: the hosted model in server/. Empty unless set in Signing.local.xcconfig.
+        EunoAIHost: $(EUNO_AI_HOST)
+        EunoAIToken: $(EUNO_AI_TOKEN)
         # Cloud AI uses HTTPS; this only allows plain HTTP to a Mac on the same network (Ollama).
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true

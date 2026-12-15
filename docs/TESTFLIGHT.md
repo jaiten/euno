@@ -55,8 +55,12 @@ audio, transcripts and reflections never leave the device (speech recognition an
 reflection both run on-device; there are no analytics or servers). This matches
 `Privacy/App/PrivacyInfo.xcprivacy`.
 
-The optional AI model (AI Model & Memory) is off by default and set up by each user with their
-own key. When it's on, transcripts, memories and related-note summaries go to the provider they
+Euno AI (the hosted model in `server/`) is on by default in builds that set `EUNO_AI_HOST`.
+Transcripts, memories and related-note summaries then go through Euno's server to Google Gemini.
+For a public release, list "Other User Content" (app functionality, not linked, no tracking) in
+App Privacy, use a paid Gemini key, and name Google in the privacy policy. See server/README.md.
+
+People can also choose their own model in AI Model & Memory. When it's on, transcripts, memories and related-note summaries go to the provider they
 chose. For a private TestFlight build for yourself this needs nothing extra. Before a public
 release, describe this in the privacy policy, and if Euno ever ships its own key or server,
 App Privacy must list User Content (Other User Content) as collected but not linked or tracked.

@@ -20,7 +20,7 @@ struct AISettingsView: View {
             Form {
                 statusSection
                 providerSection
-                if settings.provider != .off { connectionSection }
+                if settings.provider == .euno { eunoSection } else if settings.provider != .off { connectionSection }
                 if settings.provider != .off { testSection }
                 memorySection
                 if Companion.aiAvailable, !library.notesWithSimpleReflections.isEmpty { catchUpSection }
@@ -49,19 +49,21 @@ struct AISettingsView: View {
         } footer: {
             Text(Companion.appleAvailable
                  ? "Apple's on-device model is used first; a model below is used if it's unavailable, or always if you prefer it."
+                 : EunoAI.isConfigured ? "Euno AI writes your reflections. You can also use your own model below."
                  : "Pick a model below for deeper reflections. Gemini and Groq have free API keys; Ollama runs free on your Mac.")
         }
     }
 
     private var activeModel: String {
         if Companion.appleAvailable, settings.configuration?.preferOverApple != true { return "Apple Intelligence" }
-        return settings.configuration.map(\.model) ?? "Simple suggestions"
+        guard let configuration = settings.configuration else { return "Simple suggestions" }
+        return configuration.provider == .euno ? "Euno AI" : configuration.model
     }
 
     private var providerSection: some View {
         Section {
             Picker("Model provider", selection: $settings.provider) {
-                ForEach(AIProvider.allCases) { Text($0.name).tag($0) }
+                ForEach(AIProvider.available) { Text($0.name).tag($0) }
             }
             .pickerStyle(.navigationLink)
         } footer: {
@@ -126,6 +128,18 @@ struct AISettingsView: View {
         }
     }
 
+    private var eunoSection: some View {
+        Section {
+            Label("Ready to use, no account or key needed.", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+            if Companion.appleAvailable {
+                Toggle("Use instead of Apple Intelligence", isOn: $settings.preferOverApple)
+            }
+        } footer: {
+            Text(AIProvider.euno.privacyNote)
+        }
+    }
+
     private var testSection: some View {
         Section {
             Button {
@@ -151,7 +165,7 @@ struct AISettingsView: View {
                 EmptyView()
             }
         } footer: {
-            if settings.configuration == nil { Text(settings.provider.needsKey ? "Add an API key to test." : "Add a server address and model to test.") }
+            if settings.configuration == nil, settings.provider != .euno { Text(settings.provider.needsKey ? "Add an API key to test." : "Add a server address and model to test.") }
         }
     }
 

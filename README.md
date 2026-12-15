@@ -47,7 +47,9 @@ A 30-second daily check-in with no recording: a mood plus energy, sleep, stress 
 
 ## AI model for older iPhones
 
-On iPhones without Apple Intelligence (e.g. iPhone 13 Pro), open **… → AI Model & Memory** and pick a provider. Any OpenAI-compatible endpoint works:
+**Euno AI (built in).** `server/` is a small Vercel function that forwards reflection requests to Gemini with Euno's own key, with usage limits and no logging of content. Builds with `EUNO_AI_HOST` and `EUNO_AI_TOKEN` set in `Signing.local.xcconfig` use it by default, so nobody enters a key. Setup: [server/README.md](server/README.md).
+
+**Your own model.** In **… → AI Model & Memory** you can instead pick a provider. Any OpenAI-compatible endpoint works:
 
 | Provider | Cost | Privacy | Setup |
 | --- | --- | --- | --- |
@@ -70,7 +72,7 @@ Wording sentiment is a lexical signal, not a diagnosis or a reliable mood readin
 
 ## Validation
 
-XCTest (48 tests) covers search, metadata round trips, queue recovery, corrupt-index preservation, Voice Memos transfer and transcripts, History, the recorder, the companion, the cloud AI client (mocked network: retries, rate limits, unsupported options, bad replies) and memory. The live Apple Intelligence test skips where it isn't available; the live Gemini test runs only with `TEST_RUNNER_GEMINI_API_KEY` set. See `docs/DEVICE_CHECKLIST.md` for the real-device release gate.
+XCTest (52 tests) plus `server/` Node tests (7) covers search, metadata round trips, queue recovery, corrupt-index preservation, Voice Memos transfer and transcripts, History, the recorder, the companion, the cloud AI client (mocked network: retries, rate limits, unsupported options, bad replies) and memory. The live Apple Intelligence test skips where it isn't available; the live Gemini test runs only with `TEST_RUNNER_GEMINI_API_KEY` set. See `docs/DEVICE_CHECKLIST.md` for the real-device release gate.
 
 ## Architecture
 
