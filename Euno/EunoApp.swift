@@ -4,6 +4,7 @@ import SwiftUI
 struct EunoApp: App {
     @StateObject private var library = LibraryStore()
     @Environment(\.scenePhase) private var phase
+    init() { CheckInReminder.shared.activate() }
     var body: some Scene {
         WindowGroup {
             LibraryView().environmentObject(library)

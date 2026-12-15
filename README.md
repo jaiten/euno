@@ -41,6 +41,10 @@ open Euno.xcodeproj
 
 Select your signing team. Change the app/extension bundle identifiers and `group.com.euno.app` in `project.yml` and `Shared/SharedInbox.swift` to identifiers registered to your team. Enable the same App Group for both targets. Run the Euno scheme on your phone. The generated Config plist/entitlement files are build inputs and should be kept with the generated project.
 
+## Check-ins
+
+A 30-second daily check-in with no recording: a mood plus energy, sleep, stress and connection rated 1–5, and an optional line of text. Home shows today's check-in, or a prompt with your streak. History charts the last 30 days, says when a measure has shifted by half a point or more over two weeks, and counts check-in moods in the mood chart. An optional daily reminder is a local notification. Reflections see the week of check-ins before a note, and the weekly reflection uses them too. Stored in `checkins.json` with file protection.
+
 ## AI model for older iPhones
 
 On iPhones without Apple Intelligence (e.g. iPhone 13 Pro), open **… → AI Model & Memory** and pick a provider. Any OpenAI-compatible endpoint works:
@@ -66,7 +70,7 @@ Wording sentiment is a lexical signal, not a diagnosis or a reliable mood readin
 
 ## Validation
 
-XCTest (41 tests) covers search, metadata round trips, queue recovery, corrupt-index preservation, Voice Memos transfer and transcripts, History, the recorder, the companion, the cloud AI client (mocked network: retries, rate limits, unsupported options, bad replies) and memory. The live Apple Intelligence test skips where it isn't available; the live Gemini test runs only with `TEST_RUNNER_GEMINI_API_KEY` set. See `docs/DEVICE_CHECKLIST.md` for the real-device release gate.
+XCTest (48 tests) covers search, metadata round trips, queue recovery, corrupt-index preservation, Voice Memos transfer and transcripts, History, the recorder, the companion, the cloud AI client (mocked network: retries, rate limits, unsupported options, bad replies) and memory. The live Apple Intelligence test skips where it isn't available; the live Gemini test runs only with `TEST_RUNNER_GEMINI_API_KEY` set. See `docs/DEVICE_CHECKLIST.md` for the real-device release gate.
 
 ## Architecture
 

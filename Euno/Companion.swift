@@ -127,9 +127,9 @@ enum Companion {
     // MARK: Across notes
 
     /// A short reflection on recent notes, or nil without on-device AI.
-    static func weekReflection(notes: [VoiceNote], memories: [String] = [], cloud: CloudAI.Configuration?? = .none,
+    static func weekReflection(notes: [VoiceNote], memories: [String] = [], checkIns: [CheckIn] = [], cloud: CloudAI.Configuration?? = .none,
                                session: URLSession = .shared) async -> String? {
-        guard !notes.isEmpty else { return nil }
+        guard !notes.isEmpty || !checkIns.isEmpty else { return nil }
         let cloud: CloudAI.Configuration? = cloud ?? CloudAI.Configuration.current()
         let ordered = notes.sorted { $0.recordedAt < $1.recordedAt }
         let lines = ordered.suffix(cloud == nil ? 14 : 40).map { note -> String in
@@ -140,13 +140,18 @@ enum Companion {
         }
         let weekInstructions = instructions + """
 
-            You are now looking back over several of the person's recent voice notes. In 3 to 6 short sentences, \
+            You are now looking back over the person's recent voice notes and quick daily check-ins \
+            (a mood plus energy, sleep, stress and connection rated 1 to 5; for stress, higher is harder). In 3 to 6 short sentences, \
             speaking to them as "you", gently describe patterns in how they've felt and what keeps coming up, \
             name one thing that seemed to help, and end with one kind, open question for the week ahead. \
             Do not list every note. Plain text only, no headings or bullet points.
             """
         let known = CompanionContext(memories: Array(memories.suffix(cloud == nil ? 25 : 60))).prompt
-        let prompt = known + "My recent notes:\n" + lines.joined(separator: "\n")
+        let now = Date()
+        let checkInLines = checkIns.sorted { $0.date < $1.date }.suffix(14).map { "- " + $0.line(relativeTo: now) }
+        var prompt = known
+        if !lines.isEmpty { prompt += "My recent notes:\n" + lines.joined(separator: "\n") + "\n\n" }
+        if !checkInLines.isEmpty { prompt += "My check-ins this week:\n" + checkInLines.joined(separator: "\n") }
         #if canImport(FoundationModels)
         if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, cloud?.preferOverApple != true {
             if let reply = try? await LanguageModelSession(instructions: weekInstructions).respond(to: prompt).content { return reply }

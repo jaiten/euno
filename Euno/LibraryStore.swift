@@ -12,6 +12,8 @@ final class LibraryStore: ObservableObject {
     @Published var paused = false
     /// What the companion has learned about the person; see Memory.swift.
     @Published private(set) var memories: [Memory] = []
+    /// Quick daily check-ins, newest last.
+    @Published private(set) var checkIns: [CheckIn] = []
     /// Whether the companion adds new memories after reflecting. Existing ones are still used.
     @Published var learningEnabled = true { didSet { saveMemories() } }
     /// The cloud model to use; `.none` reads Settings. Tests inject one along with a mock session.
@@ -44,6 +46,10 @@ final class LibraryStore: ObservableObject {
             if let data = try? Data(contentsOf: memoryFile), let stored = try? JSONDecoder().decode(StoredMemories.self, from: data) {
                 memories = stored.items; learningEnabled = stored.learning
             }
+            if let data = try? Data(contentsOf: self.root.appendingPathComponent("checkins.json")),
+               let stored = try? JSONDecoder().decode([CheckIn].self, from: data) {
+                checkIns = stored.sorted { $0.date < $1.date }
+            }
         } catch { canSave = false; message = "Library could not be opened: \(error.localizedDescription). Existing data has been preserved." }
     }
     @discardableResult func save() -> Bool {
@@ -54,6 +60,23 @@ final class LibraryStore: ObservableObject {
         } catch { message = "Could not save: \(error.localizedDescription)"; return false }
     }
     func audioURL(_ note: VoiceNote) -> URL { audioDirectory.appendingPathComponent(note.filename) }
+
+    // MARK: Check-ins
+
+    func saveCheckIn(_ checkIn: CheckIn) {
+        var checkIn = checkIn
+        checkIn.note = checkIn.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !checkIn.isEmpty else { return }
+        if let i = checkIns.firstIndex(where: { $0.id == checkIn.id }) { checkIns[i] = checkIn } else { checkIns.append(checkIn) }
+        checkIns.sort { $0.date < $1.date }
+        saveCheckIns()
+    }
+    func deleteCheckIn(_ id: UUID) { checkIns.removeAll { $0.id == id }; saveCheckIns() }
+    private func saveCheckIns() {
+        do {
+            try JSONEncoder().encode(checkIns).write(to: root.appendingPathComponent("checkins.json"), options: [.atomic, .completeFileProtection])
+        } catch { message = "Could not save your check-in: \(error.localizedDescription)" }
+    }
 
     // MARK: Companion memory
 
@@ -80,7 +103,7 @@ final class LibraryStore: ObservableObject {
 
     /// Everything the companion should know when reflecting on `note`.
     func context(for note: VoiceNote) -> CompanionContext {
-        CompanionContext.make(for: note, in: notes, memories: memories)
+        CompanionContext.make(for: note, in: notes, memories: memories, checkIns: checkIns)
     }
 
     /// Reflects on one note with full context, stores the result, and learns from it.

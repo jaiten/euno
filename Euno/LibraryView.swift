@@ -12,6 +12,9 @@ struct LibraryView: View {
     @State private var recording = false
     @State private var showAI = false
     @State private var pendingDelete: VoiceNote?
+    @State private var checkingIn = false
+    @State private var editingCheckIn: CheckIn?
+    @ObservedObject private var reminder = CheckInReminder.shared
 
     private var filtered: [VoiceNote] {
         library.notes.filter { $0.matches(query) && (moodFilter == nil || $0.mood == moodFilter) }
@@ -23,6 +26,7 @@ struct LibraryView: View {
         NavigationStack {
             List {
                 statusSection
+                if query.isEmpty && moodFilter == nil { checkInSection }
                 if filtered.isEmpty {
                     emptyState.listRowBackground(Color.clear)
                 } else {
@@ -59,12 +63,20 @@ struct LibraryView: View {
             .sheet(isPresented: $showHistory) { HistoryView() }
             .sheet(isPresented: $showAI) { AISettingsView() }
             .fullScreenCover(isPresented: $recording) { RecorderView() }
+            .sheet(isPresented: $checkingIn) { CheckInView() }
+            .sheet(item: $editingCheckIn) { CheckInView(editing: $0) }
+            .onChange(of: reminder.openRequested, initial: true) { _, requested in
+                guard requested else { return }
+                reminder.openRequested = false
+                if CheckIns.today(library.checkIns) == nil { checkingIn = true }
+            }
         }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Menu {
+                Button { checkingIn = true } label: { Label("Check In", systemImage: "checkmark.circle") }
                 Button { showHistory = true } label: { Label("History", systemImage: "calendar") }
                 Button { showInsights = true } label: { Label("Patterns", systemImage: "chart.bar.xaxis") }
                 Button { showAI = true } label: { Label("AI Model & Memory", systemImage: "sparkles") }
@@ -132,6 +144,39 @@ struct LibraryView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private var checkInSection: some View {
+        if let today = CheckIns.today(library.checkIns) {
+            Section("Today's check-in") {
+                Button { editingCheckIn = today } label: { CheckInSummary(checkIn: today, showDate: false) }
+                    .buttonStyle(.plain)
+            }
+        } else {
+            Section {
+                Button { checkingIn = true } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.title2).foregroundStyle(Theme.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("How are you today?").font(.headline).foregroundStyle(.primary)
+                            Text(checkInPrompt).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Check in. How are you today?")
+            }
+        }
+    }
+
+    private var checkInPrompt: String {
+        let streak = CheckIns.streak(library.checkIns)
+        return streak > 0 ? "Check in to keep your \(streak)-day streak going." : "A 30-second check-in. No recording needed."
     }
 
     private var emptyState: some View {
@@ -244,6 +289,9 @@ struct HelpView: View {
                     Text("In Voice Memos, share one recording (••• → Share) or several (Edit, select, Share), then tap Euno. They import as soon as you switch back to Euno, keeping their Voice Memos names and recording dates. If Euno isn't in the share sheet, tap More and turn it on.")
                     Text("Recordings saved in Files: Open With → Euno imports straight away, or use the + button to pick several.")
                     Text("For large libraries, import in batches and keep Euno open while processing. The queue resumes when you return; failed recordings can be retried.")
+                }
+                Section("Check-ins") {
+                    Text("A daily check-in takes 30 seconds: pick a mood and rate your energy, sleep, stress and connection from 1 to 5. History shows how they change, and Euno's reflections take them into account. You can turn on a daily reminder in History.")
                 }
                 Section("Euno's reflections") {
                     Text("After a note is transcribed, Euno suggests a mood, names the feelings it hears, and offers a gentle observation and a question to reflect on. On iPhones with Apple Intelligence this uses Apple's on-device model, so your words never leave your phone. On other iPhones you can add a free AI model in AI Model & Memory. Without one, suggestions come from word choice alone.")

@@ -24,13 +24,18 @@ enum History {
 
     /// How many notes carry each mood label, per week, for the `weeks` weeks ending with `now`'s week.
     static func weeklyMoods(_ notes: [VoiceNote], weeks: Int = 12, now: Date = Date(), calendar: Calendar = .current) -> [WeekMood] {
+        weeklyMoods(notes.map { ($0.recordedAt, $0.mood) }, weeks: weeks, now: now, calendar: calendar)
+    }
+
+    /// Same, for any dated moods (notes and check-ins together).
+    static func weeklyMoods(_ entries: [(date: Date, mood: Mood)], weeks: Int = 12, now: Date = Date(), calendar: Calendar = .current) -> [WeekMood] {
         guard let thisWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start,
               let firstWeek = calendar.date(byAdding: .weekOfYear, value: -(weeks - 1), to: thisWeek) else { return [] }
         var counts: [Date: [Mood: Int]] = [:]
-        for note in notes where note.mood != .unassigned {
-            guard let week = calendar.dateInterval(of: .weekOfYear, for: note.recordedAt)?.start,
+        for entry in entries where entry.mood != .unassigned {
+            guard let week = calendar.dateInterval(of: .weekOfYear, for: entry.date)?.start,
                   week >= firstWeek, week <= thisWeek else { continue }
-            counts[week, default: [:]][note.mood, default: 0] += 1
+            counts[week, default: [:]][entry.mood, default: 0] += 1
         }
         return counts.keys.sorted().flatMap { week in
             Mood.labeled.compactMap { mood in counts[week]?[mood].map { WeekMood(week: week, mood: mood, count: $0) } }
@@ -55,14 +60,20 @@ struct HistoryView: View {
         let start = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? .distantPast
         return library.notes.filter { $0.recordedAt >= start && !$0.transcript.isEmpty }
     }
-    private var weekly: [History.WeekMood] { History.weeklyMoods(library.notes) }
+    private var lastSevenDaysCheckIns: [CheckIn] {
+        let start = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? .distantPast
+        return library.checkIns.filter { $0.date >= start }
+    }
+    private var weekly: [History.WeekMood] {
+        History.weeklyMoods(library.notes.map { ($0.recordedAt, $0.mood) } + library.checkIns.map { ($0.date, $0.mood) })
+    }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     if weekly.isEmpty {
-                        Text("Add a mood to your notes to see how you've felt over the last 12 weeks.")
+                        Text("Check in or add a mood to your notes to see how you've felt over the last 12 weeks.")
                             .foregroundStyle(.secondary)
                     } else {
                         moodChart
@@ -71,9 +82,10 @@ struct HistoryView: View {
                     Text("Moods, last 12 weeks")
                 } footer: {
                     if let common = History.mostCommonMood(library.notes) {
-                        Text("Most often: \(common.label). Moods are the labels you chose.")
+                        Text("Most often in notes: \(common.label). Moods are the labels you chose, from notes and check-ins.")
                     }
                 }
+                CheckInsSection()
                 Section {
                     weekCard
                 } header: {
@@ -92,21 +104,28 @@ struct HistoryView: View {
         } else if let weekReflection {
             Text(weekReflection)
             Button("Reflect Again") { Task { await reflectOnWeek() } }
-        } else if lastSevenDays.isEmpty {
-            Text("Record or import a few notes this week and Euno can reflect on them with you.").foregroundStyle(.secondary)
+        } else if lastSevenDays.isEmpty && lastSevenDaysCheckIns.isEmpty {
+            Text("Record a few notes or check in this week and Euno can reflect on them with you.").foregroundStyle(.secondary)
         } else if !Companion.aiAvailable {
             Text(Companion.unavailableReason ?? "Weekly reflections need an AI model.").foregroundStyle(.secondary)
         } else {
-            Text("A gentle look back at \(lastSevenDays.count) \(lastSevenDays.count == 1 ? "note" : "notes") from the last 7 days.")
+            Text("A gentle look back at \(weekSummary) from the last 7 days.")
                 .foregroundStyle(.secondary)
             Button { Task { await reflectOnWeek() } } label: { Label("Reflect on My Week", systemImage: "sparkles") }
         }
     }
 
+    private var weekSummary: String {
+        var parts: [String] = []
+        if !lastSevenDays.isEmpty { parts.append("\(lastSevenDays.count) \(lastSevenDays.count == 1 ? "note" : "notes")") }
+        if !lastSevenDaysCheckIns.isEmpty { parts.append("\(lastSevenDaysCheckIns.count) \(lastSevenDaysCheckIns.count == 1 ? "check-in" : "check-ins")") }
+        return parts.joined(separator: " and ")
+    }
+
     private func reflectOnWeek() async {
         reflectingOnWeek = true
         defer { reflectingOnWeek = false }
-        weekReflection = await Companion.weekReflection(notes: lastSevenDays, memories: library.memories.map(\.text))
+        weekReflection = await Companion.weekReflection(notes: lastSevenDays, memories: library.memories.map(\.text), checkIns: lastSevenDaysCheckIns)
             ?? "Euno couldn't reflect on this week just now. Try again in a moment."
     }
 

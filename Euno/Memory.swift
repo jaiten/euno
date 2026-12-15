@@ -65,10 +65,13 @@ struct CompanionContext: Equatable {
     var recent: [String] = []
     /// Older notes about the same topics.
     var related: [String] = []
-    var isEmpty: Bool { memories.isEmpty && recent.isEmpty && related.isEmpty }
+    /// Check-ins from the week before this note, oldest first.
+    var checkIns: [String] = []
+    var isEmpty: Bool { memories.isEmpty && recent.isEmpty && related.isEmpty && checkIns.isEmpty }
 
     /// Builds the context for `note` from the rest of the library.
-    static func make(for note: VoiceNote, in notes: [VoiceNote], memories: [Memory], recentCount: Int = 5, relatedCount: Int = 3) -> CompanionContext {
+    static func make(for note: VoiceNote, in notes: [VoiceNote], memories: [Memory], checkIns: [CheckIn] = [],
+                     recentCount: Int = 5, relatedCount: Int = 3, checkInCount: Int = 7) -> CompanionContext {
         let earlier = notes.filter { $0.id != note.id && $0.recordedAt <= note.recordedAt && !$0.transcript.isEmpty }
             .sorted { $0.recordedAt > $1.recordedAt }
         let recent = Array(earlier.prefix(recentCount))
@@ -83,7 +86,15 @@ struct CompanionContext: Equatable {
         let related: [VoiceNote] = scored.prefix(relatedCount).map { $0.note }
         return CompanionContext(memories: memories.map(\.text),
                                 recent: recent.reversed().map { line($0, relativeTo: note.recordedAt) },
-                                related: related.map { line($0, relativeTo: note.recordedAt) })
+                                related: related.map { line($0, relativeTo: note.recordedAt) },
+                                checkIns: recentCheckIns(checkIns, before: note.recordedAt, limit: checkInCount))
+    }
+
+    /// Up to `limit` check-ins from the 7 days up to `date` (a little after, for a check-in made just after recording), oldest first.
+    static func recentCheckIns(_ checkIns: [CheckIn], before date: Date, limit: Int) -> [String] {
+        let start = date.addingTimeInterval(-7 * 86_400), end = date.addingTimeInterval(3_600)
+        return checkIns.filter { $0.date >= start && $0.date <= end }.sorted { $0.date < $1.date }
+            .suffix(limit).map { $0.line(relativeTo: date) }
     }
 
     static func line(_ note: VoiceNote, relativeTo date: Date) -> String {
@@ -102,6 +113,9 @@ struct CompanionContext: Equatable {
         }
         if !recent.isEmpty {
             text += "My most recent notes before this one, oldest first:\n" + recent.map { "- \($0)" }.joined(separator: "\n") + "\n\n"
+        }
+        if !checkIns.isEmpty {
+            text += "My quick daily check-ins around then (ratings out of 5), oldest first:\n" + checkIns.map { "- \($0)" }.joined(separator: "\n") + "\n\n"
         }
         if !related.isEmpty {
             text += "Older notes about similar things:\n" + related.map { "- \($0)" }.joined(separator: "\n") + "\n\n"
