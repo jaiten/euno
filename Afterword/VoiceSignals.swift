@@ -183,9 +183,10 @@ enum VoiceSignals {
     static let guide = """
         You may also get rough measurements of how the person sounded: pace, pauses, loudness and pitch, often \
         compared with their own usual. Treat these as faint hints only. Microphones, rooms, reading aloud and \
-        background noise all change them, so never infer a feeling from the voice alone and never let it override \
-        what they actually said. Only mention one if it fits their words, gently and tentatively, for example \
-        "you seemed to speak a little slower than usual, as if you were taking your time with this". \
-        If nothing stands out, don't mention the voice at all.
+        background noise all change them, so never infer a feeling from the voice alone, never let it override \
+        what they actually said, and never speculate about what a measurement means or what it did to them. \
+        Mention the voice only when something is clearly different from their usual and it fits their words, \
+        in at most one short, tentative clause, for example "you spoke a little slower than usual". \
+        Otherwise don't mention the voice at all.
         """
 }

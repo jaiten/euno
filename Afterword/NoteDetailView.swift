@@ -324,7 +324,9 @@ struct NoteDetailView: View {
             value.segments = transcript.isEmpty ? [] : [TranscriptSegment(start: 0, text: transcript)]
             value.sentiment = TextAnalysis.sentiment(transcript)
             value.features = nil
-            value.status = transcript.isEmpty ? .queued : .ready
+            // Queued either way: with a transcript, the queue skips speech recognition and only measures
+            // the audio (pace, pauses, pitch) and reflects, so a pasted transcript gets the same analysis.
+            value.status = .queued
             value.error = nil
             value.insight = nil // stale once the words change; reflect again from the note
             if topics == current.topics.joined(separator: ", ") { topics = TextAnalysis.topics(transcript).joined(separator: ", ") }
@@ -332,6 +334,6 @@ struct NoteDetailView: View {
         value.topics = topics.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         library.update(value); draft = value
         editing = false
-        if transcript != current.transcript, !transcript.isEmpty { Task { await library.reflect(id) } }
+        if transcript != current.transcript, !transcript.isEmpty { Task { await library.processQueue() } }
     }
 }

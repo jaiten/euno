@@ -254,6 +254,22 @@ final class AfterwordTests: XCTestCase {
         XCTAssertNil(History.mostCommonMood([note("a", now)]))
     }
 
+    func testTimelineGroupsByDayAndPrefersYourOwnMood() {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        var perceived = note("perceived", now.addingTimeInterval(-60))
+        perceived.insight = NoteInsight(summary: "s", suggestedMood: .anxious, feelings: ["tense"], observation: "", question: "",
+                                        needsSupport: false, source: .cloudAI)
+        var labelled = perceived; labelled.id = UUID(); labelled.title = "labelled"; labelled.mood = .calm
+        let days = History.timeline([note("yesterday", now.addingTimeInterval(-86_400), .sad), perceived, labelled], calendar: calendar)
+        XCTAssertEqual(days.map { $0.notes.map(\.title) }, [["perceived", "labelled"], ["yesterday"]])
+        XCTAssertEqual(History.mood(of: perceived)?.mood, .anxious)
+        XCTAssertEqual(History.mood(of: perceived)?.perceived, true)
+        XCTAssertEqual(History.mood(of: labelled)?.mood, .calm)
+        XCTAssertEqual(History.mood(of: labelled)?.perceived, false)
+        XCTAssertNil(History.mood(of: note("none", now)))
+    }
+
     // MARK: Recorder
 
     func testRecordingFilenameMakesAReadableTitle() {

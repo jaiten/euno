@@ -42,6 +42,21 @@ enum History {
         }
     }
 
+    /// The mood to show for a note: the person's own label, otherwise the one the AI perceived.
+    static func mood(of note: VoiceNote) -> (mood: Mood, perceived: Bool)? {
+        if note.mood != .unassigned { return (note.mood, false) }
+        return note.insight?.suggestedMood.map { ($0, true) }
+    }
+
+    struct Day: Identifiable { let date: Date; let notes: [VoiceNote]; var id: Date { date } }
+
+    /// Notes grouped by the day they were recorded, newest day and newest note first.
+    static func timeline(_ notes: [VoiceNote], limit: Int = 60, calendar: Calendar = .current) -> [Day] {
+        let recent = notes.filter { $0.status != .failed }.sorted { $0.recordedAt > $1.recordedAt }.prefix(limit)
+        let days = Dictionary(grouping: recent) { calendar.startOfDay(for: $0.recordedAt) }
+        return days.keys.sorted(by: >).map { Day(date: $0, notes: days[$0]!.sorted { $0.recordedAt > $1.recordedAt }) }
+    }
+
     /// The most frequent mood label among notes, ties broken by the order moods are listed in.
     static func mostCommonMood(_ notes: [VoiceNote]) -> Mood? {
         let labeled = notes.filter { $0.mood != .unassigned }
@@ -65,7 +80,8 @@ struct HistoryView: View {
         return library.checkIns.filter { $0.date >= start }
     }
     private var weekly: [History.WeekMood] {
-        History.weeklyMoods(library.notes.map { ($0.recordedAt, $0.mood) } + library.checkIns.map { ($0.date, $0.mood) })
+        History.weeklyMoods(library.notes.map { ($0.recordedAt, History.mood(of: $0)?.mood ?? .unassigned) }
+                            + library.checkIns.map { ($0.date, $0.mood) })
     }
 
     var body: some View {
@@ -82,9 +98,11 @@ struct HistoryView: View {
                     Text("Moods, last 12 weeks")
                 } footer: {
                     if let common = History.mostCommonMood(library.notes) {
-                        Text("Most often in notes: \(common.label). Moods are the labels you chose, from notes and check-ins.")
+                        Text("Most often in notes: \(common.label). ")
                     }
+                    Text("From your check-ins and notes: your own mood label where you chose one, otherwise the mood Afterword perceived.")
                 }
+                timelineSections
                 CheckInsSection()
                 Section {
                     weekCard
@@ -93,8 +111,29 @@ struct HistoryView: View {
                 }
             }
             .navigationTitle("History")
+            .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
             .listStyle(.insetGrouped)
             .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
+        }
+    }
+
+    @ViewBuilder private var timelineSections: some View {
+        let days = History.timeline(library.notes)
+        if !days.isEmpty {
+            Section {
+                ForEach(days) { day in
+                    Text(day.date.formatted(.dateTime.weekday(.wide).month(.wide).day().year()))
+                        .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        .listRowSeparator(.hidden, edges: .bottom)
+                    ForEach(day.notes) { note in
+                        NavigationLink(value: note.id) { TimelineRow(note: note) }
+                    }
+                }
+            } header: {
+                Text("Voice notes")
+            } footer: {
+                Text("When each note was recorded, with your mood or, marked with ?, the mood and feelings Afterword perceived.")
+            }
         }
     }
 
@@ -140,5 +179,33 @@ struct HistoryView: View {
         .frame(height: 180)
         .padding(.vertical, 8)
         .accessibilityLabel("Mood labels per week")
+    }
+}
+
+/// One note in the History timeline: when it was recorded, its mood and the feelings the AI heard.
+struct TimelineRow: View {
+    let note: VoiceNote
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(note.recordedAt.formatted(date: .omitted, time: .shortened))
+                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                .frame(minWidth: 64, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(note.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                HStack(spacing: 8) {
+                    if let shown = History.mood(of: note) { MoodBadge(mood: shown.mood, suggested: shown.perceived) }
+                    if let feelings = note.insight?.feelings, !feelings.isEmpty {
+                        Text(feelings.joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                if History.mood(of: note) == nil && note.insight == nil {
+                    Text(note.status == .ready ? "Not reflected on yet" : "Waiting to be analysed")
+                        .font(.footnote).foregroundStyle(.tertiary)
+                }
+            }
+            Spacer(minLength: 0)
+            AIStatusIcon(note: note)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
