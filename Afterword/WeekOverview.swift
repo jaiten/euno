@@ -168,8 +168,8 @@ struct GeneratedWeek {
 }
 #endif
 
-/// The overview card at the top of the home screen: the gist in serif and what helped or weighed as chips.
-/// Tapping it opens the week in detail.
+/// The overview card at the top of the home screen: just the gist in serif.
+/// Tapping it opens the week in detail, with what helped and what weighed on you.
 struct WeekOverviewCard: View {
     let overview: WeekOverview?
     let loading: Bool
@@ -193,8 +193,6 @@ struct WeekOverviewCard: View {
                     Text(WeekOverview.fit(overview.feeling))
                         .font(Theme.Fonts.reflection)
                         .fixedSize(horizontal: false, vertical: true)
-                    if !overview.helped.isEmpty { TopicGroup(title: "Helped", symbol: "plus", items: Array(overview.helped.prefix(2))) }
-                    if !overview.weighing.isEmpty { TopicGroup(title: "Weighed on you", symbol: "minus", items: Array(overview.weighing.prefix(2))) }
                     HStack(spacing: 4) {
                         Text("Your week in detail").font(.subheadline.weight(.medium))
                         Image(systemName: "chevron.right").font(.caption.weight(.semibold))
