@@ -123,9 +123,9 @@ enum CloudAIError: LocalizedError, Equatable {
         switch self {
         case .notConfigured: "No AI model is set up."
         case .badURL: "The server address isn't a valid URL."
-        case .unauthorized: "The API key was rejected. Check it in Settings → AI Model."
+        case .unauthorized: "The AI service turned this request down. Try again later."
         case .rateLimited: "The free tier's request limit was reached. Try again in a minute, or tomorrow if the daily limit is used up."
-        case .modelNotFound(let model): "The model \"\(model)\" isn't available. Choose another in Settings → AI Model."
+        case .modelNotFound(let model): "The model \"\(model)\" isn't available right now."
         case .server(let code, let message): "The AI service returned an error (\(code))\(message.isEmpty ? "" : ": \(message)")."
         case .network(let message): "Couldn't reach the AI service: \(message)"
         case .timedOut: "The AI service took too long to answer."
@@ -146,28 +146,11 @@ struct CloudAI: Sendable {
 
         var displayName: String { provider == .afterword ? "Afterword AI" : "\(model) via \(provider.name)" }
 
-        /// The saved configuration, or nil when AI is off or incomplete.
+        /// The model behind reflections when Apple Intelligence isn't available: always Afterword AI,
+        /// or nil in builds without an Afterword AI server.
         static func current(defaults: UserDefaults = .standard) -> Configuration? {
-            guard let connection = connection(defaults: defaults), !connection.model.isEmpty else { return nil }
-            return connection
-        }
-
-        /// Enough to talk to the server (address and key), even before a model is chosen; used to list models.
-        static func connection(defaults: UserDefaults = .standard) -> Configuration? {
-            let settings = AISettings.Stored.load(defaults: defaults)
-            guard settings.provider != .off else { return nil }
-            if settings.provider == .afterword {
-                guard let url = AfterwordAI.baseURL else { return nil }
-                return Configuration(provider: .afterword, baseURL: url, model: AIProvider.afterword.defaultModel, apiKey: nil,
-                                     preferOverApple: settings.preferOverApple)
-            }
-            let entry = settings.entry(for: settings.provider)
-            let key = Keychain.read(account: settings.provider.rawValue)
-            guard let url = URL(string: entry.baseURL.trimmingCharacters(in: .whitespaces)),
-                  let scheme = url.scheme, ["http", "https"].contains(scheme.lowercased()), url.host != nil,
-                  !settings.provider.needsKey || !(key ?? "").isEmpty else { return nil }
-            return Configuration(provider: settings.provider, baseURL: url, model: entry.model.trimmingCharacters(in: .whitespaces),
-                                 apiKey: key, preferOverApple: settings.preferOverApple)
+            guard let url = AfterwordAI.baseURL else { return nil }
+            return Configuration(provider: .afterword, baseURL: url, model: AIProvider.afterword.defaultModel, apiKey: nil)
         }
     }
 

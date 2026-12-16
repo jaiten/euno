@@ -106,11 +106,18 @@ struct RecorderView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var recorder = VoiceRecorder()
     @State private var confirmDiscard = false
+    /// A question being answered, shown while recording (from the week overview).
+    var prompt: String? = nil
     private var active: Bool { recorder.state == .recording || recorder.state == .paused }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                if let prompt {
+                    Text(prompt)
+                        .font(.title3.weight(.medium)).multilineTextAlignment(.center)
+                        .padding(.horizontal, 28).padding(.top, 24)
+                }
                 Spacer()
                 Waveform(levels: recorder.levels, live: recorder.state == .recording)
                     .frame(height: 140)

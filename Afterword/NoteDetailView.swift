@@ -37,6 +37,8 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
 struct NoteDetailView: View {
     let id: UUID
+    /// The search match that opened this note, shown at the top with a way to play from that moment.
+    var match: NoteSearch.Hit? = nil
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @StateObject private var player = AudioPlayer()
@@ -44,7 +46,6 @@ struct NoteDetailView: View {
     @State private var transcript = ""
     @State private var topics = ""
     @State private var deleting = false
-    @State private var showAI = false
     @State private var aiProblem: String?
     @FocusState private var editing: Bool
 
@@ -53,6 +54,7 @@ struct NoteDetailView: View {
             if let note = library.notes.first(where: { $0.id == id }) {
                 List {
                     headerSection(note)
+                    if let match { matchSection(note, match) }
                     if note.insight?.needsSupport == true || Companion.mentionsCrisis(note.transcript) { supportSection }
                     if note.status == .failed { failureSection(note) }
                     reflectionSection(note)
@@ -127,6 +129,19 @@ struct NoteDetailView: View {
             .padding(.vertical, 6)
             DatePicker("Recorded", selection: binding(\.recordedAt, fallback: note.recordedAt),
                        displayedComponents: [.date, .hourAndMinute])
+        }
+    }
+
+    private func matchSection(_ note: VoiceNote, _ match: NoteSearch.Hit) -> some View {
+        Section {
+            HighlightedText(text: match.snippet, highlights: match.highlights).font(.subheadline)
+            if let time = match.time {
+                Button { player.play(library.audioURL(note), at: max(0, time - 1)) } label: {
+                    Label("Play from \(time.clock)", systemImage: "play.circle")
+                }
+            }
+        } header: {
+            Text(match.source.label.map { "Found in \($0.lowercased())" } ?? "Found in what you said")
         }
     }
 
@@ -229,14 +244,10 @@ struct NoteDetailView: View {
                     case .cloudAI: Text("Written by \(insight.model ?? "your AI model"). \(Companion.disclaimer)")
                     case .basic:
                         Text("Based on word choice only.")
-                        if !Companion.aiAvailable {
-                            Button("Set Up a Free AI Model for Deeper Reflections") { showAI = true }.font(.footnote.weight(.semibold))
-                        }
                     }
                 }
             }
         }
-        .sheet(isPresented: $showAI) { AISettingsView() }
         .alert("AI Reflection Didn't Work", isPresented: Binding(get: { aiProblem != nil }, set: { if !$0 { aiProblem = nil } })) {
             Button("Try Again") { Task { await library.reflect(id) } }
             Button("OK", role: .cancel) {}

@@ -10,6 +10,7 @@ struct LibraryView: View {
     @State private var showInsights = false
     @State private var showHistory = false
     @State private var recording = false
+    @State private var recordingPrompt: String?
     @State private var showAI = false
     @State private var pendingDelete: VoiceNote?
     @State private var checkingIn = false
@@ -27,8 +28,17 @@ struct LibraryView: View {
         NavigationStack {
             List {
                 statusSection
-                if query.isEmpty && moodFilter == nil { checkInSection }
-                if filtered.isEmpty {
+                if query.isEmpty && moodFilter == nil {
+                    if library.weekOverview != nil || library.overviewLoading {
+                        WeekOverviewCard(overview: library.weekOverview, loading: library.overviewLoading,
+                                         onQuestion: { recordingPrompt = $0; recording = true },
+                                         onRefresh: { Task { await library.refreshWeekOverview(force: true) } })
+                    }
+                    checkInSection
+                }
+                if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    searchResults
+                } else if filtered.isEmpty {
                     emptyState.listRowBackground(Color.clear)
                 } else {
                     ForEach(LibraryGroup.make(filtered)) { group in
@@ -48,6 +58,7 @@ struct LibraryView: View {
             .navigationTitle(moodFilter.map { "\($0.label) notes" } ?? "Afterword")
             .searchable(text: $query, prompt: "Search thoughts, topics, feelings")
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
+            .navigationDestination(for: NoteRoute.self) { NoteDetailView(id: $0.id, match: $0.match) }
             .toolbar { toolbar }
             .fileImporter(isPresented: $importer, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
                 switch result {
@@ -64,7 +75,8 @@ struct LibraryView: View {
             .sheet(isPresented: $showInsights) { InsightsView() }
             .sheet(isPresented: $showHistory) { HistoryView() }
             .sheet(isPresented: $showAI) { AISettingsView() }
-            .fullScreenCover(isPresented: $recording) { RecorderView() }
+            .fullScreenCover(isPresented: $recording, onDismiss: { recordingPrompt = nil }) { RecorderView(prompt: recordingPrompt) }
+            .task(id: "\(library.weekFingerprint)|\(library.processing)") { await library.refreshWeekOverview() }
             .sheet(isPresented: $checkingIn) { CheckInView() }
             .sheet(item: $editingCheckIn) { CheckInView(editing: $0) }
             .onChange(of: reminder.recordRequested, initial: true) { _, requested in
@@ -88,7 +100,7 @@ struct LibraryView: View {
                 Button { checkingIn = true } label: { Label("Check In", systemImage: "checkmark.circle") }
                 Button { showHistory = true } label: { Label("History", systemImage: "calendar") }
                 Button { showInsights = true } label: { Label("Patterns", systemImage: "chart.bar.xaxis") }
-                Button { showAI = true } label: { Label("AI Model & Memory", systemImage: "sparkles") }
+                Button { showAI = true } label: { Label("Memory", systemImage: "brain.head.profile") }
                 Divider()
                 Button { help = true } label: { Label("Help & Privacy", systemImage: "questionmark.circle") }
             } label: { Image(systemName: "ellipsis") }
@@ -121,6 +133,26 @@ struct LibraryView: View {
         }
         #endif
         ToolbarItem(placement: .bottomBar) { recordButton }
+    }
+
+    /// Search results with the matching words in context, best first.
+    @ViewBuilder private var searchResults: some View {
+        let pool = library.notes.filter { moodFilter == nil || $0.mood == moodFilter }
+        let hits = NoteSearch.search(query, in: pool)
+        let byID = Dictionary(uniqueKeysWithValues: pool.map { ($0.id, $0) })
+        if hits.isEmpty {
+            ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
+        } else {
+            Section {
+                ForEach(hits) { hit in
+                    if let note = byID[hit.noteID] {
+                        NavigationLink(value: NoteRoute(id: note.id, match: hit)) { SearchResultRow(note: note, hit: hit) }
+                    }
+                }
+            } header: {
+                Text("\(hits.count) \(hits.count == 1 ? "note" : "notes")")
+            }
+        }
     }
 
     @ViewBuilder private var statusSection: some View {
@@ -284,7 +316,6 @@ struct NoteRow: View {
             HStack(spacing: 10) {
                 if note.mood != .unassigned { MoodBadge(mood: note.mood) }
                 else if let suggestion = note.insight?.suggestedMood { MoodBadge(mood: suggestion, suggested: true) }
-                if note.status == .processing { ProgressView().controlSize(.mini) }
                 Spacer(minLength: 0)
                 AIStatusIcon(note: note)
                 Text(note.duration.clock).font(.footnote.monospacedDigit()).foregroundStyle(.tertiary)
@@ -313,9 +344,12 @@ struct AIProblemAlert: ViewModifier {
 /// Whether the AI has reflected on a note: lit sparkles when it has, an orange warning when it tried and
 /// failed, and faint sparkles when the note only has a simple word-choice suggestion so far.
 struct AIStatusIcon: View {
+    @EnvironmentObject private var library: LibraryStore
     let note: VoiceNote
     var body: some View {
-        if let insight = note.insight {
+        if note.status == .processing || library.reflecting.contains(note.id) {
+            ProgressView().controlSize(.mini).accessibilityLabel("Working on this note")
+        } else if let insight = note.insight {
             if insight.isDeep {
                 Image(systemName: "sparkles").foregroundStyle(.tint)
                     .accessibilityLabel("Reflected on by AI")
@@ -338,33 +372,61 @@ struct HelpView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Import your recordings") {
-                    Text("In Voice Memos, share one recording (••• → Share) or several (Edit, select, Share), then tap Afterword. They import as soon as you switch back to Afterword, keeping their Voice Memos names and recording dates. If Afterword isn't in the share sheet, tap More and turn it on.")
-                    Text("Recordings saved in Files: Open With → Afterword imports straight away, or use the + button to pick several.")
-                    Text("For large libraries, import in batches and keep Afterword open while processing. The queue resumes when you return; failed recordings can be retried.")
+                Section("Getting started") {
+                    HelpRow("mic.fill", .red, "Record", "Tap the red button. It starts listening right away.")
+                    HelpRow("square.and.arrow.down", .blue, "Import from Voice Memos",
+                            "Share recordings to Afterword. Names, dates and transcripts come along.")
+                    HelpRow("checkmark.circle.fill", .green, "Check in", "A 30-second mood and energy check. Reminders are in History.")
                 }
-                Section("Check-ins") {
-                    Text("A daily check-in takes 30 seconds: pick a mood and rate your energy, sleep, stress and connection from 1 to 5. History shows how they change, and Afterword's reflections take them into account. You can turn on a daily reminder in History.")
+                Section("Icons on your notes") {
+                    HelpRow("sparkles", .accentColor, "Reflected on", "The AI has read this note.")
+                    HelpRow("sparkles", .secondary, "Not yet", "Only a simple word-based guess so far.")
+                    HelpRow("progress", .secondary, "Working", "Being transcribed or reflected on now.")
+                    HelpRow("exclamationmark.triangle.fill", .orange, "Couldn't reach the AI", "Tap the warning to try again.")
                 }
-                Section("Afterword's reflections") {
-                    Text("After a note is transcribed, Afterword suggests a mood, names the feelings it hears, and offers a gentle observation and a question to reflect on. On iPhones with Apple Intelligence this uses Apple's on-device model, so your words never leave your phone. On other iPhones Afterword AI writes them, or a model you choose in AI Model & Memory. Without one, suggestions come from word choice alone.")
-                    Text("Afterword can remember lasting things you share, like the people in your life and what helps you, so later reflections understand you better. You can see, edit, or delete every memory, or turn learning off, in AI Model & Memory.")
-                    Text(Companion.disclaimer)
-                    Text("If you're struggling or thinking about harming yourself, please reach out to someone you trust, or call or text 988 in the US, or your local emergency number.")
+                Section("How the AI works") {
+                    HelpRow("text.bubble", .purple, "Reads your words", "It suggests a mood, names feelings and asks a question.")
+                    HelpRow("waveform", .teal, "Hears your pace and pitch",
+                            "Measured on your iPhone and compared with your usual. Only ever a faint hint.")
+                    HelpRow("brain.head.profile", .pink, "Remembers what matters",
+                            "People, routines, what helps. Edit or turn off in Memory.")
                 }
-                Section("Existing Apple transcripts") {
-                    Text("When a shared recording already has a Voice Memos transcript, Afterword uses it instead of transcribing again. If one doesn't come through, copy the transcript from Voice Memos and paste it into the note.")
+                Section("Privacy") {
+                    HelpRow("lock.fill", .gray, "Audio stays on your iPhone", "Recordings and transcription never leave it.")
+                    HelpRow("icloud.slash", .gray, "Text goes to the AI only",
+                            "On iPhones without Apple Intelligence, transcripts go to Afterword AI. No ads, no tracking.")
                 }
-                Section("Your data") {
-                    Text("Audio, transcripts, and tags are stored in the app on this device. Speech recognition runs on-device and there is no analytics SDK. Nothing is sent anywhere unless you add an AI model in AI Model & Memory: then each note's transcript, what Afterword remembers about you, and short summaries of related notes go to the provider you chose. Audio never leaves your phone. System device backups may include app data.")
-                    Text("English (US) transcription is currently supported. Playback, manual transcripts, and mood labels work even if on-device speech support is unavailable.")
+                Section {
+                    Text(Companion.disclaimer).font(.footnote).foregroundStyle(.secondary)
+                    Link(destination: URL(string: "tel:988")!) { Label("Struggling? Call or text 988", systemImage: "heart.fill") }
                 }
-                Section("Understanding the signals") {
-                    Text("Topics are frequent nouns from the transcript. Sentiment describes wording, not your mental state. Pace, volume, and quiet audio are rough acoustic measurements affected by your microphone and surroundings. Pitch is measured on your iPhone from the recording's audio. The AI sees these measurements, compared with your usual, only as faint hints, and never reads emotion from your voice alone. The sparkles on a note mean the AI has reflected on it; faint sparkles mean it has only a simple suggestion so far, and an orange warning means the AI couldn't be reached. Mood labels are yours to choose.")
-                    Text("The date initially comes from the imported file, which may be the export date. You can correct it in the note.")
-                }
-            }.navigationTitle("About Afterword").toolbar { Button("Done") { dismiss() } }
+            }
+            .navigationTitle("About Afterword")
+            .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
         }
+    }
+}
+
+/// One short line of help: an icon, a title and a sentence.
+private struct HelpRow: View {
+    let symbol: String, color: Color, title: String, detail: String
+    init(_ symbol: String, _ color: Color, _ title: String, _ detail: String) {
+        self.symbol = symbol; self.color = color; self.title = title; self.detail = detail
+    }
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Group {
+                if symbol == "progress" { ProgressView().controlSize(.small) }
+                else { Image(systemName: symbol).foregroundStyle(color) }
+            }
+            .frame(width: 26).padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.body.weight(.medium))
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 }
 

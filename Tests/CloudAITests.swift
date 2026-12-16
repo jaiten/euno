@@ -111,7 +111,7 @@ final class CloudAITests: XCTestCase {
             do { _ = try await client().chat(system: "s", user: "u", json: false); XCTFail() }
             catch { XCTAssertEqual(error as? CloudAIError, expected) }
         }
-        XCTAssertTrue(CloudAIError.unauthorized.localizedDescription.contains("API key"))
+        XCTAssertTrue(CloudAIError.unauthorized.localizedDescription.contains("turned this request down"))
     }
 
     func testModelListKeepsOnlyChatModels() async throws {
@@ -163,7 +163,7 @@ final class CloudAITests: XCTestCase {
                                               cloud: config, session: MockURLProtocol.session())
         XCTAssertEqual(insight.source, .basic)
         XCTAssertEqual(insight.suggestedMood, .happy)
-        XCTAssertTrue(insight.fallbackReason?.contains("API key") == true)
+        XCTAssertTrue(insight.fallbackReason?.contains("turned this request down") == true)
     }
 
     func testUnusableModelReplyFallsBack() async {
@@ -262,20 +262,15 @@ final class CloudAITests: XCTestCase {
         XCTAssertNil(Keychain.read(account: account))
     }
 
-    func testSettingsOnlyProduceAConfigurationWhenComplete() throws {
+    func testReflectionsAlwaysUseAfterwordAIWhenTheBuildHasIt() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "afterword-tests-\(UUID().uuidString)"))
-        XCTAssertEqual(CloudAI.Configuration.current(defaults: defaults)?.provider, AfterwordAI.isConfigured ? .afterword : nil,
-                       "off by default unless the build has Afterword AI")
-        let settings = AISettings.Stored(provider: .ollama)
-        settings.save(defaults: defaults)
-        XCTAssertNil(CloudAI.Configuration.current(defaults: defaults), "no address yet")
-        var withAddress = settings
-        withAddress.entries[.ollama] = AISettings.Entry(baseURL: "http://studio.local:11434/v1", model: " gemma3:12b ")
-        withAddress.save(defaults: defaults)
-        let configuration = try XCTUnwrap(CloudAI.Configuration.current(defaults: defaults))
-        XCTAssertEqual(configuration.model, "gemma3:12b")
-        XCTAssertEqual(configuration.baseURL.absoluteString, "http://studio.local:11434/v1")
-        XCTAssertEqual(AISettings.Stored.load(defaults: defaults), withAddress)
+        // An older build's saved model choice no longer matters.
+        var old = AISettings.Stored(provider: .ollama)
+        old.entries[.ollama] = AISettings.Entry(baseURL: "http://studio.local:11434/v1", model: "gemma3:12b")
+        old.save(defaults: defaults)
+        let configuration = CloudAI.Configuration.current(defaults: defaults)
+        XCTAssertEqual(configuration?.provider, AfterwordAI.isConfigured ? .afterword : nil)
+        XCTAssertEqual(configuration?.preferOverApple ?? false, false, "Apple Intelligence always comes first when available")
     }
 
     /// Runs against the real Gemini API when a key is provided:

@@ -1,241 +1,48 @@
 import SwiftUI
 
-/// Choose the model behind Afterword's reflections and see what it remembers.
+/// What Afterword's AI remembers, and whether it keeps learning. The model is chosen automatically:
+/// Apple Intelligence on iPhones that have it, Afterword AI (Gemini, through Afterword's server) otherwise.
 struct AISettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var settings = AISettings()
-    @State private var key = ""
-    @State private var revealKey = false
-    @State private var models: [String] = []
-    @State private var loadingModels = false
-    @State private var modelError: String?
-    @State private var testing = false
-    @State private var testResult: TestResult?
-
-    enum TestResult: Equatable { case success(String, TimeInterval), failure(String) }
 
     var body: some View {
         NavigationStack {
             Form {
-                statusSection
-                providerSection
-                if settings.provider == .afterword { afterwordSection } else if settings.provider != .off { connectionSection }
-                if settings.provider != .off { testSection }
-                memorySection
-                if Companion.aiAvailable, !library.notesWithSimpleReflections.isEmpty { catchUpSection }
+                Section {
+                    Toggle("Learn from my notes", isOn: $library.learningEnabled)
+                    NavigationLink {
+                        MemoryView()
+                    } label: {
+                        LabeledContent("What Afterword Remembers", value: "\(library.memories.count)")
+                    }
+                } footer: {
+                    Text("Afterword notes lasting things you share, like the people in your life and what helps, so later reflections understand you better.")
+                }
+                if Companion.aiAvailable, !library.notesWithSimpleReflections.isEmpty {
+                    Section {
+                        Button {
+                            Task { await library.deepenReflections() }
+                            dismiss()
+                        } label: {
+                            let count = library.notesWithSimpleReflections.count
+                            Label("Reflect on \(count) Earlier \(count == 1 ? "Note" : "Notes")", systemImage: "sparkles")
+                        }
+                        .disabled(library.processing)
+                    } footer: {
+                        Text("Gives notes that only have a simple suggestion a full reflection.")
+                    }
+                }
+                Section {
+                    LabeledContent("Reflections by", value: Companion.engineName)
+                } footer: {
+                    Text(Companion.appleAvailable ? "Runs on this iPhone. Your words don't leave it."
+                         : "Your transcripts are sent to Afterword AI to write reflections. Audio never leaves your iPhone.")
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("AI Model")
+            .navigationTitle("Memory")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
-            .onAppear { key = settings.apiKey(for: settings.provider) }
-            .onChange(of: settings.provider) { _, provider in
-                key = settings.apiKey(for: provider); models = []; modelError = nil; testResult = nil
-            }
-        }
-    }
-
-    // MARK: Sections
-
-    private var statusSection: some View {
-        Section {
-            LabeledContent("Apple Intelligence") {
-                Text(Companion.appleAvailable ? "Available" : "Not on this iPhone").foregroundStyle(.secondary)
-            }
-            LabeledContent("Reflections by") {
-                Text(activeModel).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
-            }
-        } footer: {
-            Text(Companion.appleAvailable
-                 ? "Apple's on-device model is used first; a model below is used if it's unavailable, or always if you prefer it."
-                 : AfterwordAI.isConfigured ? "Afterword AI writes your reflections. You can also use your own model below."
-                 : "Pick a model below for deeper reflections. Gemini and Groq have free API keys; Ollama runs free on your Mac.")
-        }
-    }
-
-    private var activeModel: String {
-        if Companion.appleAvailable, settings.configuration?.preferOverApple != true { return "Apple Intelligence" }
-        guard let configuration = settings.configuration else { return "Simple suggestions" }
-        return configuration.provider == .afterword ? "Afterword AI" : configuration.model
-    }
-
-    private var providerSection: some View {
-        Section {
-            Picker("Model provider", selection: $settings.provider) {
-                ForEach(AIProvider.available) { Text($0.name).tag($0) }
-            }
-            .pickerStyle(.navigationLink)
-        } footer: {
-            Text(settings.provider.tagline)
-        }
-    }
-
-    @ViewBuilder private var connectionSection: some View {
-        let provider = settings.provider
-        Section {
-            if provider.needsKey || provider.keyOptional {
-                HStack {
-                    Group {
-                        if revealKey { TextField("API key", text: $key) } else { SecureField("API key", text: $key) }
-                    }
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().font(.body.monospaced())
-                    .onSubmit { saveKey() }
-                    Button { revealKey.toggle() } label: { Image(systemName: revealKey ? "eye.slash" : "eye") }
-                        .buttonStyle(.borderless).accessibilityLabel(revealKey ? "Hide key" : "Show key")
-                }
-                .onChange(of: key) { _, _ in saveKey() }
-                if let url = provider.keyURL {
-                    Link(destination: url) { Label("Get a free \(provider.name) key", systemImage: "key") }
-                }
-            }
-            if provider == .ollama || provider == .custom {
-                TextField(provider.addressHint, text: $settings.baseURL)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-            }
-            HStack {
-                TextField("Model", text: $settings.model)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                if loadingModels { ProgressView() } else {
-                    Menu {
-                        ForEach(models, id: \.self) { model in
-                            Button { settings.model = model } label: {
-                                if model == settings.model { Label(model, systemImage: "checkmark") } else { Text(model) }
-                            }
-                        }
-                        Divider()
-                        Button { Task { await loadModels() } } label: {
-                            Label(models.isEmpty ? "Load Available Models" : "Reload Models", systemImage: "arrow.clockwise")
-                        }
-                    } label: { Image(systemName: "chevron.up.chevron.down") }
-                    .accessibilityLabel("Choose model")
-                }
-            }
-            if let modelError { Text(modelError).font(.footnote).foregroundStyle(.red) }
-            if Companion.appleAvailable {
-                Toggle("Use instead of Apple Intelligence", isOn: $settings.preferOverApple)
-            }
-        } header: {
-            Text("Connection")
-        } footer: {
-            VStack(alignment: .leading, spacing: 6) {
-                if provider == .gemini { Text("\"gemini-flash-latest\" always points to Google's current Flash model.") }
-                if provider == .ollama {
-                    Text("On your Mac: install Ollama, run `ollama pull \(AIProvider.ollama.defaultModel)`, then start it with `OLLAMA_HOST=0.0.0.0 ollama serve`. Use your Mac's name from System Settings → General → Sharing, e.g. http://jaitens-macbook.local:11434/v1")
-                }
-                Text(provider.privacyNote)
-            }
-        }
-    }
-
-    private var afterwordSection: some View {
-        Section {
-            Label("Ready to use, no account or key needed.", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(.green)
-            if Companion.appleAvailable {
-                Toggle("Use instead of Apple Intelligence", isOn: $settings.preferOverApple)
-            }
-        } footer: {
-            Text(AIProvider.afterword.privacyNote)
-        }
-    }
-
-    private var testSection: some View {
-        Section {
-            Button {
-                Task { await runTest() }
-            } label: {
-                HStack {
-                    Label("Test with a Sample Note", systemImage: "checkmark.seal")
-                    Spacer()
-                    if testing { ProgressView() }
-                }
-            }
-            .disabled(testing || settings.configuration == nil)
-            .onChange(of: settings.model) { _, _ in testResult = nil }
-            switch testResult {
-            case .success(let text, let seconds):
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("Working · \(String(format: "%.1f", seconds)) s", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    Text(text).font(.footnote).foregroundStyle(.secondary)
-                }
-            case .failure(let message):
-                Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.footnote)
-            case nil:
-                EmptyView()
-            }
-        } footer: {
-            if settings.configuration == nil, settings.provider != .afterword { Text(settings.provider.needsKey ? "Add an API key to test." : "Add a server address and model to test.") }
-        }
-    }
-
-    private var memorySection: some View {
-        Section {
-            Toggle("Learn from my notes", isOn: $library.learningEnabled)
-            NavigationLink {
-                MemoryView()
-            } label: {
-                LabeledContent("What Afterword Remembers", value: "\(library.memories.count)")
-            }
-        } header: {
-            Text("Getting to know you")
-        } footer: {
-            Text("After each reflection Afterword notes lasting things you've shared, like the people in your life and what helps you, and uses them to understand future notes. Memories stay on this iPhone; they're included with reflection requests to the model above.")
-        }
-    }
-
-    private var catchUpSection: some View {
-        Section {
-            Button {
-                Task { await library.deepenReflections() }
-                dismiss()
-            } label: {
-                Label("Reflect on \(library.notesWithSimpleReflections.count) Earlier \(library.notesWithSimpleReflections.count == 1 ? "Note" : "Notes")",
-                      systemImage: "sparkles")
-            }
-            .disabled(library.processing)
-        } footer: {
-            Text("Gives notes that only have simple suggestions a full reflection, oldest first, so Afterword gets to know you along the way. On a free tier this is paced to stay within the limits.")
-        }
-    }
-
-    // MARK: Actions
-
-    private func saveKey() { settings.setAPIKey(key, for: settings.provider) }
-
-    private func loadModels() async {
-        saveKey()
-        guard let connection = CloudAI.Configuration.connection() else {
-            modelError = settings.provider.needsKey && key.isEmpty ? "Add your API key first." : "Add a server address starting with http:// or https://."
-            return
-        }
-        loadingModels = true; modelError = nil
-        defer { loadingModels = false }
-        do {
-            models = try await CloudAI(configuration: connection).models()
-            if models.isEmpty { modelError = "No chat models were listed. Type a model name instead." }
-            else if settings.model.isEmpty || !models.contains(settings.model) && settings.provider != .gemini {
-                settings.model = models[0]
-            }
-        } catch {
-            modelError = error.localizedDescription
-        }
-    }
-
-    private func runTest() async {
-        saveKey()
-        guard let configuration = settings.configuration else { return }
-        testing = true; testResult = nil
-        defer { testing = false }
-        let started = Date()
-        let sample = "Long day. The presentation went better than I expected, but I couldn't stop worrying about it all morning. Had dinner with Sam afterwards, which helped."
-        do {
-            let insight = try await Companion.cloudInsight(title: "Sample", transcript: sample, recordedAt: Date(),
-                                                           context: CompanionContext(), client: CloudAI(configuration: configuration))
-            let mood = insight.suggestedMood.map { " Suggested mood: \($0.label)." } ?? ""
-            testResult = .success(insight.summary + mood, Date().timeIntervalSince(started))
-        } catch {
-            testResult = .failure(error.localizedDescription)
         }
     }
 }

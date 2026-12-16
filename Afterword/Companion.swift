@@ -40,13 +40,18 @@ enum Companion {
         return false
     }
 
-    /// Some model (Apple's or a cloud one from Settings) can write deeper reflections.
+    /// Which model writes reflections on this iPhone, in plain words.
+    static var engineName: String {
+        appleAvailable ? "Apple Intelligence" : AfterwordAI.isConfigured ? "Afterword AI" : "Simple suggestions"
+    }
+
+    /// Some model (Apple's or Afterword AI) can write deeper reflections.
     static var aiAvailable: Bool { appleAvailable || CloudAI.Configuration.current() != nil }
 
     /// Why deeper reflections aren't available, in plain words, or nil when they are.
     static var unavailableReason: String? {
         if aiAvailable { return nil }
-        return (appleReason ?? "") + " You can add a free AI model in Settings → AI Model."
+        return (appleReason ?? "") + " Afterword AI isn't set up in this build."
     }
 
     private static var appleReason: String? {

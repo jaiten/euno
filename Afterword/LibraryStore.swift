@@ -21,6 +21,35 @@ final class LibraryStore: ObservableObject {
     /// The cloud model to use; `.none` reads Settings. Tests inject one along with a mock session.
     var companionCloud: CloudAI.Configuration?? = .none
     var companionSession: URLSession = .shared
+    /// The AI's look back over the last 7 days, cached in week.json and rewritten when the week changes.
+    @Published private(set) var weekOverview: WeekOverview?
+    @Published private(set) var overviewLoading = false
+
+    var weekFingerprint: String {
+        let window = WeekOverview.window(notes: notes, checkIns: checkIns)
+        return WeekOverview.fingerprint(notes: window.notes, checkIns: window.checkIns)
+    }
+
+    /// Rewrites the week overview if the week's notes or check-ins changed or it's over 12 hours old.
+    /// Waits while notes are being analysed, so it's written once with their reflections.
+    func refreshWeekOverview(force: Bool = false) async {
+        guard !processing, !overviewLoading, deepReflectionAvailable else { return }
+        let window = WeekOverview.window(notes: notes, checkIns: checkIns)
+        guard !window.notes.isEmpty || !window.checkIns.isEmpty else { weekOverview = nil; return }
+        let fingerprint = WeekOverview.fingerprint(notes: window.notes, checkIns: window.checkIns)
+        guard force || WeekOverview.needsRefresh(weekOverview, fingerprint: fingerprint) else { return }
+        overviewLoading = true
+        defer { overviewLoading = false }
+        guard var overview = await WeekOverview.generate(notes: window.notes, checkIns: window.checkIns,
+                                                         memories: memories.map(\.text), cloud: companionCloud,
+                                                         session: companionSession) else { return }
+        overview.fingerprint = fingerprint
+        weekOverview = overview
+        if canSave {
+            try? JSONEncoder().encode(overview).write(to: root.appendingPathComponent("week.json"), options: [.atomic, .completeFileProtection])
+        }
+    }
+
     var deepReflectionAvailable: Bool {
         Companion.appleAvailable || (companionCloud ?? CloudAI.Configuration.current()) != nil
     }
@@ -47,6 +76,9 @@ final class LibraryStore: ObservableObject {
             let memoryFile = self.root.appendingPathComponent("memories.json")
             if let data = try? Data(contentsOf: memoryFile), let stored = try? JSONDecoder().decode(StoredMemories.self, from: data) {
                 memories = stored.items; learningEnabled = stored.learning
+            }
+            if let data = try? Data(contentsOf: self.root.appendingPathComponent("week.json")) {
+                weekOverview = try? JSONDecoder().decode(WeekOverview.self, from: data)
             }
             if let data = try? Data(contentsOf: self.root.appendingPathComponent("checkins.json")),
                let stored = try? JSONDecoder().decode([CheckIn].self, from: data) {
@@ -353,15 +385,11 @@ final class LibraryStore: ObservableObject {
         guard !processing, canSave else { return }
         processing = true; paused = false
         defer { processing = false; progress = "" }
-        var authorized = false
         while !paused, let id = notes.first(where: { $0.status == .queued })?.id {
             guard let index = notes.firstIndex(where: { $0.id == id }) else { break }
-            // A note that arrived with a transcript (e.g. from Voice Memos) only needs analysis,
-            // so speech permission is requested only once a note actually needs transcribing.
+            // A note that arrived with a transcript (e.g. from Voice Memos) only needs analysis;
+            // speech permission, if the older recognizer needs it, is asked for only when transcribing.
             let hasTranscript = !notes[index].segments.isEmpty
-            if !hasTranscript, !authorized {
-                do { try await speech.authorize(); authorized = true } catch { message = error.localizedDescription; return }
-            }
             let url = audioURL(notes[index])
             notes[index].status = .processing; notes[index].error = nil
             guard save() else { notes[index].status = .queued; return }
@@ -369,11 +397,9 @@ final class LibraryStore: ObservableObject {
             do {
                 let prepared = try await AudioWorker.shared.prepare(url, temporary: temporary)
                 if !hasTranscript {
-                    var segments: [TranscriptSegment] = []
-                    for (chunk, chunkURL) in prepared.chunks.enumerated() {
-                        if paused { throw CancellationError() }
-                        progress = "\(notes[index].title) · part \(chunk + 1)/\(prepared.chunks.count)"
-                        segments += try await speech.recognize(chunkURL, offset: Double(chunk) * 45)
+                    let title = notes[index].title
+                    let segments = try await speech.transcribe(file: url, chunks: prepared.chunks) { [weak self] step in
+                        self?.progress = "\(title) · \(step)"
                     }
                     notes[index].segments = segments
                 } else {
@@ -391,7 +417,9 @@ final class LibraryStore: ObservableObject {
                 notes[index].status = .ready
                 // The companion's reflection; a suggestion only, so it never touches `mood`.
                 progress = "Reflecting on \(notes[index].title)"
+                reflecting.insert(id)
                 await generateInsight(for: id)
+                reflecting.remove(id)
             } catch is CancellationError { notes[index].status = .queued }
             catch { notes[index].status = .failed; notes[index].error = error.localizedDescription }
             try? FileManager.default.removeItem(at: temporary)

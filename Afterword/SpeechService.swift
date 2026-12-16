@@ -1,3 +1,5 @@
+import AVFoundation
+import CoreMedia
 import Speech
 
 @MainActor
@@ -6,6 +8,42 @@ final class SpeechService {
     private var continuation: CheckedContinuation<[TranscriptSegment], Error>?
     private var timeout: Task<Void, Never>?
     private var requestID: UUID?
+
+    private var authorized = false
+
+    /// Apple's newer on-device transcriber (iOS 26, the engine behind Voice Memos and Notes) is usable here.
+    /// It is more accurate, punctuates, and takes a whole recording at once.
+    static var modernAvailable: Bool {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) { return SpeechTranscriber.isAvailable }
+        #endif
+        return false
+    }
+
+    /// Transcribes a recording: the newer transcriber on the whole file when it's available, otherwise
+    /// (or if it fails) the older recognizer on 45-second chunks. `status` reports progress to show.
+    func transcribe(file: URL, chunks: [URL], status: (String) -> Void) async throws -> [TranscriptSegment] {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *), Self.modernAvailable {
+            do {
+                status("Transcribing")
+                return try await ModernTranscriber.transcribe(file, download: { status("Downloading speech model") })
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // Fall through to the older recognizer, which works on every iOS version.
+            }
+        }
+        #endif
+        if !authorized { try await authorize(); authorized = true }
+        var segments: [TranscriptSegment] = []
+        for (index, chunk) in chunks.enumerated() {
+            try Task.checkCancellation()
+            status("part \(index + 1)/\(chunks.count)")
+            segments += try await recognize(chunk, offset: Double(index) * 45)
+        }
+        return segments
+    }
 
     func authorize() async throws {
         let status = await withCheckedContinuation { continuation in
@@ -57,3 +95,51 @@ final class SpeechService {
     }
 }
 
+
+#if compiler(>=6.2)
+/// Apple's SpeechAnalyzer + SpeechTranscriber (iOS 26). Runs entirely on the iPhone; the language model
+/// is a one-time system download shared with other apps.
+@available(iOS 26, *)
+enum ModernTranscriber {
+    static func transcribe(_ url: URL, locale: Locale = .current, download: () -> Void = {}) async throws -> [TranscriptSegment] {
+        var supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
+        if supported == nil { supported = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) }
+        guard let supported else { throw CocoaError(.featureUnsupported) }
+        let transcriber = SpeechTranscriber(locale: supported, transcriptionOptions: [], reportingOptions: [],
+                                            attributeOptions: [.audioTimeRange])
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            download()
+            try await request.downloadAndInstall()
+        }
+        let file = try AVAudioFile(forReading: url)
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        let collector = Task {
+            var segments: [TranscriptSegment] = []
+            for try await result in transcriber.results {
+                if let segment = segment(text: String(result.text.characters), start: result.range.start) { segments.append(segment) }
+            }
+            return segments
+        }
+        do {
+            if let end = try await analyzer.analyzeSequence(from: file) {
+                try await analyzer.finalizeAndFinish(through: end)
+            } else {
+                await analyzer.cancelAndFinishNow()
+            }
+        } catch {
+            await analyzer.cancelAndFinishNow()
+            collector.cancel()
+            throw error
+        }
+        return try await collector.value
+    }
+
+    /// One phrase of the transcript, timed from the start of the recording.
+    static func segment(text: String, start: CMTime) -> TranscriptSegment? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let seconds = start.seconds
+        return TranscriptSegment(start: seconds.isFinite ? max(0, seconds) : 0, text: text)
+    }
+}
+#endif
