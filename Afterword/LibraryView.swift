@@ -27,12 +27,12 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            CardList {
                 statusSection
                 if query.isEmpty && moodFilter == nil {
                     Section { GreetingHeader(subtitle: headerLine) }
                     if library.weekOverview != nil || library.overviewLoading {
-                        WeekOverviewCard(overview: library.weekOverview, loading: library.overviewLoading, tint: weekTint,
+                        WeekOverviewCard(overview: library.weekOverview, loading: library.overviewLoading, tint: Theme.ember,
                                          onQuestion: { recordingPrompt = $0; recording = true },
                                          onRefresh: { Task { await library.refreshWeekOverview(force: true) } })
                     }
@@ -80,7 +80,7 @@ struct LibraryView: View {
             .sheet(isPresented: $showAI) { AISettingsView() }
             .sheet(isPresented: $showPeople) { PeopleView() }
             .fullScreenCover(isPresented: $recording, onDismiss: { recordingPrompt = nil }) { RecorderView(prompt: recordingPrompt) }
-            .task(id: "\(library.weekFingerprint)|\(library.processing)") { await library.refreshWeekOverview() }
+            .task(id: "\(library.weekFingerprint)|\(library.processing)") { await library.refreshWeekOverview(); await library.nameNotesIfNeeded() }
             .sheet(isPresented: $checkingIn) { CheckInView() }
             .sheet(item: $editingCheckIn) { CheckInView(editing: $0) }
             .onChange(of: reminder.recordRequested, initial: true) { _, requested in
@@ -208,15 +208,6 @@ struct LibraryView: View {
     }
 
     /// The main mood of the last seven days, used to tint the week card.
-    private var weekTint: Color {
-        let start = Date().addingTimeInterval(-7 * 86_400)
-        var counts: [Mood: Int] = [:]
-        for note in library.notes where note.recordedAt >= start {
-            if let mood = note.mood != .unassigned ? note.mood : note.insight?.suggestedMood, mood != .unassigned { counts[mood, default: 0] += 1 }
-        }
-        for checkIn in library.checkIns where checkIn.date >= start && checkIn.mood != .unassigned { counts[checkIn.mood, default: 0] += 1 }
-        return counts.max { $0.value < $1.value }?.key.color ?? Theme.accent
-    }
 
     private var headerLine: String {
         let calendar = Calendar.current
@@ -248,10 +239,10 @@ struct LibraryView: View {
 
     private var recordButton: some View {
         Button { recording = true } label: {
-            Image(systemName: "mic.fill").font(.body.weight(.semibold))
+            Image(systemName: "mic.fill").font(.body.weight(.semibold)).foregroundStyle(Theme.cream)
         }
         .prominentGlass()
-        .tint(.red)
+        .tint(Theme.oxblood)
         .accessibilityLabel("Record a voice note")
     }
 }
@@ -293,7 +284,7 @@ struct NoteRow: View {
         switch note.status {
         case .queued: return "Waiting to be analysed"
         case .processing: return "Transcribing…"
-        case .failed: return "Couldn't transcribe. Open to retry or paste a transcript."
+        case .failed: return "Couldn't hear this one yet. Tap to try again."
         case .ready: return "No speech found"
         }
     }
@@ -302,35 +293,47 @@ struct NoteRow: View {
             ? note.recordedAt.formatted(date: .omitted, time: .shortened)
             : note.recordedAt.formatted(.dateTime.month(.abbreviated).day())
     }
+    /// What the note felt like, in the AI's own words ("tired · nervous · relieved") rather than a mood bucket,
+    /// unless the person picked a mood themselves.
+    private var feelingLine: String? {
+        if note.mood != .unassigned, note.mood != .mixed { return note.mood.label }
+        if let feelings = note.insight?.feelings, !feelings.isEmpty { return feelings.prefix(3).joined(separator: " · ") }
+        if let mood = note.insight?.suggestedMood, mood != .mixed { return mood.label }
+        return nil
+    }
     var body: some View {
         let mood = note.mood != .unassigned ? note.mood : (note.insight?.suggestedMood ?? .unassigned)
         HStack(alignment: .top, spacing: 12) {
-        Capsule().fill(mood == .unassigned ? AnyShapeStyle(Color(.tertiarySystemFill)) : AnyShapeStyle(mood.color.gradient))
-            .frame(width: 4).padding(.vertical, 2)
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline) {
-                if note.replyTo != nil {
-                    Image(systemName: "arrow.turn.down.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            FeelingBar(mix: note.insight?.mix ?? [], fallback: mood == .unassigned ? Color(.tertiarySystemFill) : mood.color)
+                .padding(.vertical, 2)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if note.replyTo != nil {
+                        Image(systemName: "arrow.turn.down.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    Text(note.title).font(.system(.body, design: .serif, weight: .semibold)).lineLimit(1)
+                        .contentTransition(.opacity)
+                    Spacer(minLength: 8)
+                    Text(dateText).font(.footnote).foregroundStyle(.secondary)
                 }
-                Text(note.title).font(.system(.body, design: .serif, weight: .semibold)).lineLimit(1)
-                Spacer(minLength: 8)
-                Text(dateText).font(.subheadline).foregroundStyle(.secondary)
+                Text(preview)
+                    .font(.subheadline)
+                    .foregroundStyle(note.status == .failed ? AnyShapeStyle(Theme.ember) : AnyShapeStyle(.secondary))
+                    .lineLimit(2)
+                HStack(spacing: 6) {
+                    if let mix = note.insight?.mix, !mix.isEmpty, note.mood == .unassigned || note.mood == .mixed {
+                        FeelingWords(mix: Array(mix.prefix(3))).font(.footnote.weight(.medium)).lineLimit(1)
+                    } else if let feelingLine {
+                        Text(feelingLine).font(.footnote.weight(.medium))
+                            .foregroundStyle(mood == .unassigned || mood == .mixed ? AnyShapeStyle(.primary) : AnyShapeStyle(mood.color))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    AIStatusIcon(note: note).font(.caption2)
+                    Text(note.duration.clock).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                }
             }
-            Text(preview)
-                .font(.subheadline)
-                .foregroundStyle(note.status == .failed ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                .lineLimit(2)
-            HStack(spacing: 10) {
-                if note.mood != .unassigned { MoodBadge(mood: note.mood) }
-                else if let suggestion = note.insight?.suggestedMood { MoodBadge(mood: suggestion, suggested: true) }
-                Spacer(minLength: 0)
-                AIStatusIcon(note: note)
-                Text(note.duration.clock).font(.footnote.monospacedDigit()).foregroundStyle(.tertiary)
-            }
-            .padding(.top, 2)
         }
-        }
-        .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
     }
 }
@@ -383,29 +386,29 @@ struct HelpView: View {
     }
     var body: some View {
         NavigationStack {
-            List {
+            CardList {
                 Section("Getting started") {
-                    HelpRow("mic.fill", .red, "Record", "Tap the red button. It starts listening right away.")
-                    HelpRow("square.and.arrow.down", .blue, "Import from Voice Memos",
+                    HelpRow("mic.fill", Theme.Palette.brick, "Record", "Tap the red button. It starts listening right away.")
+                    HelpRow("square.and.arrow.down", Theme.Palette.dusk, "Import from Voice Memos",
                             "Share recordings to Afterword. Names, dates and transcripts come along.")
-                    HelpRow("checkmark.circle.fill", .green, "Check in", "A 30-second mood and energy check. Reminders are in History.")
+                    HelpRow("checkmark.circle.fill", Theme.Palette.sage, "Check in", "A 30-second mood and energy check. Reminders are in History.")
                 }
                 Section("Icons on your notes") {
                     HelpRow("sparkles", .accentColor, "Reflected on", "The AI has read this note.")
                     HelpRow("sparkles", .secondary, "Not yet", "Only a simple word-based guess so far.")
                     HelpRow("progress", .secondary, "Working", "Being transcribed or reflected on now.")
-                    HelpRow("exclamationmark.triangle.fill", .orange, "Couldn't reach the AI", "Tap the warning to try again.")
+                    HelpRow("exclamationmark.triangle.fill", Theme.Palette.apricot, "Couldn't reach the AI", "Tap the warning to try again.")
                 }
                 Section("How the AI works") {
-                    HelpRow("text.bubble", .purple, "Reads your words", "It suggests a mood, names feelings and asks a question.")
-                    HelpRow("waveform", .teal, "Hears your pace and pitch",
+                    HelpRow("text.bubble", Theme.Palette.plum, "Reads your words", "It suggests a mood, names feelings and asks a question.")
+                    HelpRow("waveform", Theme.Palette.sage, "Hears your pace and pitch",
                             "Measured on your iPhone and compared with your usual. Only ever a faint hint.")
-                    HelpRow("brain.head.profile", .pink, "Remembers what matters",
+                    HelpRow("brain.head.profile", Theme.Palette.rose, "Remembers what matters",
                             "People, routines, what helps. Edit or turn off in Memory.")
                 }
                 Section("Privacy") {
-                    HelpRow("lock.fill", .gray, "Audio stays on your iPhone", "Transcription happens on it. Recordings leave it only if you turn on Let the AI hear my voice in Memory.")
-                    HelpRow("icloud.slash", .gray, "Text goes to the AI only",
+                    HelpRow("lock.fill", Theme.Palette.taupe, "Audio stays on your iPhone", "Transcription happens on it. Recordings leave it only if you turn on Let the AI hear my voice in Memory.")
+                    HelpRow("icloud.slash", Theme.Palette.taupe, "Text goes to the AI only",
                             "On iPhones without Apple Intelligence, transcripts go to Afterword AI. No ads, no tracking.")
                 }
                 Section {

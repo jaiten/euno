@@ -24,6 +24,10 @@ struct NoteInsight: Codable, Equatable {
     var situations: [String]? = nil
     /// How the person sounded, from the AI listening to the recording itself (only with Hear My Voice on).
     var heard: String? = nil
+    /// A short heading the AI gave the note, used while the note still has its default "Recording …" title.
+    var title: String? = nil
+    /// How much of the note each feeling took up, as the AI judged it.
+    var feelingMix: [FeelingShare]? = nil
     /// People the note talks about. Nil when it hasn't been looked for yet.
     var people: [PersonMention]? = nil
 
@@ -234,7 +238,10 @@ enum Companion {
     }
 
     static func parseCloudInsight(_ object: [String: Any], model: String) throws -> NoteInsight {
-        func text(_ key: String) -> String { (object[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+        func text(_ key: String) -> String {
+            let t = (object[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return t.prefix(1).uppercased() + t.dropFirst()
+        }
         let summary = text("summary")
         guard !summary.isEmpty else { throw CloudAIError.unreadable }
         let moodName = text("mood").lowercased()
@@ -260,6 +267,8 @@ enum Companion {
                            needsSupport: support, source: .cloudAI, model: model,
                            learned: Array(remember.prefix(3)), situations: Array(situations.prefix(2)),
                            heard: (object["heard"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 },
+                           title: cleanTitle(object["title"] as? String),
+                           feelingMix: NoteInsight.parseMix(object["feeling_mix"]),
                            people: people)
     }
 
@@ -322,6 +331,43 @@ enum Companion {
         return prompt
     }
 
+    static let titleGuide = "a 2 to 5 word heading for this entry, like a journal title: specific, in sentence case, no date, no quotes, no ending punctuation, e.g. Nerves before the presentation"
+
+    /// A heading from the model, tidied: no quotes or trailing punctuation, a sensible length, first letter capitalised.
+    static func cleanTitle(_ raw: String?) -> String? {
+        guard var t = raw?.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'“”‘’.")))
+            , !t.isEmpty, t.count <= 60 else { return nil }
+        t = t.prefix(1).uppercased() + t.dropFirst()
+        return t
+    }
+
+    /// A heading for a note and how its feelings divide, from its transcript alone, for notes reflected on
+    /// before Afterword asked for these. Nil if no model is available.
+    static func titleAndMix(for transcript: String, feelings: [String], cloud: CloudAI.Configuration?? = .none,
+                            session: URLSession = .shared) async -> (title: String?, mix: [FeelingShare]?)? {
+        let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let cloud: CloudAI.Configuration? = cloud ?? CloudAI.Configuration.current()
+        let system = """
+            You name entries in a private voice journal and judge how their feelings divide. Reply with only a JSON object: \
+            {"title": "\(titleGuide)", "feeling_mix": [{"feeling": "...", "percent": 50}]}. \
+            For feeling_mix use exactly these feelings: \(feelings.joined(separator: ", ")); give each roughly the share \
+            of the note it took up, adding up to 100.
+            """
+        let user = "Transcript:\n\"\"\"\n\(text.prefix(6_000))\n\"\"\""
+        #if canImport(FoundationModels)
+        if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, cloud?.preferOverApple != true,
+           let reply = try? await LanguageModelSession(instructions: system).respond(to: user).content,
+           let object = CloudAI.jsonObject(in: reply) {
+            return (cleanTitle(object["title"] as? String), NoteInsight.parseMix(object["feeling_mix"]))
+        }
+        #endif
+        guard let cloud,
+              let reply = try? await CloudAI(configuration: cloud, session: session).chat(system: system, user: user, json: true, maxTokens: 200),
+              let object = CloudAI.jsonObject(in: reply) else { return nil }
+        return (cleanTitle(object["title"] as? String), NoteInsight.parseMix(object["feeling_mix"]))
+    }
+
     /// How to use the recording when the model can hear it.
     static let listenGuide = """
         You can also hear the recording. Listen to how they sound, not just what they say: tone, energy, \
@@ -380,9 +426,11 @@ enum Companion {
 
         Reply with only a JSON object, no other text, using exactly these keys:
         {
-          "summary": "1 to 3 sentences on what the person talked about and how it seemed to sit with them, starting with \\"You\\".",
-          "mood": "the one mood that best fits overall: one of happy, excited, calm, sad, anxious, frustrated, mixed",
+          "title": "\(titleGuide)",
+          "summary": "1 or 2 short sentences, at most 28 words in all, on what the person talked about and how it sat with them, starting with \\"You\\".",
+          "mood": "the one mood that fits best overall: one of happy, excited, calm, sad, anxious, frustrated. Pick the strongest one even when feelings are blended; use mixed only if two opposite moods are truly equal",
           "feelings": ["up to 4 feelings the person expressed or clearly implied, each one or two plain lowercase words"],
+          "feeling_mix": [{"feeling": "one of the feelings above", "percent": "roughly how much of the note it took up; all add up to 100"}],
           "observation": "2 or 3 gentle sentences: first validate, then point out something they might not have noticed, such as a shift, a need, or something that helped. Ground it in their words.",
           "question": "one short, open, kind question to help them reflect further",
           "needs_support": true only if they express thoughts of suicide, self-harm, or being in danger, otherwise false,
@@ -436,6 +484,9 @@ enum Companion {
             needsSupport: result.needsSupport, source: .onDeviceAI, model: "Apple Intelligence",
             learned: Array(result.remember.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(3)),
             situations: Array(result.situations.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(2)),
+            title: cleanTitle(result.title),
+            feelingMix: zip(result.feelings, result.feelingPercents).map { FeelingShare(feeling: $0.lowercased(), share: Double($1)) }
+                .filter { $0.share > 0 }.nilIfEmpty,
             people: parsePeople(result.people))
     }
     #endif
@@ -445,13 +496,17 @@ enum Companion {
 @available(iOS 26, *)
 @Generable
 struct GeneratedInsight {
-    @Guide(description: "One or two sentences on what the person talked about, starting with \"You\".")
+    @Guide(description: Companion.titleGuide)
+    var title: String
+    @Guide(description: "One or two short sentences, at most 28 words in all, on what the person talked about, starting with \"You\".")
     var summary: String
-    @Guide(description: "The one mood that best fits how the person seems to feel overall.",
+    @Guide(description: "The one mood that fits best overall. Pick the strongest even when feelings are blended; mixed only if two opposite moods are truly equal.",
            .anyOf(["happy", "excited", "calm", "sad", "anxious", "frustrated", "mixed"]))
     var mood: String
     @Guide(description: "Up to three feelings the person expressed or clearly implied, each one or two plain words, e.g. \"relieved\", \"left out\". Fewer is fine; leave it empty if none are clear.", .maximumCount(3))
     var feelings: [String]
+    @Guide(description: "For each feeling above, in the same order, roughly what percent of the note it took up. They add up to 100.", .maximumCount(3))
+    var feelingPercents: [Int]
     @Guide(description: "One or two gentle sentences that first validate, then point out something the person might not have noticed.")
     var observation: String
     @Guide(description: "One short, open, kind question to help the person reflect further.")

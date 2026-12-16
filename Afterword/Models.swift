@@ -64,6 +64,13 @@ struct VoiceNote: Codable, Identifiable {
     var transcript: String { segments.map(\.text).joined(separator: " ") }
     /// A note title from an imported file name. Drops the `UUID-` prefix older share-extension
     /// builds added, so a Voice Memos recording keeps its own name.
+    /// Whether the title is still the automatic one ("Recording Dec 16 at 1.10 AM", "New Recording 3"),
+    /// which the AI may replace with a real heading. Titles the person typed are never replaced.
+    var hasDefaultTitle: Bool {
+        let t = title.trimmingCharacters(in: .whitespaces)
+        return t.isEmpty || t.hasPrefix("Recording ") || t.hasPrefix("New Recording")
+    }
+
     static func title(forImported url: URL) -> String {
         let name = url.deletingPathExtension().lastPathComponent
         let prefix = name.prefix(37)

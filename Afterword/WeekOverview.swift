@@ -6,6 +6,27 @@ import FoundationModels
 
 /// Afterword's look back over the last 7 days, shown at the top of the home screen.
 struct WeekOverview: Codable, Equatable {
+    /// The card's space: about four lines of the serif text.
+    static let maxLength = 150
+
+    /// Keeps the overview to the card's space. Models overrun word limits, so cut at the last sentence,
+    /// clause or word that fits, rather than letting the card grow or show an ellipsis.
+    static func fit(_ text: String, limit: Int = maxLength) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count > limit else { return t }
+        let head = String(t.prefix(limit))
+        if let end = head.lastIndex(where: { ".!?".contains($0) }), head.distance(from: head.startIndex, to: end) > limit / 2 {
+            return String(head[...end])
+        }
+        for mark in [";", "—", ",", " but ", " and "] {
+            if let range = head.range(of: mark, options: .backwards), head.distance(from: head.startIndex, to: range.lowerBound) > limit / 2 {
+                return String(head[..<range.lowerBound]).trimmingCharacters(in: .whitespaces) + "."
+            }
+        }
+        let words = head.split(separator: " ").dropLast()
+        return words.joined(separator: " ").trimmingCharacters(in: .punctuationCharacters) + "."
+    }
+
     /// How the week seems to have felt, a few sentences to "you".
     var feeling: String
     /// Things that seemed to help.
@@ -55,7 +76,7 @@ struct WeekOverview: Codable, Equatable {
         #if canImport(FoundationModels)
         if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, cloud?.preferOverApple != true,
            let result = try? await LanguageModelSession(instructions: system).respond(to: prompt, generating: GeneratedWeek.self).content {
-            return WeekOverview(feeling: result.feeling, helped: clean(result.helped), weighing: clean(result.weighing),
+            return WeekOverview(feeling: WeekOverview.fit(result.feeling), helped: clean(result.helped), weighing: clean(result.weighing),
                                 questions: clean(result.questions), model: "Apple Intelligence")
         }
         #endif
@@ -70,7 +91,7 @@ struct WeekOverview: Codable, Equatable {
         let feeling = (object["feeling"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !feeling.isEmpty else { return nil }
         func list(_ key: String) -> [String] { clean((object[key] as? [Any] ?? []).compactMap { $0 as? String }) }
-        return WeekOverview(feeling: feeling, helped: list("helped"), weighing: list("weighing"), questions: list("questions"), model: model)
+        return WeekOverview(feeling: WeekOverview.fit(feeling), helped: list("helped"), weighing: list("weighing"), questions: list("questions"), model: model)
     }
 
     private static func clean(_ items: [String]) -> [String] {
@@ -112,7 +133,7 @@ struct WeekOverview: Codable, Equatable {
     private static let format = """
         Reply with only a JSON object using exactly these keys:
         {
-          "feeling": "one or two short sentences, at most 35 words, on what was going on and how this time seems to have felt, starting with \\"You\\"",
+          "feeling": "one sentence, at most 22 words, on what was going on and how it felt, starting with \\"You\\". Name the actual feelings; never say \\"mixed feelings\\"",
           "helped": ["up to 2 things that seemed to help, 1 to 3 words each, e.g. \\"Evening walks\\""],
           "weighing": ["up to 2 things that weighed on them, 1 to 3 words each"],
           "questions": ["2 short, open, kind questions (under 10 words each) grounded in what they said"]
@@ -125,7 +146,7 @@ struct WeekOverview: Codable, Equatable {
 @available(iOS 26, *)
 @Generable
 struct GeneratedWeek {
-    @Guide(description: "One or two short sentences, at most 35 words, on what was going on and how this time seems to have felt, starting with \"You\".")
+    @Guide(description: "One sentence, at most 22 words, on what was going on and how it felt, starting with \"You\". Name the actual feelings; never say \"mixed feelings\".")
     var feeling: String
     @Guide(description: "Up to two things that seemed to help, 1 to 3 words each, e.g. \"Evening walks\". Empty if none are clear.", .maximumCount(2))
     var helped: [String]
@@ -161,12 +182,12 @@ struct WeekOverviewCard: View {
                     }
                 }
                 if let overview {
-                    Text(overview.feeling)
+                    Text(WeekOverview.fit(overview.feeling))
                         .font(.system(.title3, design: .serif))
                         .fixedSize(horizontal: false, vertical: true)
                     if !overview.helped.isEmpty || !overview.weighing.isEmpty {
-                        FlowChips(items: overview.helped.map { ($0, "leaf.fill", Color.teal) }
-                                  + overview.weighing.map { ($0, "cloud.fill", Color.indigo) })
+                        FlowChips(items: overview.helped.map { ($0, "leaf.fill", Theme.ember) }
+                                  + overview.weighing.map { ($0, "cloud.fill", Theme.Palette.dusk) })
                     }
                     if !overview.questions.isEmpty {
                         Divider().padding(.top, 2)
@@ -207,7 +228,7 @@ struct WeekOverviewCard: View {
             }
             .padding(.vertical, 8)
             .listRowBackground(
-                LinearGradient(colors: [tint.opacity(0.16), Color(.secondarySystemGroupedBackground)],
+                LinearGradient(colors: [tint.opacity(0.22), Theme.card, Theme.card],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
             )
         }
@@ -222,7 +243,7 @@ private struct FlowChips: View {
             ForEach(items, id: \.0) { text, symbol, color in
                 HStack(spacing: 4) {
                     Image(systemName: symbol).imageScale(.small)
-                    Text(text).lineLimit(1)
+                    Text(text.prefix(1).uppercased() + text.dropFirst()).lineLimit(1)
                 }
                 .font(.caption.weight(.medium)).foregroundStyle(color)
                 .fixedSize()

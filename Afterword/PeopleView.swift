@@ -67,7 +67,7 @@ struct PeopleView: View {
     var body: some View {
         NavigationStack {
             let people = library.people
-            List {
+            CardList {
                 if library.findingPeople {
                     HStack(spacing: 10) { ProgressView(); Text("Looking for people in older notes…").foregroundStyle(.secondary) }
                 }
@@ -97,7 +97,7 @@ struct PersonAvatar: View {
     let name: String
     var size: CGFloat = 40
     private var color: Color {
-        let palette: [Color] = [.teal, .indigo, .orange, .pink, .green, .purple, .blue, .brown]
+        let palette = Theme.Palette.all
         return palette[Int(name.unicodeScalars.reduce(0) { $0 &+ $1.value } % UInt32(palette.count))]
     }
     var body: some View {
@@ -141,7 +141,7 @@ struct PersonView: View {
 
     var body: some View {
         if let person = library.people.first(where: { $0.id == id }) {
-            List {
+            CardList {
                 Section {
                     VStack(spacing: 8) {
                         PersonAvatar(name: person.name, size: 72)

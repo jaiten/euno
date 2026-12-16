@@ -141,7 +141,7 @@ struct RecorderView: View {
                     .padding(.horizontal, 32).padding(.top, 28).padding(.bottom, 8)
             }
             .frame(maxWidth: .infinity)
-            .background(Color(.systemGroupedBackground))
+            .background { Backdrop(tint: Theme.oxblood) }
             .navigationTitle(active ? "" : "New Recording").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -179,7 +179,7 @@ struct RecorderView: View {
                 ZStack {
                     Circle().strokeBorder(Color.secondary.opacity(0.35), lineWidth: 4).frame(width: 84, height: 84)
                     RoundedRectangle(cornerRadius: active ? 8 : 34, style: .continuous)
-                        .fill(Color.red)
+                        .fill(Theme.oxblood.gradient)
                         .frame(width: active ? 34 : 68, height: active ? 34 : 68)
                         .opacity(recorder.state == .starting ? 0.5 : 1)
                 }
@@ -227,7 +227,7 @@ private struct Waveform: View {
             HStack(alignment: .center, spacing: spacing) {
                 ForEach(Array(levels.enumerated()), id: \.offset) { index, level in
                     Capsule()
-                        .fill(index > count - 4 && live ? Color.red : Color.primary.opacity(0.75))
+                        .fill(index > count - 4 && live ? Theme.ember : Color.primary.opacity(0.75))
                         .frame(width: width, height: max(3, CGFloat(level) * proxy.size.height))
                 }
             }

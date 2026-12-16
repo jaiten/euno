@@ -21,6 +21,8 @@ struct GreetingHeader: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .listRowBackground(Color.clear)
+        // Clear of the row's rounded corner, which would otherwise clip the date's first letter.
+        .padding(.top, 18)
         .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 6, trailing: 4))
         .accessibilityElement(children: .combine)
     }

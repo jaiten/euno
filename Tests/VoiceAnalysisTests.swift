@@ -101,3 +101,28 @@ final class VoiceAnalysisTests: XCTestCase {
         XCTAssertTrue((messages.first?["content"] as? String)?.contains("You can also hear the recording") == true)
     }
 }
+
+final class WeekOverviewFitTests: XCTestCase {
+    func testLongOverviewsAreCutCleanlyToTheCard() {
+        let short = "You felt calm this week."
+        XCTAssertEqual(WeekOverview.fit(short), short)
+        let long = "You felt proud and hopeful this week, especially working with coworkers. Earlier you were tired and nervous about the presentation, and calling your sister helped."
+        let cut = WeekOverview.fit(long)
+        XCTAssertLessThanOrEqual(cut.count, WeekOverview.maxLength)
+        XCTAssertTrue(cut.hasPrefix("You felt proud and hopeful this week, especially working with coworkers."), cut)
+        XCTAssertTrue(cut.hasSuffix("."), cut)
+        let run = "You felt proud and hopeful with a sense of energy and ease while working with coworkers even though earlier you mentioned feeling tired and nervous and relieved about the presentation"
+        let fitted = WeekOverview.fit(run)
+        XCTAssertLessThanOrEqual(fitted.count, WeekOverview.maxLength)
+        XCTAssertTrue(fitted.hasSuffix("."), fitted)
+        XCTAssertFalse(fitted.contains("…"))
+    }
+
+    func testDefaultTitlesAreReplacedAndAITitlesTidied() {
+        var note = VoiceNote(title: "Recording Dec 16 at 1.10 AM", filename: "a.m4a", digest: "a", recordedAt: Date(), duration: 10)
+        XCTAssertTrue(note.hasDefaultTitle)
+        note.title = "Evening walk"
+        XCTAssertFalse(note.hasDefaultTitle)
+        XCTAssertEqual(Companion.cleanTitle("  \"nerves before the call.\" "), "Nerves before the call")
+    }
+}

@@ -17,7 +17,7 @@ struct InsightsView: View {
     }
     var body: some View {
         NavigationStack {
-            List {
+            CardList {
                 Section {
                     Text("Notice what keeps coming up.").font(.title2.weight(.semibold))
                     Text("Based on \(library.notes.count) imported notes and \(labels.count) mood labels you added.")

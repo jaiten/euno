@@ -63,7 +63,7 @@ struct MemoryView: View {
     @FocusState private var adding: Bool
 
     var body: some View {
-        List {
+        CardList {
             Section {
                 TextField("Tell Afterword something about you…", text: $newMemory, axis: .vertical)
                     .focused($adding)

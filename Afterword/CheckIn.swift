@@ -48,10 +48,10 @@ struct CheckIn: Codable, Identifiable, Equatable {
         }
         var color: Color {
             switch self {
-            case .energy: .orange
-            case .sleep: .indigo
-            case .stress: .pink
-            case .connection: .green
+            case .energy: Theme.Palette.apricot
+            case .sleep: Theme.Palette.dusk
+            case .stress: Theme.Palette.rose
+            case .connection: Theme.Palette.sage
             }
         }
         /// For stress a higher number is harder; everything else, higher is better.
@@ -111,10 +111,10 @@ enum FeelingArea: String, Codable, CaseIterable, Identifiable {
     }
     var color: Color {
         switch self {
-        case .highUnpleasant: Color(red: 0.93, green: 0.33, blue: 0.27)
-        case .highPleasant: Color(red: 0.96, green: 0.70, blue: 0.13)
-        case .lowUnpleasant: Color(red: 0.30, green: 0.52, blue: 0.90)
-        case .lowPleasant: Color(red: 0.27, green: 0.70, blue: 0.47)
+        case .highUnpleasant: Color(UIColor(hex: 0xC9553F))
+        case .highPleasant: Color(UIColor(hex: 0xDDA23A))
+        case .lowUnpleasant: Color(UIColor(hex: 0x5F82AE))
+        case .lowPleasant: Color(UIColor(hex: 0x5E9C8C))
         }
     }
     var words: [String] {
@@ -409,7 +409,7 @@ struct FeelingGrid: View {
             .padding(.horizontal)
             Spacer()
         }
-        .background(Color(.systemGroupedBackground))
+        .background { Backdrop(tint: Theme.accent) }
     }
 
     private func tile(_ area: FeelingArea) -> some View {
@@ -476,7 +476,7 @@ struct EmotionPicker: View {
             }
             .padding()
         }
-        .background(Color(.systemGroupedBackground))
+        .background { Backdrop(tint: area.color) }
         .navigationTitle(area.title)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
@@ -759,7 +759,7 @@ struct CheckInListView: View {
     @EnvironmentObject private var library: LibraryStore
     @State private var editing: CheckIn?
     var body: some View {
-        List {
+        CardList {
             ForEach(library.checkIns.sorted { $0.date > $1.date }) { checkIn in
                 Button { editing = checkIn } label: { CheckInSummary(checkIn: checkIn) }
                     .buttonStyle(.plain)

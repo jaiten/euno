@@ -6,13 +6,13 @@ extension Mood {
     var color: Color {
         switch self {
         case .unassigned: .gray
-        case .happy: .yellow
-        case .excited: .orange
-        case .calm: .teal
-        case .sad: .blue
-        case .anxious: .purple
-        case .frustrated: .red
-        case .mixed: .brown
+        case .happy: Theme.Palette.gold
+        case .excited: Theme.Palette.apricot
+        case .calm: Theme.Palette.sage
+        case .sad: Theme.Palette.dusk
+        case .anxious: Theme.Palette.plum
+        case .frustrated: Theme.Palette.brick
+        case .mixed: Theme.Palette.taupe
         }
     }
     static var labeled: [Mood] { allCases.filter { $0 != .unassigned } }
@@ -127,7 +127,7 @@ struct HistoryView: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            CardList {
                 Section {
                     Picker("Look back by", selection: $scope) {
                         Text("Weeks").tag(Period.Scope.week)
@@ -209,7 +209,7 @@ struct PeriodStrip: View {
                                     .foregroundStyle(on ? .primary : .secondary).fixedSize()
                             }
                             .padding(.horizontal, 6).padding(.vertical, 8)
-                            .background(on ? Color(.secondarySystemGroupedBackground) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(on ? Theme.card : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .id(period.id)
@@ -275,10 +275,10 @@ struct PeriodSummary: View {
                     if !overview.helped.isEmpty || !overview.weighing.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             if !overview.helped.isEmpty {
-                                Label(overview.helped.joined(separator: ", "), systemImage: "leaf.fill").foregroundStyle(.teal)
+                                Label(overview.helped.joined(separator: ", "), systemImage: "leaf.fill").foregroundStyle(Theme.ember)
                             }
                             if !overview.weighing.isEmpty {
-                                Label(overview.weighing.joined(separator: ", "), systemImage: "cloud.fill").foregroundStyle(.indigo)
+                                Label(overview.weighing.joined(separator: ", "), systemImage: "cloud.fill").foregroundStyle(Theme.Palette.dusk)
                             }
                         }
                         .font(.subheadline.weight(.medium))

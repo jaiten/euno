@@ -53,19 +53,17 @@ struct NoteDetailView: View {
     var body: some View {
         Group {
             if let note = library.notes.first(where: { $0.id == id }) {
-                List {
+                CardList {
                     headerSection(note)
+                    playerSection(note)
                     if let match { matchSection(note, match) }
                     answeringSection(note)
                     if note.insight?.needsSupport == true || Companion.mentionsCrisis(note.transcript) { supportSection }
                     if note.status == .failed { failureSection(note) }
                     reflectionSection(note)
                     followUpSection(note)
-                    moodSection(note)
                     transcriptSection(note)
-                    Section("Topics") {
-                        TextField("Separate topics with commas", text: $topics).focused($editing)
-                    }
+                    moodSection(note)
                     detailsSection(note)
                     Section {
                         Button("Delete Recording", role: .destructive) { deleting = true }
@@ -76,7 +74,7 @@ struct NoteDetailView: View {
                 .listSectionSpacing(.compact)
                 .scrollDismissesKeyboard(.interactively)
                 .disabled(note.status == .processing)
-                .navigationTitle(note.recordedAt.formatted(.dateTime.month(.abbreviated).day().year()))
+                .navigationTitle("")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -111,7 +109,7 @@ struct NoteDetailView: View {
         if parent != nil || !(note.prompt ?? "").isEmpty {
             Section {
                 if let prompt = note.prompt, !prompt.isEmpty {
-                    Label { Text(prompt).italic() } icon: { Image(systemName: "bubble.left").foregroundStyle(.tint) }
+                    Label { Text(prompt.prefix(1).uppercased() + prompt.dropFirst()).italic() } icon: { Image(systemName: "bubble.left").foregroundStyle(.tint) }
                         .font(.subheadline)
                 }
                 if let parent {
@@ -158,36 +156,54 @@ struct NoteDetailView: View {
         }
     }
 
+    /// The note's heading, on the page itself like a journal entry: when, the title, and how it felt.
     private func headerSection(_ note: VoiceNote) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 16) {
+        let mood = note.mood != .unassigned ? note.mood : (note.insight?.suggestedMood ?? .unassigned)
+        let feelings = note.insight?.feelings ?? []
+        return Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(note.recordedAt.formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()).uppercased())
+                    .font(.caption.weight(.semibold)).tracking(0.8).foregroundStyle(.secondary)
                 TextField("Title", text: binding(\.title, fallback: note.title), axis: .vertical)
-                    .font(.title2.weight(.bold)).focused($editing)
-                HStack(spacing: 14) {
-                    Button { player.toggle(library.audioURL(note)) } label: {
-                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.title3).foregroundStyle(.white)
-                            .frame(width: 46, height: 46)
-                            .background(Color.accentColor, in: Circle())
-                            .contentTransition(.symbolEffect(.replace))
+                    .font(.system(.largeTitle, design: .serif, weight: .semibold)).focused($editing)
+                if !feelings.isEmpty, let mix = note.insight?.mix {
+                    FeelingWords(mix: mix, separator: ", ").font(.system(.title3, design: .serif)).italic()
+                    // The same mix as the bar on the home screen, laid flat.
+                    FeelingStrip(mix: mix).padding(.top, 4)
+                    if note.insight?.feelingMix != nil {
+                        FeelingWords(mix: mix, separator: "   ", showPercent: true).font(.caption)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(player.isPlaying ? "Pause" : "Play recording")
-                    VStack(spacing: 6) {
-                        ProgressView(value: player.progress)
-                        HStack {
-                            Text((note.duration * player.progress).clock)
-                            Spacer()
-                            Text("-" + (note.duration * (1 - player.progress)).clock)
-                        }
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }
+                } else if mood != .unassigned {
+                    MoodBadge(mood: mood, suggested: note.mood == .unassigned)
                 }
-                if let error = player.error { Text(error).font(.footnote).foregroundStyle(.red) }
             }
-            .padding(.vertical, 6)
-            DatePicker("Recorded", selection: binding(\.recordedAt, fallback: note.recordedAt),
-                       displayedComponents: [.date, .hourAndMinute])
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Clear of the row's rounded corners, which clip anything at their edges.
+            .padding(.vertical, 18)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+        }
+    }
+
+    /// One slim row: play, progress, time left.
+    private func playerSection(_ note: VoiceNote) -> some View {
+        Section {
+            HStack(spacing: 12) {
+                Button { player.toggle(library.audioURL(note)) } label: {
+                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.body.weight(.semibold)).foregroundStyle(Theme.cream)
+                        .frame(width: 38, height: 38)
+                        .background(Theme.oxblood, in: Circle())
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(player.isPlaying ? "Pause" : "Play recording")
+                ProgressView(value: player.progress).tint(Theme.accent)
+                Text(player.progress > 0 ? "-" + (note.duration * (1 - player.progress)).clock : note.duration.clock)
+                    .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                    .frame(minWidth: 40, alignment: .trailing)
+            }
+            if let error = player.error { Text(error).font(.footnote).foregroundStyle(Theme.ember) }
         }
     }
 
@@ -239,13 +255,10 @@ struct NoteDetailView: View {
                 HStack(spacing: 10) { ProgressView(); Text("Reflecting…").foregroundStyle(.secondary) }
             } else if let insight = note.insight {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(insight.summary)
-                    if !insight.feelings.isEmpty {
-                        Text("Feeling " + insight.feelings.map { $0.lowercased() }.formatted(.list(type: .and)))
-                            .font(.subheadline.weight(.medium)).foregroundStyle(.tint)
-                    }
+                    Text(insight.summary).font(.system(.body, design: .serif))
                     if !insight.observation.isEmpty {
-                        Text(insight.observation).font(.subheadline).foregroundStyle(.secondary)
+                        Text(insight.observation.prefix(1).uppercased() + insight.observation.dropFirst())
+                            .font(.subheadline).foregroundStyle(.secondary)
                     }
                     if let heard = insight.heard {
                         Label { Text(heard).font(.subheadline) } icon: { Image(systemName: "waveform").foregroundStyle(.tint) }
@@ -254,30 +267,24 @@ struct NoteDetailView: View {
                 }
                 .padding(.vertical, 4)
                 if !insight.question.isEmpty {
-                    Label {
-                        Text(insight.question).font(.subheadline).italic()
-                    } icon: {
-                        Image(systemName: "bubble.left").foregroundStyle(.tint)
-                    }
-                    if insight.isDeep, !library.processing {
-                        Button { player.stop(); replying = true } label: {
-                            Label("Answer Out Loud", systemImage: "mic.fill")
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(insight.question.prefix(1).uppercased() + insight.question.dropFirst())
+                            .font(.system(.title3, design: .serif)).italic()
+                            .fixedSize(horizontal: false, vertical: true)
+                        if insight.isDeep, !library.processing {
+                            Button { player.stop(); replying = true } label: {
+                                Label("Answer out loud", systemImage: "mic.fill").font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Theme.cream)
+                                    .padding(.horizontal, 14).padding(.vertical, 8)
+                                    .background(Theme.oxblood, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .font(.subheadline.weight(.medium))
                     }
-                }
-                if let suggestion = insight.suggestedMood, suggestion != note.mood {
-                    HStack {
-                        Text("Sounds like")
-                        MoodBadge(mood: suggestion)
-                        Spacer()
-                        Button("Use Mood") {
-                            library.acceptSuggestedMood(id)
-                            draft?.mood = suggestion
-                        }
-                        .buttonStyle(.bordered).controlSize(.small).buttonBorderShape(.capsule)
-                    }
-                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 8)
+                    .listRowBackground(LinearGradient(colors: [Theme.ember.opacity(0.16), Theme.card],
+                                                      startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
             } else if note.transcript.isEmpty {
                 Text(note.status == .queued || note.status == .processing
@@ -289,7 +296,7 @@ struct NoteDetailView: View {
             }
         } header: {
             HStack {
-                Label("Reflection", systemImage: "sparkles")
+                Label("Afterword", systemImage: "sparkles")
                 Spacer()
                 if let reason = note.insight?.fallbackReason, !isReflecting {
                     Button { aiProblem = reason } label: {
@@ -309,8 +316,8 @@ struct NoteDetailView: View {
                         Text("Afterword will remember: " + learned.joined(separator: "; ") + ".")
                     }
                     switch insight.source {
-                    case .onDeviceAI: Text("Written on this iPhone by Apple Intelligence. \(Companion.disclaimer)")
-                    case .cloudAI: Text("Written by \(insight.model ?? "your AI model"). \(Companion.disclaimer)")
+                    case .onDeviceAI: Text("Written on this iPhone by Apple Intelligence. It can be wrong; your own words come first.")
+                    case .cloudAI: Text("Written by Afterword AI. It can be wrong; your own words come first.")
                     case .basic:
                         Text("Based on word choice only.")
                     }
@@ -324,7 +331,7 @@ struct NoteDetailView: View {
     }
 
     private func moodSection(_ note: VoiceNote) -> some View {
-        Section("How did you feel?") {
+        Section("Your mood") {
             MoodPicker(selection: Binding(
                 get: { draft?.mood ?? note.mood },
                 set: { mood in
@@ -368,6 +375,11 @@ struct NoteDetailView: View {
 
     private func detailsSection(_ note: VoiceNote) -> some View {
         Section {
+            DatePicker("Recorded", selection: binding(\.recordedAt, fallback: note.recordedAt),
+                       displayedComponents: [.date, .hourAndMinute])
+            LabeledContent("Topics") {
+                TextField("Separate with commas", text: $topics).multilineTextAlignment(.trailing).focused($editing)
+            }
             DisclosureGroup("Audio Details") {
                 if let sentiment = note.sentiment {
                     LabeledContent("Wording", value: sentiment > 0.2 ? "More positive" : sentiment < -0.2 ? "More negative" : "Mixed or neutral")

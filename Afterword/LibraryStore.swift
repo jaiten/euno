@@ -218,6 +218,7 @@ final class LibraryStore: ObservableObject {
         var stored = insight
         if !learningEnabled { stored.learned = nil }
         notes[index].insight = stored
+        if notes[index].hasDefaultTitle, let title = insight.title { notes[index].title = title }
         if !learningEnabled { stored.situations = nil }
         let learned = insight.learned ?? [], situations = insight.situations ?? []
         if learningEnabled, !learned.isEmpty || !situations.isEmpty {
@@ -526,6 +527,34 @@ final class LibraryStore: ObservableObject {
                                                      cloud: companionCloud, session: companionSession) else { break }
             guard let index = notes.firstIndex(where: { $0.id == id }) else { continue }
             notes[index].insight?.people = found
+        }
+        save()
+    }
+
+    private var naming = false
+    /// Gives notes still called "Recording …" a real heading, once, for notes reflected on before titles existed.
+    func nameNotesIfNeeded() async {
+        guard !naming, !processing else { return }
+        let untitled = notes.filter { note in
+            guard let insight = note.insight, insight.isDeep, !note.transcript.isEmpty else { return false }
+            return (note.hasDefaultTitle && insight.title == nil) || (insight.feelingMix == nil && insight.feelings.count > 1)
+        }.map(\.id)
+        guard !untitled.isEmpty else { return }
+        naming = true
+        defer { naming = false }
+        for id in untitled {
+            guard !processing, let note = notes.first(where: { $0.id == id }) else { break }
+            guard let found = await Companion.titleAndMix(for: note.transcript, feelings: note.insight?.feelings ?? [],
+                                                          cloud: companionCloud, session: companionSession) else { break }
+            guard let index = notes.firstIndex(where: { $0.id == id }) else { continue }
+            if notes[index].hasDefaultTitle, notes[index].insight?.title == nil, let title = found.title {
+                notes[index].title = title
+                notes[index].insight?.title = title
+            }
+            // Only feelings this note already has, so the bar and the words always agree.
+            let known = Set(notes[index].insight?.feelings.map { $0.lowercased() } ?? [])
+            notes[index].insight?.feelingMix = found.mix?.filter { known.contains($0.feeling) }.nilIfEmpty
+                ?? notes[index].insight?.mix
         }
         save()
     }
