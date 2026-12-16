@@ -32,6 +32,12 @@ server/
    ```
    Builds made after that use Euno AI by default, with nothing to set up on the phone.
 
+Euno's own server is the `euno-ai` project, live at `euno-ai-two.vercel.app`. It's connected to this
+GitHub repo with **Root Directory** set to `server`, so every push to `main` that changes this folder
+deploys to production by itself. Pushes that don't touch `server/` are skipped
+(Ignored Build Step: `git diff --quiet HEAD^ HEAD -- .`). Changing an environment variable still
+needs a redeploy: `npx vercel redeploy <latest deployment URL>`.
+
 Optional, recommended before inviting others: add **Upstash Redis** from the Vercel Marketplace
 (free tier) to the project. It sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`, and usage limits then
 hold across all server instances instead of per instance.
