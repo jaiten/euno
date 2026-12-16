@@ -182,21 +182,56 @@ struct WeekOverviewCard: View {
 
 }
 
-/// What helped (leaf) and what weighed on you (cloud), as small chips that wrap.
+/// What helped (leaf) and what weighed on you (cloud), as small chips that wrap onto new lines.
 private struct FlowChips: View {
     let items: [(String, String, Color)]
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) { chips }
-            VStack(alignment: .leading, spacing: 6) { chips }
+        WrapLayout(spacing: 6) {
+            ForEach(items, id: \.0) { text, symbol, color in
+                HStack(spacing: 4) {
+                    Image(systemName: symbol).imageScale(.small)
+                    Text(text).lineLimit(1)
+                }
+                .font(.caption.weight(.medium)).foregroundStyle(color)
+                .fixedSize()
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .background(color.opacity(0.12), in: Capsule())
+            }
         }
     }
-    @ViewBuilder private var chips: some View {
-        ForEach(items, id: \.0) { text, symbol, color in
-            Label(text, systemImage: symbol)
-                .font(.caption.weight(.medium)).foregroundStyle(color)
-                .padding(.horizontal, 9).padding(.vertical, 5)
-                .background(color.opacity(0.12), in: Capsule())
+}
+
+/// Lays children out left to right, starting a new row when one doesn't fit.
+struct WrapLayout: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: rows.map(\.width).max() ?? 0,
+                      height: rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0)))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for index in row.indices {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
         }
+    }
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [(indices: [Int], width: CGFloat, height: CGFloat)] {
+        var rows: [(indices: [Int], width: CGFloat, height: CGFloat)] = []
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            if var last = rows.last, last.width + spacing + size.width <= width {
+                last.indices.append(index); last.width += spacing + size.width; last.height = max(last.height, size.height)
+                rows[rows.count - 1] = last
+            } else {
+                rows.append(([index], size.width, size.height))
+            }
+        }
+        return rows
     }
 }
