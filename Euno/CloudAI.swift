@@ -54,7 +54,8 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Gemini's alias always points at Google's current Flash model, so it survives model retirements.
     var defaultModel: String {
         switch self {
-        case .gemini, .euno: "gemini-flash-latest"
+        case .gemini: "gemini-flash-latest"
+        case .euno: "gemini-flash-lite-latest"
         case .groq: "openai/gpt-oss-120b"
         case .ollama: "gemma3:12b"
         case .off, .custom: ""

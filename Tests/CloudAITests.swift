@@ -264,7 +264,8 @@ final class CloudAITests: XCTestCase {
 
     func testSettingsOnlyProduceAConfigurationWhenComplete() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "euno-tests-\(UUID().uuidString)"))
-        XCTAssertNil(CloudAI.Configuration.current(defaults: defaults), "off by default")
+        XCTAssertEqual(CloudAI.Configuration.current(defaults: defaults)?.provider, EunoAI.isConfigured ? .euno : nil,
+                       "off by default unless the build has Euno AI")
         let settings = AISettings.Stored(provider: .ollama)
         settings.save(defaults: defaults)
         XCTAssertNil(CloudAI.Configuration.current(defaults: defaults), "no address yet")

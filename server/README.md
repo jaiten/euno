@@ -42,7 +42,7 @@ hold across all server instances instead of per instance.
 | --- | --- | --- |
 | `GEMINI_API_KEY` | required | Your Gemini key (or `UPSTREAM_API_KEY` for another OpenAI-compatible provider) |
 | `EUNO_APP_TOKEN` | none | Requests must carry it; keeps casual callers out |
-| `EUNO_MODEL` | `gemini-flash-latest` | The model every request uses |
+| `EUNO_MODEL` | `gemini-flash-lite-latest` | The model every request uses. Flash-Lite answers in a few seconds; `gemini-flash-latest` often stalls on the free tier |
 | `UPSTREAM_BASE_URL` | Gemini's OpenAI endpoint | Point at Groq, OpenRouter, etc. instead |
 | `EUNO_PER_INSTALL_HOURLY` / `_DAILY` | 40 / 300 | Requests per app install |
 | `EUNO_PER_IP_HOURLY` | 120 | Requests per network address |

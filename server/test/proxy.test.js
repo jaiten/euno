@@ -36,7 +36,7 @@ test("forwards a clean request with the server's key and a fixed model", async (
   assert.equal(up.calls.length, 1);
   assert.match(up.calls[0].url, /generativelanguage\.googleapis\.com\/v1beta\/openai\/chat\/completions$/);
   assert.equal(up.calls[0].init.headers.Authorization, "Bearer server-key");
-  assert.equal(up.calls[0].body.model, "gemini-flash-latest");
+  assert.equal(up.calls[0].body.model, "gemini-flash-lite-latest");
   assert.deepEqual(up.calls[0].body.response_format, { type: "json_object" });
   assert.equal(up.calls[0].body.reasoning_effort, "medium");
 });
@@ -83,7 +83,7 @@ test("per-install hourly limit returns 429 with a long Retry-After and a readabl
 test("upstream problems become messages about Euno, not about the person's key", async () => {
   for (const [status, expected] of [[401, 502], [404, 502], [500, 503]]) {
     const up = upstream(status, { error: { message: "API key not valid" } });
-    const response = await handle(request(), env, { fetch: up.fetch, limiter: memory() });
+    const response = await handle(request(), env, { fetch: up.fetch, limiter: memory(), pause: async () => {} });
     assert.equal(response.status, expected);
     assert.doesNotMatch((await response.json()).error.message, /key/i);
   }
@@ -109,4 +109,27 @@ test("Redis limiter uses one pipelined INCR + EXPIRE", async () => {
   assert.equal(await limiter.hit("k", 60), 3);
   assert.equal(sent[0].url, "https://kv.example/pipeline");
   assert.deepEqual(JSON.parse(sent[0].init.body), [["INCR", "k"], ["EXPIRE", "k", "60", "NX"]]);
+});
+
+test("retries once when the model stalls or has a brief server error", async () => {
+  const replies = [new Error("timeout"), 200];
+  const calls = [];
+  const flaky = async (url, init) => {
+    calls.push(init);
+    const next = replies.shift();
+    if (next instanceof Error) throw next;
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: next });
+  };
+  const fine = await handle(request(), env, { fetch: flaky, limiter: memory(), pause: async () => {} });
+  assert.equal(fine.status, 200);
+  assert.equal(calls.length, 2);
+
+  const down = upstream(503, { error: { message: "overloaded" } });
+  const failed = await handle(request(), env, { fetch: down.fetch, limiter: memory(), pause: async () => {} });
+  assert.equal(failed.status, 503);
+  assert.equal(down.calls.length, 2);
+
+  const rejected = upstream(401, { error: { message: "bad" } });
+  await handle(request(), env, { fetch: rejected.fetch, limiter: memory(), pause: async () => {} });
+  assert.equal(rejected.calls.length, 1, "Client errors aren't retried");
 });

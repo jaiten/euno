@@ -5,7 +5,7 @@ import { timingSafeEqual } from "node:crypto";
 
 const DEFAULTS = {
   upstream: "https://generativelanguage.googleapis.com/v1beta/openai",
-  model: "gemini-flash-latest",
+  model: "gemini-flash-lite-latest",
   perInstallHourly: 40,
   perInstallDaily: 300,
   perIPHourly: 120,
@@ -13,6 +13,8 @@ const DEFAULTS = {
 };
 
 const MAX_BODY_BYTES = 120_000;
+// Two attempts must fit inside the function's 60-second limit.
+const ATTEMPT_TIMEOUT_MS = 27_000;
 const MAX_MESSAGES = 4;
 const MAX_CHARS = 80_000;
 const MAX_TOKENS = 4_000;
@@ -144,18 +146,27 @@ export async function handle(request, env, deps = {}) {
   const { body, error: invalid } = sanitize(input, env.EUNO_MODEL || DEFAULTS.model);
   if (invalid) return error(400, invalid);
 
+  // Gemini sometimes stalls or returns a brief 5xx; one quick retry hides most of those.
+  const url = `${(env.UPSTREAM_BASE_URL || DEFAULTS.upstream).replace(/\/$/, "")}/chat/completions`;
+  const pause = deps.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   let upstream;
-  try {
-    upstream = await fetchImpl(`${(env.UPSTREAM_BASE_URL || DEFAULTS.upstream).replace(/\/$/, "")}/chat/completions`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(55_000),
-    });
-  } catch {
-    log(504, started, "upstream unreachable");
-    return error(504, "Euno AI took too long to answer. Try again.");
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      upstream = await fetchImpl(url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(ATTEMPT_TIMEOUT_MS),
+      });
+      if (upstream.status < 500) break;
+      log(upstream.status, started, `attempt ${attempt}`);
+    } catch {
+      upstream = undefined;
+      log(504, started, `attempt ${attempt} unreachable`);
+    }
+    if (attempt === 1) await pause(500);
   }
+  if (!upstream) return error(504, "Euno AI took too long to answer. Try again.");
 
   const reply = await upstream.text();
   log(upstream.status, started);

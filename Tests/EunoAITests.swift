@@ -48,10 +48,11 @@ final class EunoAITests: XCTestCase {
     }
 
     func testEunoAIIsOnlyOfferedWhenTheBuildHasAServer() {
-        // Test builds have no EUNO_AI_HOST, so Euno AI isn't offered and nothing saved means off.
-        XCTAssertFalse(EunoAI.isConfigured)
-        XCTAssertFalse(AIProvider.available.contains(.euno))
+        // CI builds have no EUNO_AI_HOST; local builds may. Either way the offer follows the build.
+        let configured = EunoAI.isConfigured
+        XCTAssertEqual(AIProvider.available.contains(.euno), configured)
         let defaults = UserDefaults(suiteName: "euno-ai-\(UUID().uuidString)")!
-        XCTAssertEqual(AISettings.Stored.load(defaults: defaults).provider, .off)
+        XCTAssertEqual(AISettings.Stored.load(defaults: defaults).provider, configured ? .euno : .off,
+                       "With nothing saved, Euno AI is the default only when the build has a server")
     }
 }
