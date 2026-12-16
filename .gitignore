@@ -3,13 +3,13 @@ DerivedData/
 build/
 *.xcuserstate
 xcuserdata/
-Euno.xcodeproj/
+Afterword.xcodeproj/
 *.ipa
 *.p12
 *.mobileprovision
 .validation-packages/
 .delivery-tools/
-Euno-source.zip
+Afterword-source.zip
 
 Config/
 Signing.local.xcconfig

@@ -1,5 +1,5 @@
-// Renders Euno's 1024 px app icon: a sage-to-lilac gradient with a soft speech-wave mark.
-// Usage: swift scripts/make-icon.swift Euno/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+// Renders Afterword's 1024 px app icon: a sage-to-lilac gradient with a soft speech-wave mark.
+// Usage: swift scripts/make-icon.swift Afterword/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 import CoreGraphics
 import Foundation
 import ImageIO

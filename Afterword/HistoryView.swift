@@ -105,7 +105,7 @@ struct HistoryView: View {
             Text(weekReflection)
             Button("Reflect Again") { Task { await reflectOnWeek() } }
         } else if lastSevenDays.isEmpty && lastSevenDaysCheckIns.isEmpty {
-            Text("Record a few notes or check in this week and Euno can reflect on them with you.").foregroundStyle(.secondary)
+            Text("Record a few notes or check in this week and Afterword can reflect on them with you.").foregroundStyle(.secondary)
         } else if !Companion.aiAvailable {
             Text(Companion.unavailableReason ?? "Weekly reflections need an AI model.").foregroundStyle(.secondary)
         } else {
@@ -126,7 +126,7 @@ struct HistoryView: View {
         reflectingOnWeek = true
         defer { reflectingOnWeek = false }
         weekReflection = await Companion.weekReflection(notes: lastSevenDays, memories: library.memories.map(\.text), checkIns: lastSevenDaysCheckIns)
-            ?? "Euno couldn't reflect on this week just now. Try again in a moment."
+            ?? "Afterword couldn't reflect on this week just now. Try again in a moment."
     }
 
     private var moodChart: some View {

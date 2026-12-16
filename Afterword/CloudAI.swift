@@ -1,19 +1,19 @@
 import Foundation
 import Security
 
-/// A cloud (or local-network) language model Euno can use for reflections when Apple Intelligence isn't available.
+/// A cloud (or local-network) language model Afterword can use for reflections when Apple Intelligence isn't available.
 /// Everything speaks the OpenAI-compatible chat API, which Gemini, Groq, Ollama and most others offer.
 enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
-    case off, euno, gemini, groq, ollama, custom
+    case off, afterword, gemini, groq, ollama, custom
     var id: String { rawValue }
 
-    /// Choices to show: Euno AI only when this build has a server configured.
-    static var available: [AIProvider] { allCases.filter { $0 != .euno || EunoAI.isConfigured } }
+    /// Choices to show: Afterword AI only when this build has a server configured.
+    static var available: [AIProvider] { allCases.filter { $0 != .afterword || AfterwordAI.isConfigured } }
 
     var name: String {
         switch self {
         case .off: "Off"
-        case .euno: "Euno AI"
+        case .afterword: "Afterword AI"
         case .gemini: "Google Gemini"
         case .groq: "Groq"
         case .ollama: "Ollama on your Mac"
@@ -24,7 +24,7 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     var tagline: String {
         switch self {
         case .off: "Simple suggestions from word choice only."
-        case .euno: "Built in. Nothing to set up."
+        case .afterword: "Built in. Nothing to set up."
         case .gemini: "Free API key. Best quality. Transcripts are sent to Google."
         case .groq: "Free API key. Very fast open models. Transcripts are sent to Groq."
         case .ollama: "Free and private. Runs on your Mac; works on the same Wi-Fi."
@@ -36,7 +36,7 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .gemini: "https://generativelanguage.googleapis.com/v1beta/openai"
         case .groq: "https://api.groq.com/openai/v1"
-        case .euno: EunoAI.baseURL?.absoluteString ?? ""
+        case .afterword: AfterwordAI.baseURL?.absoluteString ?? ""
         case .off, .ollama, .custom: ""
         }
     }
@@ -55,7 +55,7 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     var defaultModel: String {
         switch self {
         case .gemini: "gemini-flash-latest"
-        case .euno: "gemini-flash-lite-latest"
+        case .afterword: "gemini-flash-lite-latest"
         case .groq: "openai/gpt-oss-120b"
         case .ollama: "gemma3:12b"
         case .off, .custom: ""
@@ -76,7 +76,7 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Reasoning models think before answering; "medium" is a good balance of care and speed for a journal note.
     var reasoningEffort: String? {
         switch self {
-        case .gemini, .groq, .euno: "medium"
+        case .gemini, .groq, .afterword: "medium"
         default: nil
         }
     }
@@ -86,7 +86,7 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .gemini: 6
         case .groq: 2.5
-        case .euno: 2
+        case .afterword: 2
         default: 0
         }
     }
@@ -97,9 +97,9 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     var privacyNote: String {
         switch self {
         case .off: "Nothing leaves your iPhone."
-        case .euno: "Each note's transcript and title, what Euno remembers about you, and summaries of related notes are sent through Euno's server to Google's Gemini model to write the reflection. Euno's server doesn't store or log them. Audio never leaves your iPhone."
-        case .gemini: "Each note's transcript and title, what Euno remembers about you, and summaries of related notes are sent to Google to write the reflection. On the free tier Google may use this data to improve its products and people may review it. Audio never leaves your iPhone."
-        case .groq: "Each note's transcript and title, what Euno remembers about you, and summaries of related notes are sent to Groq to write the reflection. Groq may keep requests for up to 30 days for troubleshooting. Audio never leaves your iPhone."
+        case .afterword: "Each note's transcript and title, what Afterword remembers about you, and summaries of related notes are sent through Afterword's server to Google's Gemini model to write the reflection. Afterword's server doesn't store or log them. Audio never leaves your iPhone."
+        case .gemini: "Each note's transcript and title, what Afterword remembers about you, and summaries of related notes are sent to Google to write the reflection. On the free tier Google may use this data to improve its products and people may review it. Audio never leaves your iPhone."
+        case .groq: "Each note's transcript and title, what Afterword remembers about you, and summaries of related notes are sent to Groq to write the reflection. Groq may keep requests for up to 30 days for troubleshooting. Audio never leaves your iPhone."
         case .ollama: "Transcripts and memories go only to your Mac over your Wi-Fi. Nothing reaches the internet."
         case .custom: "Transcripts and memories are sent to the server you enter. Audio never leaves your iPhone."
         }
@@ -144,7 +144,7 @@ struct CloudAI: Sendable {
         /// Use the cloud model even where Apple Intelligence is available.
         var preferOverApple = false
 
-        var displayName: String { provider == .euno ? "Euno AI" : "\(model) via \(provider.name)" }
+        var displayName: String { provider == .afterword ? "Afterword AI" : "\(model) via \(provider.name)" }
 
         /// The saved configuration, or nil when AI is off or incomplete.
         static func current(defaults: UserDefaults = .standard) -> Configuration? {
@@ -156,9 +156,9 @@ struct CloudAI: Sendable {
         static func connection(defaults: UserDefaults = .standard) -> Configuration? {
             let settings = AISettings.Stored.load(defaults: defaults)
             guard settings.provider != .off else { return nil }
-            if settings.provider == .euno {
-                guard let url = EunoAI.baseURL else { return nil }
-                return Configuration(provider: .euno, baseURL: url, model: AIProvider.euno.defaultModel, apiKey: nil,
+            if settings.provider == .afterword {
+                guard let url = AfterwordAI.baseURL else { return nil }
+                return Configuration(provider: .afterword, baseURL: url, model: AIProvider.afterword.defaultModel, apiKey: nil,
                                      preferOverApple: settings.preferOverApple)
             }
             let entry = settings.entry(for: settings.provider)
@@ -202,7 +202,7 @@ struct CloudAI: Sendable {
                 }
                 throw CloudAIError.server(400, message)
             case 401, 403:
-                if configuration.provider == .euno { throw CloudAIError.server(status, Self.errorMessage(from: data)) }
+                if configuration.provider == .afterword { throw CloudAIError.server(status, Self.errorMessage(from: data)) }
                 throw CloudAIError.unauthorized
             case 404:
                 throw CloudAIError.modelNotFound(configuration.model)
@@ -265,9 +265,9 @@ struct CloudAI: Sendable {
         request.httpMethod = body == nil ? "GET" : "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let key = configuration.apiKey, !key.isEmpty { request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-        if configuration.provider == .euno {
-            request.setValue(EunoAI.appToken, forHTTPHeaderField: "X-Euno-Token")
-            request.setValue(EunoAI.installID, forHTTPHeaderField: "X-Euno-Install")
+        if configuration.provider == .afterword {
+            request.setValue(AfterwordAI.appToken, forHTTPHeaderField: "X-Afterword-Token")
+            request.setValue(AfterwordAI.installID, forHTTPHeaderField: "X-Afterword-Install")
         }
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body) }
         do {
@@ -314,20 +314,20 @@ struct CloudAI: Sendable {
     }
 }
 
-/// Euno's own hosted model (see `server/`): people use it without an API key.
-/// The server address and app token come from the build (`EUNO_AI_HOST`, `EUNO_AI_TOKEN` in Signing.local.xcconfig).
-enum EunoAI {
+/// Afterword's own hosted model (see `server/`): people use it without an API key.
+/// The server address and app token come from the build (`AFTERWORD_AI_HOST`, `AFTERWORD_AI_TOKEN` in Signing.local.xcconfig).
+enum AfterwordAI {
     static var baseURL: URL? {
         #if DEBUG
-        if let override = UserDefaults.standard.string(forKey: "eunoAIURL"), let url = URL(string: override) { return url }
+        if let override = UserDefaults.standard.string(forKey: "afterwordAIURL"), let url = URL(string: override) { return url }
         #endif
-        guard let host = (Bundle.main.object(forInfoDictionaryKey: "EunoAIHost") as? String)?
+        guard let host = (Bundle.main.object(forInfoDictionaryKey: "AfterwordAIHost") as? String)?
             .trimmingCharacters(in: .whitespaces), !host.isEmpty, !host.hasPrefix("$(") else { return nil }
         return URL(string: host.contains("://") ? host : "https://\(host)/api/v1")
     }
     static var isConfigured: Bool { baseURL != nil }
     static var appToken: String {
-        let token = Bundle.main.object(forInfoDictionaryKey: "EunoAIToken") as? String ?? ""
+        let token = Bundle.main.object(forInfoDictionaryKey: "AfterwordAIToken") as? String ?? ""
         return token.hasPrefix("$(") ? "" : token
     }
     /// A random ID for this install, so usage limits apply per phone. It identifies nothing else.
@@ -336,10 +336,10 @@ enum EunoAI {
     static var installID: String {
         lock.lock(); defer { lock.unlock() }
         if let cachedID { return cachedID }
-        let id = [Keychain.read(account: "install-id"), UserDefaults.standard.string(forKey: "eunoInstallID")]
+        let id = [Keychain.read(account: "install-id"), UserDefaults.standard.string(forKey: "afterwordInstallID")]
             .compactMap { $0 }.first { UUID(uuidString: $0) != nil } ?? UUID().uuidString
         if Keychain.read(account: "install-id") != id, Keychain.save(id, account: "install-id") != errSecSuccess {
-            UserDefaults.standard.set(id, forKey: "eunoInstallID")
+            UserDefaults.standard.set(id, forKey: "afterwordInstallID")
         }
         cachedID = id
         return id
@@ -365,7 +365,7 @@ actor Pacer {
 
 /// API keys live in the iPhone's Keychain, only on this device, never in iCloud backups or the repo.
 enum Keychain {
-    static let service = "com.euno.ai-keys"
+    static let service = "com.afterword.ai-keys"
 
     static func read(account: String) -> String? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
@@ -401,10 +401,10 @@ final class AISettings: ObservableObject {
             entries[provider] ?? Entry(baseURL: provider.defaultBaseURL, model: provider.defaultModel)
         }
         static let key = "aiSettings"
-        /// With nothing saved, Euno AI is on when this build has it, so there's nothing to set up.
+        /// With nothing saved, Afterword AI is on when this build has it, so there's nothing to set up.
         static func load(defaults: UserDefaults = .standard) -> Stored {
             defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Stored.self, from: $0) }
-                ?? Stored(provider: EunoAI.isConfigured ? .euno : .off)
+                ?? Stored(provider: AfterwordAI.isConfigured ? .afterword : .off)
         }
         func save(defaults: UserDefaults = .standard) {
             if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.key) }

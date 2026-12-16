@@ -1,8 +1,8 @@
 {
-  "name": "euno-ai",
+  "name": "afterword-ai",
   "private": true,
   "type": "module",
-  "description": "Euno's hosted AI: forwards reflection requests to Gemini with Euno's key, so people never need their own.",
+  "description": "Afterword's hosted AI: forwards reflection requests to Gemini with Afterword's key, so people never need their own.",
   "engines": { "node": ">=20" },
   "scripts": {
     "test": "node --test",

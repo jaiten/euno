@@ -3,7 +3,7 @@ import Foundation
 import FoundationModels
 #endif
 
-/// What Euno's companion noticed in one note. Stored with the note; suggestions only.
+/// What Afterword's companion noticed in one note. Stored with the note; suggestions only.
 struct NoteInsight: Codable, Equatable {
     enum Source: String, Codable { case onDeviceAI, cloudAI, basic }
     var summary: String
@@ -27,7 +27,7 @@ struct NoteInsight: Codable, Equatable {
 /// A warm, reflective companion that reads a note's transcript and suggests a mood.
 /// Uses Apple's on-device model when this iPhone supports Apple Intelligence; nothing leaves the device.
 enum Companion {
-    static let disclaimer = "Euno is a reflection companion, not a therapist. Its suggestions can be wrong, and your own words and moods come first."
+    static let disclaimer = "Afterword is a reflection companion, not a therapist. Its suggestions can be wrong, and your own words and moods come first."
 
     /// Shown whenever a note suggests someone may be in danger.
     static let supportMessage = "It sounds like things may be really hard right now. You don't have to carry this alone. Consider reaching out to someone you trust. If you might act on thoughts of harming yourself, call or text 988 (US) or your local emergency number now."
@@ -262,7 +262,7 @@ enum Companion {
         """
 
     private static let instructions = """
-        You are Euno, a warm, calm reflection companion inside a private voice journal. \
+        You are Afterword, a warm, calm reflection companion inside a private voice journal. \
         You help people notice what they feel, the way a kind, attentive listener would. \
         You are not a therapist or doctor: never diagnose, never give medical or medication advice, \
         and never claim certainty about someone's feelings. Validate before you observe. \

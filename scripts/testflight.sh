@@ -1,5 +1,5 @@
 #!/bin/bash
-# Archives Euno and uploads it to App Store Connect for TestFlight.
+# Archives Afterword and uploads it to App Store Connect for TestFlight.
 # One-time setup is in docs/TESTFLIGHT.md (team ID and bundle IDs in Signing.local.xcconfig).
 #
 #   scripts/testflight.sh            archive + upload
@@ -20,7 +20,7 @@ fi
 
 # App Store Connect needs a new, increasing build number for every upload.
 BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
-ARCHIVE="build/Euno.xcarchive"
+ARCHIVE="build/Afterword.xcarchive"
 EXPORT="build/export"
 
 AUTH=()
@@ -34,7 +34,7 @@ xcodegen generate --quiet
 echo "▸ Archiving build $BUILD_NUMBER"
 rm -rf "$ARCHIVE" "$EXPORT"
 xcodebuild archive \
-  -project Euno.xcodeproj -scheme Euno -configuration Release \
+  -project Afterword.xcodeproj -scheme Afterword -configuration Release \
   -destination "generic/platform=iOS" -archivePath "$ARCHIVE" \
   -allowProvisioningUpdates ${AUTH[@]+"${AUTH[@]}"} \
   CURRENT_PROJECT_VERSION="$BUILD_NUMBER" | (command -v xcbeautify >/dev/null && xcbeautify || cat)

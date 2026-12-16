@@ -1,6 +1,6 @@
-name: Euno
+name: Afterword
 options:
-  bundleIdPrefix: com.euno
+  bundleIdPrefix: com.afterword
   deploymentTarget:
     iOS: '17.0'
 configFiles:
@@ -12,45 +12,48 @@ settings:
     TARGETED_DEVICE_FAMILY: '1,2'
     CODE_SIGN_STYLE: Automatic
 targets:
-  Euno:
+  Afterword:
     type: application
     platform: iOS
     sources:
-      - Euno
+      - Afterword
       - Shared
       - path: Privacy/App/PrivacyInfo.xcprivacy
         buildPhase: resources
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(EUNO_BUNDLE_ID)
+        PRODUCT_BUNDLE_IDENTIFIER: $(AFTERWORD_BUNDLE_ID)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     info:
       path: Config/App-Info.plist
       properties:
-        CFBundleDisplayName: Euno
+        CFBundleDisplayName: Afterword
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.healthcare-fitness
-        # Euno only uses Apple's built-in encryption (HTTPS isn't even used); no export paperwork needed.
+        # Afterword only uses Apple's built-in encryption (HTTPS isn't even used); no export paperwork needed.
         ITSAppUsesNonExemptEncryption: false
-        EunoAppGroup: $(EUNO_APP_GROUP)
-        # Euno AI: the hosted model in server/. Empty unless set in Signing.local.xcconfig.
-        EunoAIHost: $(EUNO_AI_HOST)
-        EunoAIToken: $(EUNO_AI_TOKEN)
+        AfterwordAppGroup: $(AFTERWORD_APP_GROUP)
+        # Afterword AI: the hosted model in server/. Empty unless set in Signing.local.xcconfig.
+        AfterwordAIHost: $(AFTERWORD_AI_HOST)
+        AfterwordAIToken: $(AFTERWORD_AI_TOKEN)
         # Cloud AI uses HTTPS; this only allows plain HTTP to a Mac on the same network (Ollama).
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
-        NSLocalNetworkUsageDescription: Euno connects to an AI model running on your Mac (Ollama) when you choose that in Settings.
+        NSLocalNetworkUsageDescription: Afterword connects to an AI model running on your Mac (Ollama) when you choose that in Settings.
         UILaunchScreen: {}
-        NSSpeechRecognitionUsageDescription: Euno transcribes imported recordings on your device so you can search your thoughts.
-        NSMicrophoneUsageDescription: Euno records voice notes on your iPhone so you can transcribe and reflect on them.
+        # Required for App Store uploads because the app also runs on iPad.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSSpeechRecognitionUsageDescription: Afterword transcribes imported recordings on your device so you can search your thoughts.
+        NSMicrophoneUsageDescription: Afterword records voice notes on your iPhone so you can transcribe and reflect on them.
         # Keep recording when the screen locks.
         UIBackgroundModes: [audio]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        # Lists Euno in the share sheet for audio (e.g. Voice Memos) so a recording opens straight in the app.
-        # In place: Files lists only such apps under Open With. Euno copies the audio into its library either way.
+        # Lists Afterword in the share sheet for audio (e.g. Voice Memos) so a recording opens straight in the app.
+        # In place: Files lists only such apps under Open With. Afterword copies the audio into its library either way.
         LSSupportsOpeningDocumentsInPlace: true
         CFBundleDocumentTypes:
           - CFBundleTypeName: Audio recording
@@ -61,10 +64,10 @@ targets:
     entitlements:
       path: Config/App.entitlements
       properties:
-        com.apple.security.application-groups: [$(EUNO_APP_GROUP)]
+        com.apple.security.application-groups: [$(AFTERWORD_APP_GROUP)]
     dependencies:
-      - target: EunoShare
-  EunoShare:
+      - target: AfterwordShare
+  AfterwordShare:
     type: app-extension
     platform: iOS
     sources:
@@ -74,15 +77,15 @@ targets:
         buildPhase: resources
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(EUNO_BUNDLE_ID).Share
+        PRODUCT_BUNDLE_IDENTIFIER: $(AFTERWORD_BUNDLE_ID).Share
         APPLICATION_EXTENSION_API_ONLY: YES
     info:
       path: Config/Share-Info.plist
       properties:
-        CFBundleDisplayName: Save to Euno
+        CFBundleDisplayName: Save to Afterword
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        EunoAppGroup: $(EUNO_APP_GROUP)
+        AfterwordAppGroup: $(AFTERWORD_APP_GROUP)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
@@ -93,8 +96,8 @@ targets:
     entitlements:
       path: Config/Share.entitlements
       properties:
-        com.apple.security.application-groups: [$(EUNO_APP_GROUP)]
-  EunoTests:
+        com.apple.security.application-groups: [$(AFTERWORD_APP_GROUP)]
+  AfterwordTests:
     type: bundle.unit-test
     platform: iOS
     settings:
@@ -102,12 +105,12 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
     sources: [Tests]
     dependencies:
-      - target: Euno
+      - target: Afterword
 schemes:
-  Euno:
+  Afterword:
     build:
       targets:
-        Euno: all
+        Afterword: all
     test:
-      targets: [EunoTests]
+      targets: [AfterwordTests]
 

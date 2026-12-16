@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Euno's visual vocabulary: system materials and type, one accent colour, SF Symbols for moods.
+/// Afterword's visual vocabulary: system materials and type, one accent colour, SF Symbols for moods.
 enum Theme {
     /// Matches the app icon; also the asset catalog's AccentColor.
     static let accent = Color(red: 0.24, green: 0.47, blue: 0.38)

@@ -18,4 +18,4 @@ createServer(async (req, res) => {
   }
   res.writeHead(response.status, Object.fromEntries(response.headers));
   res.end(Buffer.from(await response.arrayBuffer()));
-}).listen(port, "127.0.0.1", () => console.log(`Euno AI dev server on http://127.0.0.1:${port}/api/v1`));
+}).listen(port, "127.0.0.1", () => console.log(`Afterword AI dev server on http://127.0.0.1:${port}/api/v1`));

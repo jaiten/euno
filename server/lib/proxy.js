@@ -1,5 +1,5 @@
-// Euno AI proxy: checks and trims each request, applies usage limits, and forwards it to the model
-// with Euno's own key. Request and reply bodies are never logged or stored.
+// Afterword AI proxy: checks and trims each request, applies usage limits, and forwards it to the model
+// with Afterword's own key. Request and reply bodies are never logged or stored.
 
 import { timingSafeEqual } from "node:crypto";
 
@@ -21,6 +21,18 @@ const MAX_TOKENS = 4_000;
 const EFFORTS = new Set(["minimal", "low", "medium", "high"]);
 const ROLES = new Set(["system", "user", "assistant"]);
 const INSTALL_ID = /^[0-9A-Fa-f-]{36}$/;
+
+/**
+ * Settings, with the names used before the rename (EUNO_*) still honoured, so a deployment whose
+ * secrets were saved under the old names keeps working.
+ */
+export function settings(env) {
+  const out = { ...env };
+  for (const [key, value] of Object.entries(env)) {
+    if (key.startsWith("EUNO_")) out[`AFTERWORD_${key.slice(5)}`] ??= value;
+  }
+  return out;
+}
 
 function error(status, message, headers = {}) {
   return Response.json({ error: { message } }, { status, headers });
@@ -48,7 +60,7 @@ export function sanitize(input, model) {
     if (!m || !ROLES.has(m.role) || typeof m.content !== "string") return { error: "Each message needs a role and text content." };
     chars += m.content.length;
   }
-  if (chars > MAX_CHARS) return { error: "This note is too long for Euno AI." };
+  if (chars > MAX_CHARS) return { error: "This note is too long for Afterword AI." };
 
   const body = {
     model,
@@ -97,7 +109,8 @@ let defaultLimiter;
 /**
  * Handles one chat request. `deps` lets tests replace the network, the limiter and the clock.
  */
-export async function handle(request, env, deps = {}) {
+export async function handle(request, rawEnv, deps = {}) {
+  const env = settings(rawEnv);
   const fetchImpl = deps.fetch ?? fetch;
   const now = deps.now ?? Date.now();
   const limiter = deps.limiter ?? (defaultLimiter ??= makeLimiter(env, fetchImpl));
@@ -105,11 +118,11 @@ export async function handle(request, env, deps = {}) {
 
   if (request.method !== "POST") return error(405, "Use POST.");
   const key = env.GEMINI_API_KEY || env.UPSTREAM_API_KEY;
-  if (!key) return error(503, "Euno AI isn't set up yet.");
-  if (env.EUNO_APP_TOKEN && !sameSecret(request.headers.get("x-euno-token"), env.EUNO_APP_TOKEN)) {
-    return error(401, "This version of Euno can't use Euno AI. Update the app.");
+  if (!key) return error(503, "Afterword AI isn't set up yet.");
+  if (env.AFTERWORD_APP_TOKEN && !sameSecret(request.headers.get("x-afterword-token"), env.AFTERWORD_APP_TOKEN)) {
+    return error(401, "This version of Afterword can't use Afterword AI. Update the app.");
   }
-  const install = request.headers.get("x-euno-install") ?? "";
+  const install = request.headers.get("x-afterword-install") ?? "";
   if (!INSTALL_ID.test(install)) return error(400, "Missing app install ID.");
 
   // Limits: per install (hour and day), per network address, and a daily total that caps cost.
@@ -118,21 +131,21 @@ export async function handle(request, env, deps = {}) {
   const resetIn = (seconds) => seconds - (Math.floor(now / 1000) % seconds);
   const ip = (request.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
   const checks = [
-    { key: `euno:i:h:${install}:${bucket(hour)}`, window: hour, limit: number(env.EUNO_PER_INSTALL_HOURLY, DEFAULTS.perInstallHourly),
-      message: "You've used Euno AI a lot in the last hour. It'll be ready again soon." },
-    { key: `euno:i:d:${install}:${bucket(day)}`, window: day, limit: number(env.EUNO_PER_INSTALL_DAILY, DEFAULTS.perInstallDaily),
-      message: "You've reached today's Euno AI limit. It resets tomorrow." },
-    { key: `euno:ip:h:${ip}:${bucket(hour)}`, window: hour, limit: number(env.EUNO_PER_IP_HOURLY, DEFAULTS.perIPHourly),
+    { key: `afterword:i:h:${install}:${bucket(hour)}`, window: hour, limit: number(env.AFTERWORD_PER_INSTALL_HOURLY, DEFAULTS.perInstallHourly),
+      message: "You've used Afterword AI a lot in the last hour. It'll be ready again soon." },
+    { key: `afterword:i:d:${install}:${bucket(day)}`, window: day, limit: number(env.AFTERWORD_PER_INSTALL_DAILY, DEFAULTS.perInstallDaily),
+      message: "You've reached today's Afterword AI limit. It resets tomorrow." },
+    { key: `afterword:ip:h:${ip}:${bucket(hour)}`, window: hour, limit: number(env.AFTERWORD_PER_IP_HOURLY, DEFAULTS.perIPHourly),
       message: "Too many requests from this network. Try again later." },
-    { key: `euno:all:d:${bucket(day)}`, window: day, limit: number(env.EUNO_GLOBAL_DAILY, DEFAULTS.globalDaily),
-      message: "Euno AI is very busy today. Try again tomorrow." },
+    { key: `afterword:all:d:${bucket(day)}`, window: day, limit: number(env.AFTERWORD_GLOBAL_DAILY, DEFAULTS.globalDaily),
+      message: "Afterword AI is very busy today. Try again tomorrow." },
   ];
   try {
     for (const check of checks) {
       const count = await limiter.hit(check.key, check.window);
       if (count > check.limit) {
         log(429, started, "limit");
-        return error(429, check.message, { "Retry-After": String(resetIn(check.window)), "X-Euno-Limit": "1" });
+        return error(429, check.message, { "Retry-After": String(resetIn(check.window)), "X-Afterword-Limit": "1" });
       }
     }
   } catch {
@@ -140,10 +153,10 @@ export async function handle(request, env, deps = {}) {
   }
 
   const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) return error(413, "This note is too long for Euno AI.");
+  if (text.length > MAX_BODY_BYTES) return error(413, "This note is too long for Afterword AI.");
   let input;
   try { input = JSON.parse(text); } catch { return error(400, "The request isn't valid JSON."); }
-  const { body, error: invalid } = sanitize(input, env.EUNO_MODEL || DEFAULTS.model);
+  const { body, error: invalid } = sanitize(input, env.AFTERWORD_MODEL || DEFAULTS.model);
   if (invalid) return error(400, invalid);
 
   // Gemini sometimes stalls or returns a brief 5xx; one quick retry hides most of those.
@@ -166,7 +179,7 @@ export async function handle(request, env, deps = {}) {
     }
     if (attempt === 1) await pause(500);
   }
-  if (!upstream) return error(504, "Euno AI took too long to answer. Try again.");
+  if (!upstream) return error(504, "Afterword AI took too long to answer. Try again.");
 
   const reply = await upstream.text();
   log(upstream.status, started);
@@ -179,13 +192,13 @@ export async function handle(request, env, deps = {}) {
   }
   if (upstream.status === 429) {
     const retry = Math.min(number(upstream.headers.get("retry-after"), 10), 30);
-    return error(429, "Euno AI is busy right now. Try again in a moment.", { "Retry-After": String(retry) });
+    return error(429, "Afterword AI is busy right now. Try again in a moment.", { "Retry-After": String(retry) });
   }
   // Key or model problems are ours to fix, not the person's.
-  return error(upstream.status >= 500 ? 503 : 502, "Euno AI is having trouble right now. Try again later.");
+  return error(upstream.status >= 500 ? 503 : 502, "Afterword AI is having trouble right now. Try again later.");
 }
 
 function log(status, started, note = "") {
   // Status and timing only: never request or reply content.
-  console.log(`euno-ai ${status} ${Date.now() - started}ms${note ? ` ${note}` : ""}`);
+  console.log(`afterword-ai ${status} ${Date.now() - started}ms${note ? ` ${note}` : ""}`);
 }

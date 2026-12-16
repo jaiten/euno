@@ -1,5 +1,5 @@
 import XCTest
-@testable import Euno
+@testable import Afterword
 
 final class CheckInTests: XCTestCase {
     private var calendar: Calendar = {

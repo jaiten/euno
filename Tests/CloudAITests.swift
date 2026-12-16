@@ -1,5 +1,5 @@
 import XCTest
-@testable import Euno
+@testable import Afterword
 
 /// Answers URLSession requests from a test's handler and records what was sent.
 final class MockURLProtocol: URLProtocol {
@@ -263,9 +263,9 @@ final class CloudAITests: XCTestCase {
     }
 
     func testSettingsOnlyProduceAConfigurationWhenComplete() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "euno-tests-\(UUID().uuidString)"))
-        XCTAssertEqual(CloudAI.Configuration.current(defaults: defaults)?.provider, EunoAI.isConfigured ? .euno : nil,
-                       "off by default unless the build has Euno AI")
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "afterword-tests-\(UUID().uuidString)"))
+        XCTAssertEqual(CloudAI.Configuration.current(defaults: defaults)?.provider, AfterwordAI.isConfigured ? .afterword : nil,
+                       "off by default unless the build has Afterword AI")
         let settings = AISettings.Stored(provider: .ollama)
         settings.save(defaults: defaults)
         XCTAssertNil(CloudAI.Configuration.current(defaults: defaults), "no address yet")
@@ -279,7 +279,7 @@ final class CloudAITests: XCTestCase {
     }
 
     /// Runs against the real Gemini API when a key is provided:
-    /// TEST_RUNNER_GEMINI_API_KEY=... xcodebuild test ... -only-testing:EunoTests/CloudAITests/testLiveGemini
+    /// TEST_RUNNER_GEMINI_API_KEY=... xcodebuild test ... -only-testing:AfterwordTests/CloudAITests/testLiveGemini
     func testLiveGemini() async throws {
         guard let key = ProcessInfo.processInfo.environment["GEMINI_API_KEY"], !key.isEmpty else {
             throw XCTSkip("Set TEST_RUNNER_GEMINI_API_KEY to run against Gemini")

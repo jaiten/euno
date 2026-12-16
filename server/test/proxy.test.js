@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handle, sanitize, makeLimiter } from "../lib/proxy.js";
+import { handle, sanitize, makeLimiter, settings } from "../lib/proxy.js";
 
 const install = "6F9619FF-8B86-D011-B42D-00C04FC964FF";
-const env = { GEMINI_API_KEY: "server-key", EUNO_APP_TOKEN: "app-token" };
+const env = { GEMINI_API_KEY: "server-key", AFTERWORD_APP_TOKEN: "app-token" };
 const body = {
   model: "anything",
   messages: [{ role: "system", content: "Be kind." }, { role: "user", content: "Long day." }],
@@ -11,7 +11,7 @@ const body = {
 };
 
 function request(overrides = {}) {
-  const headers = { "content-type": "application/json", "x-euno-token": "app-token", "x-euno-install": install, "x-forwarded-for": "1.2.3.4", ...overrides.headers };
+  const headers = { "content-type": "application/json", "x-afterword-token": "app-token", "x-afterword-install": install, "x-forwarded-for": "1.2.3.4", ...overrides.headers };
   return new Request("http://localhost/api/v1/chat/completions", {
     method: overrides.method ?? "POST", headers, body: overrides.method === "GET" ? undefined : JSON.stringify(overrides.body ?? body),
   });
@@ -43,8 +43,8 @@ test("forwards a clean request with the server's key and a fixed model", async (
 
 test("rejects a wrong app token, a missing install ID and a missing server key", async () => {
   const up = upstream();
-  assert.equal((await handle(request({ headers: { "x-euno-token": "nope" } }), env, { fetch: up.fetch, limiter: memory() })).status, 401);
-  assert.equal((await handle(request({ headers: { "x-euno-install": "" } }), env, { fetch: up.fetch, limiter: memory() })).status, 400);
+  assert.equal((await handle(request({ headers: { "x-afterword-token": "nope" } }), env, { fetch: up.fetch, limiter: memory() })).status, 401);
+  assert.equal((await handle(request({ headers: { "x-afterword-install": "" } }), env, { fetch: up.fetch, limiter: memory() })).status, 400);
   assert.equal((await handle(request(), {}, { fetch: up.fetch, limiter: memory() })).status, 503);
   assert.equal((await handle(request({ method: "GET" }), env, { fetch: up.fetch, limiter: memory() })).status, 405);
   assert.equal(up.calls.length, 0);
@@ -65,22 +65,22 @@ test("sanitize drops unknown fields and clamps limits", () => {
 test("per-install hourly limit returns 429 with a long Retry-After and a readable message", async () => {
   const up = upstream();
   const limiter = memory();
-  const limited = { ...env, EUNO_PER_INSTALL_HOURLY: "2" };
+  const limited = { ...env, AFTERWORD_PER_INSTALL_HOURLY: "2" };
   const now = Date.UTC(2026, 11, 15, 18, 0, 0);
   assert.equal((await handle(request(), limited, { fetch: up.fetch, limiter, now })).status, 200);
   assert.equal((await handle(request(), limited, { fetch: up.fetch, limiter, now })).status, 200);
   const blocked = await handle(request(), limited, { fetch: up.fetch, limiter, now });
   assert.equal(blocked.status, 429);
   assert.equal(blocked.headers.get("retry-after"), "3600");
-  assert.equal(blocked.headers.get("x-euno-limit"), "1");
+  assert.equal(blocked.headers.get("x-afterword-limit"), "1");
   assert.match((await blocked.json()).error.message, /last hour/);
   assert.equal(up.calls.length, 2);
   // Another install still gets through.
-  const other = request({ headers: { "x-euno-install": "7F9619FF-8B86-D011-B42D-00C04FC964FF" } });
+  const other = request({ headers: { "x-afterword-install": "7F9619FF-8B86-D011-B42D-00C04FC964FF" } });
   assert.equal((await handle(other, limited, { fetch: up.fetch, limiter, now })).status, 200);
 });
 
-test("upstream problems become messages about Euno, not about the person's key", async () => {
+test("upstream problems become messages about Afterword, not about the person's key", async () => {
   for (const [status, expected] of [[401, 502], [404, 502], [500, 503]]) {
     const up = upstream(status, { error: { message: "API key not valid" } });
     const response = await handle(request(), env, { fetch: up.fetch, limiter: memory(), pause: async () => {} });
@@ -132,4 +132,13 @@ test("retries once when the model stalls or has a brief server error", async () 
   const rejected = upstream(401, { error: { message: "bad" } });
   await handle(request(), env, { fetch: rejected.fetch, limiter: memory(), pause: async () => {} });
   assert.equal(rejected.calls.length, 1, "Client errors aren't retried");
+});
+
+test("settings saved under the old EUNO_ names still work", async () => {
+  const up = upstream();
+  const legacy = { GEMINI_API_KEY: "server-key", EUNO_APP_TOKEN: "app-token", EUNO_MODEL: "old-model" };
+  assert.equal((await handle(request({ headers: { "x-afterword-token": "nope" } }), legacy, { fetch: up.fetch, limiter: memory() })).status, 401);
+  assert.equal((await handle(request(), legacy, { fetch: up.fetch, limiter: memory() })).status, 200);
+  assert.equal(up.calls[0].body.model, "old-model");
+  assert.equal(settings({ EUNO_MODEL: "a", AFTERWORD_MODEL: "b" }).AFTERWORD_MODEL, "b", "New names win");
 });

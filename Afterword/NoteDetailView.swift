@@ -86,7 +86,7 @@ struct NoteDetailView: View {
                 .onAppear { draft = note; transcript = note.transcript; topics = note.topics.joined(separator: ", ") }
                 .confirmationDialog("Delete this recording?", isPresented: $deleting, titleVisibility: .visible) {
                     Button("Delete Recording", role: .destructive) { player.stop(); library.delete(id); dismiss() }
-                } message: { Text("The audio, transcript and reflection are removed from Euno.") }
+                } message: { Text("The audio, transcript and reflection are removed from Afterword.") }
             } else {
                 ContentUnavailableView("Note Unavailable", systemImage: "waveform")
             }
@@ -196,8 +196,8 @@ struct NoteDetailView: View {
                 }
             } else if note.transcript.isEmpty {
                 Text(note.status == .queued || note.status == .processing
-                     ? "Euno will reflect once this note is transcribed."
-                     : "Add a transcript and Euno can reflect on it.")
+                     ? "Afterword will reflect once this note is transcribed."
+                     : "Add a transcript and Afterword can reflect on it.")
                     .font(.subheadline).foregroundStyle(.secondary)
             } else {
                 Button { Task { await library.reflect(id) } } label: { Label("Reflect on This Note", systemImage: "sparkles") }
@@ -215,7 +215,7 @@ struct NoteDetailView: View {
             if let insight = note.insight {
                 VStack(alignment: .leading, spacing: 6) {
                     if let learned = insight.learned, !learned.isEmpty, library.learningEnabled {
-                        Text("Euno will remember: " + learned.joined(separator: "; ") + ".")
+                        Text("Afterword will remember: " + learned.joined(separator: "; ") + ".")
                     }
                     switch insight.source {
                     case .onDeviceAI: Text("Written on this iPhone by Apple Intelligence. \(Companion.disclaimer)")

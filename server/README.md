@@ -1,4 +1,4 @@
-# Euno AI server
+# Afterword AI server
 
 A tiny serverless function that lets the app use Google's Gemini without anyone entering an API key.
 The app sends a reflection request here; the server checks it, applies usage limits, and forwards it
@@ -19,24 +19,26 @@ server/
 3. From this folder:
    ```
    npx vercel login
-   npx vercel link        # create a project, e.g. "euno-ai"
+   npx vercel link        # create a project, e.g. "afterword-ai"
    npx vercel env add GEMINI_API_KEY production
-   npx vercel env add EUNO_APP_TOKEN production
+   npx vercel env add AFTERWORD_APP_TOKEN production
    npx vercel deploy --prod
    ```
 4. Open `https://<project>.vercel.app/api/health`; it should say `"ok": true`.
 5. In the app repo's `Signing.local.xcconfig` (gitignored):
    ```
-   EUNO_AI_HOST = <project>.vercel.app
-   EUNO_AI_TOKEN = <the same app token>
+   AFTERWORD_AI_HOST = <project>.vercel.app
+   AFTERWORD_AI_TOKEN = <the same app token>
    ```
-   Builds made after that use Euno AI by default, with nothing to set up on the phone.
+   Builds made after that use Afterword AI by default, with nothing to set up on the phone.
 
-Euno's own server is the `euno-ai` project, live at `euno-ai-two.vercel.app`. It's connected to this
+Afterword's own server is the `euno-ai` project, live at `euno-ai-two.vercel.app`. It's connected to this
 GitHub repo with **Root Directory** set to `server`, so every push to `main` that changes this folder
 deploys to production by itself. Pushes that don't touch `server/` are skipped
 (Ignored Build Step: `git diff --quiet HEAD^ HEAD -- .`). Changing an environment variable still
-needs a redeploy: `npx vercel redeploy <latest deployment URL>`.
+needs a redeploy: `npx vercel redeploy <latest deployment URL>`. Its secrets were saved before the app
+was renamed, as `EUNO_APP_TOKEN` and `EUNO_MODEL`; the server reads any `EUNO_*` name as the matching
+`AFTERWORD_*` one, so they keep working.
 
 Optional, recommended before inviting others: add **Upstash Redis** from the Vercel Marketplace
 (free tier) to the project. It sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`, and usage limits then
@@ -47,12 +49,12 @@ hold across all server instances instead of per instance.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | required | Your Gemini key (or `UPSTREAM_API_KEY` for another OpenAI-compatible provider) |
-| `EUNO_APP_TOKEN` | none | Requests must carry it; keeps casual callers out |
-| `EUNO_MODEL` | `gemini-flash-lite-latest` | The model every request uses. Flash-Lite answers in a few seconds; `gemini-flash-latest` often stalls on the free tier |
+| `AFTERWORD_APP_TOKEN` | none | Requests must carry it; keeps casual callers out |
+| `AFTERWORD_MODEL` | `gemini-flash-lite-latest` | The model every request uses. Flash-Lite answers in a few seconds; `gemini-flash-latest` often stalls on the free tier |
 | `UPSTREAM_BASE_URL` | Gemini's OpenAI endpoint | Point at Groq, OpenRouter, etc. instead |
-| `EUNO_PER_INSTALL_HOURLY` / `_DAILY` | 40 / 300 | Requests per app install |
-| `EUNO_PER_IP_HOURLY` | 120 | Requests per network address |
-| `EUNO_GLOBAL_DAILY` | 2000 | All requests per day: caps your cost |
+| `AFTERWORD_PER_INSTALL_HOURLY` / `_DAILY` | 40 / 300 | Requests per app install |
+| `AFTERWORD_PER_IP_HOURLY` | 120 | Requests per network address |
+| `AFTERWORD_GLOBAL_DAILY` | 2000 | All requests per day: caps your cost |
 
 The server only accepts up to 4 messages and 80,000 characters, forces the model, and caps output at
 4,000 tokens, so it can't be used as a general-purpose free AI endpoint.
@@ -64,7 +66,7 @@ The server only accepts up to 4 messages and 80,000 characters, forces the model
   much higher; Flash costs a fraction of a cent per reflection. Use a paid key before a public release.
 - **The app token isn't a real secret**: it ships inside the app. Limits are what protect your bill.
   For a public release, add App Attest so only genuine copies of the app are served.
-- **Privacy.** With Euno AI on, App Store Connect's App Privacy should list "Other User Content" sent
+- **Privacy.** With Afterword AI on, App Store Connect's App Privacy should list "Other User Content" sent
   for app functionality (not linked to identity, not used for tracking), and your privacy policy
   should name Google as the processor.
 

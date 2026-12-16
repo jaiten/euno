@@ -53,7 +53,7 @@ final class SpeechService {
         continuation.resume(with: result)
     }
     private func failure(_ message: String) -> NSError {
-        NSError(domain: "Euno.Speech", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+        NSError(domain: "Afterword.Speech", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 }
 

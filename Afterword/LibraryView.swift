@@ -44,7 +44,7 @@ struct LibraryView: View {
             }
             .listStyle(.insetGrouped)
             .animation(.default, value: library.notes.map(\.id))
-            .navigationTitle(moodFilter.map { "\($0.label) notes" } ?? "Euno")
+            .navigationTitle(moodFilter.map { "\($0.label) notes" } ?? "Afterword")
             .searchable(text: $query, prompt: "Search thoughts, topics, feelings")
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
             .toolbar { toolbar }
@@ -57,7 +57,7 @@ struct LibraryView: View {
             .confirmationDialog("Delete \(pendingDelete?.title ?? "this note")?", isPresented: Binding(
                 get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
                 Button("Delete Recording", role: .destructive) { if let note = pendingDelete { library.delete(note.id) } }
-            } message: { Text("The audio, transcript and reflection are removed from Euno.") }
+            } message: { Text("The audio, transcript and reflection are removed from Afterword.") }
             .sheet(isPresented: $help) { HelpView() }
             .sheet(isPresented: $showInsights) { InsightsView() }
             .sheet(isPresented: $showHistory) { HistoryView() }
@@ -185,7 +185,7 @@ struct LibraryView: View {
                 ContentUnavailableView {
                     Label("No Recordings", systemImage: "waveform")
                 } description: {
-                    Text("Record a thought, or share recordings from Voice Memos to Euno.")
+                    Text("Record a thought, or share recordings from Voice Memos to Afterword.")
                 } actions: {
                     Button("Import from Files") { importer = true }
                 }
@@ -286,31 +286,31 @@ struct HelpView: View {
         NavigationStack {
             List {
                 Section("Import your recordings") {
-                    Text("In Voice Memos, share one recording (••• → Share) or several (Edit, select, Share), then tap Euno. They import as soon as you switch back to Euno, keeping their Voice Memos names and recording dates. If Euno isn't in the share sheet, tap More and turn it on.")
-                    Text("Recordings saved in Files: Open With → Euno imports straight away, or use the + button to pick several.")
-                    Text("For large libraries, import in batches and keep Euno open while processing. The queue resumes when you return; failed recordings can be retried.")
+                    Text("In Voice Memos, share one recording (••• → Share) or several (Edit, select, Share), then tap Afterword. They import as soon as you switch back to Afterword, keeping their Voice Memos names and recording dates. If Afterword isn't in the share sheet, tap More and turn it on.")
+                    Text("Recordings saved in Files: Open With → Afterword imports straight away, or use the + button to pick several.")
+                    Text("For large libraries, import in batches and keep Afterword open while processing. The queue resumes when you return; failed recordings can be retried.")
                 }
                 Section("Check-ins") {
-                    Text("A daily check-in takes 30 seconds: pick a mood and rate your energy, sleep, stress and connection from 1 to 5. History shows how they change, and Euno's reflections take them into account. You can turn on a daily reminder in History.")
+                    Text("A daily check-in takes 30 seconds: pick a mood and rate your energy, sleep, stress and connection from 1 to 5. History shows how they change, and Afterword's reflections take them into account. You can turn on a daily reminder in History.")
                 }
-                Section("Euno's reflections") {
-                    Text("After a note is transcribed, Euno suggests a mood, names the feelings it hears, and offers a gentle observation and a question to reflect on. On iPhones with Apple Intelligence this uses Apple's on-device model, so your words never leave your phone. On other iPhones Euno AI writes them, or a model you choose in AI Model & Memory. Without one, suggestions come from word choice alone.")
-                    Text("Euno can remember lasting things you share, like the people in your life and what helps you, so later reflections understand you better. You can see, edit, or delete every memory, or turn learning off, in AI Model & Memory.")
+                Section("Afterword's reflections") {
+                    Text("After a note is transcribed, Afterword suggests a mood, names the feelings it hears, and offers a gentle observation and a question to reflect on. On iPhones with Apple Intelligence this uses Apple's on-device model, so your words never leave your phone. On other iPhones Afterword AI writes them, or a model you choose in AI Model & Memory. Without one, suggestions come from word choice alone.")
+                    Text("Afterword can remember lasting things you share, like the people in your life and what helps you, so later reflections understand you better. You can see, edit, or delete every memory, or turn learning off, in AI Model & Memory.")
                     Text(Companion.disclaimer)
                     Text("If you're struggling or thinking about harming yourself, please reach out to someone you trust, or call or text 988 in the US, or your local emergency number.")
                 }
                 Section("Existing Apple transcripts") {
-                    Text("When a shared recording already has a Voice Memos transcript, Euno uses it instead of transcribing again. If one doesn't come through, copy the transcript from Voice Memos and paste it into the note.")
+                    Text("When a shared recording already has a Voice Memos transcript, Afterword uses it instead of transcribing again. If one doesn't come through, copy the transcript from Voice Memos and paste it into the note.")
                 }
                 Section("Your data") {
-                    Text("Audio, transcripts, and tags are stored in the app on this device. Speech recognition runs on-device and there is no analytics SDK. Nothing is sent anywhere unless you add an AI model in AI Model & Memory: then each note's transcript, what Euno remembers about you, and short summaries of related notes go to the provider you chose. Audio never leaves your phone. System device backups may include app data.")
+                    Text("Audio, transcripts, and tags are stored in the app on this device. Speech recognition runs on-device and there is no analytics SDK. Nothing is sent anywhere unless you add an AI model in AI Model & Memory: then each note's transcript, what Afterword remembers about you, and short summaries of related notes go to the provider you chose. Audio never leaves your phone. System device backups may include app data.")
                     Text("English (US) transcription is currently supported. Playback, manual transcripts, and mood labels work even if on-device speech support is unavailable.")
                 }
                 Section("Understanding the signals") {
-                    Text("Topics are frequent nouns from the transcript. Sentiment describes wording, not your mental state. Pace, volume, and quiet audio are rough acoustic measurements affected by your microphone and surroundings. Euno does not infer emotional tone from voice. Mood labels are yours to choose.")
+                    Text("Topics are frequent nouns from the transcript. Sentiment describes wording, not your mental state. Pace, volume, and quiet audio are rough acoustic measurements affected by your microphone and surroundings. Afterword does not infer emotional tone from voice. Mood labels are yours to choose.")
                     Text("The date initially comes from the imported file, which may be the export date. You can correct it in the note.")
                 }
-            }.navigationTitle("About Euno").toolbar { Button("Done") { dismiss() } }
+            }.navigationTitle("About Afterword").toolbar { Button("Done") { dismiss() } }
         }
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// One lasting thing Euno has learned about the person ("Has a sister, Maya, who lives in Lisbon").
+/// One lasting thing Afterword has learned about the person ("Has a sister, Maya, who lives in Lisbon").
 /// Stored on this iPhone, visible and editable in Settings, and forgotten when its note is deleted.
 struct Memory: Codable, Identifiable, Equatable {
     var id = UUID()
@@ -12,7 +12,7 @@ struct Memory: Codable, Identifiable, Equatable {
 }
 
 enum MemoryBook {
-    /// More than this and Euno asks the model to merge overlapping memories.
+    /// More than this and Afterword asks the model to merge overlapping memories.
     static let consolidateAbove = 60
     /// Hard ceiling if consolidation isn't possible; the oldest learned memories go first.
     static let hardLimit = 80

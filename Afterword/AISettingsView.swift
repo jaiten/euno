@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Choose the model behind Euno's reflections and see what it remembers.
+/// Choose the model behind Afterword's reflections and see what it remembers.
 struct AISettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
@@ -20,7 +20,7 @@ struct AISettingsView: View {
             Form {
                 statusSection
                 providerSection
-                if settings.provider == .euno { eunoSection } else if settings.provider != .off { connectionSection }
+                if settings.provider == .afterword { afterwordSection } else if settings.provider != .off { connectionSection }
                 if settings.provider != .off { testSection }
                 memorySection
                 if Companion.aiAvailable, !library.notesWithSimpleReflections.isEmpty { catchUpSection }
@@ -49,7 +49,7 @@ struct AISettingsView: View {
         } footer: {
             Text(Companion.appleAvailable
                  ? "Apple's on-device model is used first; a model below is used if it's unavailable, or always if you prefer it."
-                 : EunoAI.isConfigured ? "Euno AI writes your reflections. You can also use your own model below."
+                 : AfterwordAI.isConfigured ? "Afterword AI writes your reflections. You can also use your own model below."
                  : "Pick a model below for deeper reflections. Gemini and Groq have free API keys; Ollama runs free on your Mac.")
         }
     }
@@ -57,7 +57,7 @@ struct AISettingsView: View {
     private var activeModel: String {
         if Companion.appleAvailable, settings.configuration?.preferOverApple != true { return "Apple Intelligence" }
         guard let configuration = settings.configuration else { return "Simple suggestions" }
-        return configuration.provider == .euno ? "Euno AI" : configuration.model
+        return configuration.provider == .afterword ? "Afterword AI" : configuration.model
     }
 
     private var providerSection: some View {
@@ -128,7 +128,7 @@ struct AISettingsView: View {
         }
     }
 
-    private var eunoSection: some View {
+    private var afterwordSection: some View {
         Section {
             Label("Ready to use, no account or key needed.", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green)
@@ -136,7 +136,7 @@ struct AISettingsView: View {
                 Toggle("Use instead of Apple Intelligence", isOn: $settings.preferOverApple)
             }
         } footer: {
-            Text(AIProvider.euno.privacyNote)
+            Text(AIProvider.afterword.privacyNote)
         }
     }
 
@@ -165,7 +165,7 @@ struct AISettingsView: View {
                 EmptyView()
             }
         } footer: {
-            if settings.configuration == nil, settings.provider != .euno { Text(settings.provider.needsKey ? "Add an API key to test." : "Add a server address and model to test.") }
+            if settings.configuration == nil, settings.provider != .afterword { Text(settings.provider.needsKey ? "Add an API key to test." : "Add a server address and model to test.") }
         }
     }
 
@@ -175,12 +175,12 @@ struct AISettingsView: View {
             NavigationLink {
                 MemoryView()
             } label: {
-                LabeledContent("What Euno Remembers", value: "\(library.memories.count)")
+                LabeledContent("What Afterword Remembers", value: "\(library.memories.count)")
             }
         } header: {
             Text("Getting to know you")
         } footer: {
-            Text("After each reflection Euno notes lasting things you've shared, like the people in your life and what helps you, and uses them to understand future notes. Memories stay on this iPhone; they're included with reflection requests to the model above.")
+            Text("After each reflection Afterword notes lasting things you've shared, like the people in your life and what helps you, and uses them to understand future notes. Memories stay on this iPhone; they're included with reflection requests to the model above.")
         }
     }
 
@@ -195,7 +195,7 @@ struct AISettingsView: View {
             }
             .disabled(library.processing)
         } footer: {
-            Text("Gives notes that only have simple suggestions a full reflection, oldest first, so Euno gets to know you along the way. On a free tier this is paced to stay within the limits.")
+            Text("Gives notes that only have simple suggestions a full reflection, oldest first, so Afterword gets to know you along the way. On a free tier this is paced to stay within the limits.")
         }
     }
 
@@ -250,7 +250,7 @@ struct MemoryView: View {
     var body: some View {
         List {
             Section {
-                TextField("Tell Euno something about you…", text: $newMemory, axis: .vertical)
+                TextField("Tell Afterword something about you…", text: $newMemory, axis: .vertical)
                     .focused($adding)
                     .submitLabel(.done)
                     .onSubmit(add)
@@ -276,12 +276,12 @@ struct MemoryView: View {
                 }
             }
         }
-        .navigationTitle("What Euno Remembers")
+        .navigationTitle("What Afterword Remembers")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { if !library.memories.isEmpty { EditButton() } }
         .confirmationDialog("Forget all \(library.memories.count) memories?", isPresented: $confirmForget, titleVisibility: .visible) {
             Button("Forget Everything", role: .destructive) { library.forgetEverything() }
-        } message: { Text("Your notes stay. Euno will start learning again from new reflections.") }
+        } message: { Text("Your notes stay. Afterword will start learning again from new reflections.") }
     }
 
     private func add() {

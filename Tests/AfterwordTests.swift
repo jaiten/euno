@@ -1,8 +1,8 @@
 import AVFoundation
 import XCTest
-@testable import Euno
+@testable import Afterword
 
-final class EunoTests: XCTestCase {
+final class AfterwordTests: XCTestCase {
     func testSearchRequiresAllTermsAcrossFields() {
         var note = VoiceNote(title: "After work", filename: "a.m4a", digest: "abc", recordedAt: Date(), duration: 60)
         note.segments = [TranscriptSegment(start: 0, text: "I talked about the garden")]

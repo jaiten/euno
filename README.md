@@ -1,4 +1,4 @@
-# Euno
+# Afterword
 
 A native iPhone voice journal for finding what you talked about and reflecting on how you felt. SwiftUI, iOS 17+, no server, accounts, or paid AI dependency. On iPhones with Apple Intelligence, a gentle on-device companion suggests moods and reflects with you; on older iPhones you can plug in a free AI model (Google Gemini, Groq, or Ollama on your own Mac).
 
@@ -14,16 +14,16 @@ A native iPhone voice journal for finding what you talked about and reflecting o
 - Apple Natural Language wording sentiment and frequent-noun topic suggestions.
 - Actual audio measurements: speaking pace, average RMS level, quiet-audio fraction. These are not emotion predictions.
 - All-time counts of mood labels and recurring topics; a History timeline with a 12-week mood chart.
-- Euno's reflection (Apple's on-device Foundation Models, iOS 26+ with Apple Intelligence): a summary, a suggested mood you can accept with one tap, named feelings, a gentle observation, a reflective question, and a weekly look back. Without Apple Intelligence it can use a free AI model you set up (below), and otherwise falls back to a word-choice mood suggestion. It never overwrites your own mood, never diagnoses, and shows crisis resources (988) when a note mentions self-harm. It is not a therapist.
+- Afterword's reflection (Apple's on-device Foundation Models, iOS 26+ with Apple Intelligence): a summary, a suggested mood you can accept with one tap, named feelings, a gentle observation, a reflective question, and a weekly look back. Without Apple Intelligence it can use a free AI model you set up (below), and otherwise falls back to a word-choice mood suggestion. It never overwrites your own mood, never diagnoses, and shows crisis resources (988) when a note mentions self-harm. It is not a therapist.
 
 ## Getting recordings out of Voice Memos
 
-- **From Voice Memos:** share one recording (••• → Share) or select several (Edit → select → Share) and tap **Euno** (the Save to Euno extension). The sheet closes on its own; the recordings import as soon as Euno comes back to the foreground. If Euno does not appear, enable it under More in the share sheet.
-- **From Files:** Open With → **Euno** launches Euno and imports the file immediately; the + button multi-selects audio files.
+- **From Voice Memos:** share one recording (••• → Share) or select several (Edit → select → Share) and tap **Afterword** (the Save to Afterword extension). The sheet closes on its own; the recordings import as soon as Afterword comes back to the foreground. If Afterword does not appear, enable it under More in the share sheet.
+- **From Files:** Open With → **Afterword** launches Afterword and imports the file immediately; the + button multi-selects audio files.
 
-Either way a note keeps the recording's Voice Memos name and takes its date from the recording date stored in the audio file (falling back to the file date). Re-sharing a recording that is already imported is detected by its SHA-256 and skipped. Start with a small batch to validate the workflow on your phone, then use manageable batches for an 800-note library. Keep Euno foregrounded and plugged in while transcribing.
+Either way a note keeps the recording's Voice Memos name and takes its date from the recording date stored in the audio file (falling back to the file date). Re-sharing a recording that is already imported is detected by its SHA-256 and skipped. Start with a small batch to validate the workflow on your phone, then use manageable batches for an 800-note library. Keep Afterword foregrounded and plugged in while transcribing.
 
-If a shared recording carries Voice Memos' own transcript (the undocumented `tsrp` metadata box written by iOS 18+), Euno imports it with its timings and skips speech recognition; the note is still analysed for topics, sentiment and audio measurements. This format is not a public API, so when it is absent or changes Euno falls back to on-device transcription, and you can always paste a transcript. Euno cannot browse the Voice Memos library itself. Recordings without an embedded date fall back to the file's creation date, which may be the export date; correct those manually.
+If a shared recording carries Voice Memos' own transcript (the undocumented `tsrp` metadata box written by iOS 18+), Afterword imports it with its timings and skips speech recognition; the note is still analysed for topics, sentiment and audio measurements. This format is not a public API, so when it is absent or changes Afterword falls back to on-device transcription, and you can always paste a transcript. Afterword cannot browse the Voice Memos library itself. Recordings without an embedded date fall back to the file's creation date, which may be the export date; correct those manually.
 
 ## Build from Windows
 
@@ -36,10 +36,10 @@ On a Mac or hosted Mac:
 ```sh
 brew install xcodegen
 xcodegen generate
-open Euno.xcodeproj
+open Afterword.xcodeproj
 ```
 
-Select your signing team. Change the app/extension bundle identifiers and `group.com.euno.app` in `project.yml` and `Shared/SharedInbox.swift` to identifiers registered to your team. Enable the same App Group for both targets. Run the Euno scheme on your phone. The generated Config plist/entitlement files are build inputs and should be kept with the generated project.
+Select your signing team. Change the app/extension bundle identifiers and `group.com.afterword.app` in `project.yml` and `Shared/SharedInbox.swift` to identifiers registered to your team. Enable the same App Group for both targets. Run the Afterword scheme on your phone. The generated Config plist/entitlement files are build inputs and should be kept with the generated project.
 
 ## Check-ins
 
@@ -47,7 +47,7 @@ A 30-second daily check-in with no recording: a mood plus energy, sleep, stress 
 
 ## AI model for older iPhones
 
-**Euno AI (built in).** `server/` is a small Vercel function that forwards reflection requests to Gemini with Euno's own key, with usage limits and no logging of content. Builds with `EUNO_AI_HOST` and `EUNO_AI_TOKEN` set in `Signing.local.xcconfig` use it by default, so nobody enters a key. Setup: [server/README.md](server/README.md).
+**Afterword AI (built in).** `server/` is a small Vercel function that forwards reflection requests to Gemini with Afterword's own key, with usage limits and no logging of content. Builds with `AFTERWORD_AI_HOST` and `AFTERWORD_AI_TOKEN` set in `Signing.local.xcconfig` use it by default, so nobody enters a key. Setup: [server/README.md](server/README.md).
 
 **Your own model.** In **… → AI Model & Memory** you can instead pick a provider. Any OpenAI-compatible endpoint works:
 
@@ -72,7 +72,7 @@ Wording sentiment is a lexical signal, not a diagnosis or a reliable mood readin
 
 ## Validation
 
-XCTest (52 tests) plus `server/` Node tests (8) covers search, metadata round trips, queue recovery, corrupt-index preservation, Voice Memos transfer and transcripts, History, the recorder, the companion, the cloud AI client (mocked network: retries, rate limits, unsupported options, bad replies) and memory. The live Apple Intelligence test skips where it isn't available; the live Gemini test runs only with `TEST_RUNNER_GEMINI_API_KEY` set. See `docs/DEVICE_CHECKLIST.md` for the real-device release gate.
+XCTest (52 tests) plus `server/` Node tests (9) covers search, metadata round trips, queue recovery, corrupt-index preservation, Voice Memos transfer and transcripts, History, the recorder, the companion, the cloud AI client (mocked network: retries, rate limits, unsupported options, bad replies) and memory. The live Apple Intelligence test skips where it isn't available; the live Gemini test runs only with `TEST_RUNNER_GEMINI_API_KEY` set. See `docs/DEVICE_CHECKLIST.md` for the real-device release gate.
 
 ## Architecture
 

@@ -1,23 +1,23 @@
-// Signing and identity for every Euno target. Before your first TestFlight upload,
+// Signing and identity for every Afterword target. Before your first TestFlight upload,
 // put your own values in Signing.local.xcconfig (gitignored) — see docs/TESTFLIGHT.md:
 //
 //   DEVELOPMENT_TEAM = ABCDE12345
-//   EUNO_BUNDLE_ID = com.yourname.euno
-//   EUNO_APP_GROUP = group.com.yourname.euno
+//   AFTERWORD_BUNDLE_ID = com.yourname.afterword
+//   AFTERWORD_APP_GROUP = group.com.yourname.afterword
 
-EUNO_BUNDLE_ID = com.euno.Euno
-EUNO_APP_GROUP = group.com.euno.app
+AFTERWORD_BUNDLE_ID = com.afterword.Afterword
+AFTERWORD_APP_GROUP = group.com.afterword.app
 DEVELOPMENT_TEAM =
 
 // The version people see in TestFlight, and the build number (scripts/testflight.sh sets a fresh one per upload).
 MARKETING_VERSION = 1.0
 CURRENT_PROJECT_VERSION = 1
 
-// Euno AI, the hosted model in server/ (see server/README.md). Set both in Signing.local.xcconfig:
-//   EUNO_AI_HOST = your-project.vercel.app
-//   EUNO_AI_TOKEN = the EUNO_APP_TOKEN you set on Vercel
+// Afterword AI, the hosted model in server/ (see server/README.md). Set both in Signing.local.xcconfig:
+//   AFTERWORD_AI_HOST = your-project.vercel.app
+//   AFTERWORD_AI_TOKEN = the AFTERWORD_APP_TOKEN you set on Vercel
 // Left empty, the app has no built-in model and people can still add their own.
-EUNO_AI_HOST =
-EUNO_AI_TOKEN =
+AFTERWORD_AI_HOST =
+AFTERWORD_AI_TOKEN =
 
 #include? "Signing.local.xcconfig"

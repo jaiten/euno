@@ -33,7 +33,7 @@ final class LibraryStore: ObservableObject {
     init(root: URL? = nil, inboxes: [URL]? = nil, autoProcess: Bool? = nil) {
         self.inboxes = inboxes
         self.autoProcess = autoProcess ?? (root == nil)
-        self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Euno")
+        self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Afterword")
         audioDirectory = self.root.appendingPathComponent("Audio")
         do {
             try FileManager.default.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
@@ -237,7 +237,7 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Folders other apps hand recordings to: Documents/Inbox, where iOS copies a file opened
-    /// in Euno from a share sheet, and the share extension's App Group inbox.
+    /// in Afterword from a share sheet, and the share extension's App Group inbox.
     private func inboxDirectories() -> [URL] {
         if let inboxes { return inboxes }
         var directories = [FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Inbox")]
@@ -297,7 +297,7 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    /// A recording made in Euno. It goes through the inbox like a share, so it is imported even
+    /// A recording made in Afterword. It goes through the inbox like a share, so it is imported even
     /// if another import is running, then analysed automatically.
     func addRecording(_ url: URL) async {
         guard let inbox = inboxDirectories().first else { return }
@@ -313,7 +313,7 @@ final class LibraryStore: ObservableObject {
         await drainInbox()
     }
 
-    /// A file another app opened in Euno. Files iOS copied into Documents/Inbox are drained;
+    /// A file another app opened in Afterword. Files iOS copied into Documents/Inbox are drained;
     /// anything else is imported directly.
     func open(_ url: URL) async {
         let inbox = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Inbox")
@@ -355,7 +355,7 @@ final class LibraryStore: ObservableObject {
                 }
                 let text = notes[index].transcript
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    throw NSError(domain: "Euno", code: 2, userInfo: [NSLocalizedDescriptionKey: "No speech was recognized. Paste a transcript or retry."])
+                    throw NSError(domain: "Afterword", code: 2, userInfo: [NSLocalizedDescriptionKey: "No speech was recognized. Paste a transcript or retry."])
                 }
                 if notes[index].topics.isEmpty { notes[index].topics = TextAnalysis.topics(text) }
                 notes[index].sentiment = TextAnalysis.sentiment(text)

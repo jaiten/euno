@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct EunoApp: App {
+struct AfterwordApp: App {
     @StateObject private var library = LibraryStore()
     @Environment(\.scenePhase) private var phase
     init() { CheckInReminder.shared.activate() }
@@ -10,7 +10,7 @@ struct EunoApp: App {
             LibraryView().environmentObject(library)
                 .tint(Theme.accent)
                 .task { await library.drainInbox() }
-                // Share sheet → Euno: iOS opens the app with the recording.
+                // Share sheet → Afterword: iOS opens the app with the recording.
                 .onOpenURL { url in Task { await library.open(url) } }
                 .onChange(of: phase) { _, phase in
                     if phase == .active { Task { await library.drainInbox() } }

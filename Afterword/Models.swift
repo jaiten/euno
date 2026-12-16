@@ -35,7 +35,7 @@ struct VoiceNote: Codable, Identifiable {
     var reflection = ""
     var features: VoiceFeatures?
     var error: String?
-    /// Euno's reflection and mood suggestion. Never overrides `mood`, which is the person's own label.
+    /// Afterword's reflection and mood suggestion. Never overrides `mood`, which is the person's own label.
     var insight: NoteInsight?
     var transcript: String { segments.map(\.text).joined(separator: " ") }
     /// A note title from an imported file name. Drops the `UUID-` prefix older share-extension

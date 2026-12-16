@@ -27,7 +27,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         guard state == .idle else { return }
         state = .starting
         guard await AVAudioApplication.requestRecordPermission() else {
-            error = "Allow microphone access in Settings to record in Euno."
+            error = "Allow microphone access in Settings to record in Afterword."
             state = .idle
             return
         }

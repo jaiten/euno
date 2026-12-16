@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Euno collects nothing and tracks no one: everything stays on the device. -->
+	<!-- Afterword collects nothing and tracks no one: everything stays on the device. -->
 	<key>NSPrivacyTracking</key>
 	<false/>
 	<key>NSPrivacyTrackingDomains</key>
@@ -12,7 +12,7 @@
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
 		<dict>
-			<!-- Recording dates of files the person imports, and the age of staged files in Euno's own containers. -->
+			<!-- Recording dates of files the person imports, and the age of staged files in Afterword's own containers. -->
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>
@@ -22,7 +22,7 @@
 			</array>
 		</dict>
 		<dict>
-			<!-- AI model choices, read only by Euno itself. -->
+			<!-- AI model choices, read only by Afterword itself. -->
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>

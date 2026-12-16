@@ -414,7 +414,7 @@ struct CheckInsSection: View {
                            displayedComponents: .hourAndMinute)
             }
         } footer: {
-            if reminder.denied { Text("Notifications are off for Euno. Turn them on in Settings → Notifications → Euno.") }
+            if reminder.denied { Text("Notifications are off for Afterword. Turn them on in Settings → Notifications → Afterword.") }
             else { Text("A gentle notification once a day. It stays on this iPhone.") }
         }
     }

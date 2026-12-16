@@ -21,7 +21,7 @@ jobs:
           echo "DEVICE_ID=$DEVICE_ID" >> "$GITHUB_ENV"
       - name: Build and test
         run: >-
-          xcodebuild test -project Euno.xcodeproj -scheme Euno
+          xcodebuild test -project Afterword.xcodeproj -scheme Afterword
           -destination "platform=iOS Simulator,id=$DEVICE_ID"
           -resultBundlePath TestResults.xcresult
           CODE_SIGNING_ALLOWED=NO
@@ -32,10 +32,10 @@ jobs:
           path: TestResults.xcresult
       - uses: actions/upload-artifact@v4
         with:
-          name: Euno-Xcode-project
+          name: Afterword-Xcode-project
           path: |
-            Euno.xcodeproj
-            Euno
+            Afterword.xcodeproj
+            Afterword
             Shared
             ShareExtension
             Config
@@ -49,6 +49,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Euno AI server tests
+      - name: Afterword AI server tests
         working-directory: server
         run: npm test

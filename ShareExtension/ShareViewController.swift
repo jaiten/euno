@@ -10,7 +10,7 @@ final class ShareViewController: UIViewController {
         view.backgroundColor = .systemBackground
         status.numberOfLines = 0; status.textAlignment = .center
         status.font = .preferredFont(forTextStyle: .headline); status.adjustsFontForContentSizeCategory = true
-        status.text = "Saving recordings to Euno…"
+        status.text = "Saving recordings to Afterword…"
         done.setTitle("Done", for: .normal)
         done.addTarget(self, action: #selector(close), for: .touchUpInside)
         done.isHidden = true
@@ -32,7 +32,7 @@ final class ShareViewController: UIViewController {
         let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? []).flatMap { $0.attachments ?? [] }
         var saved = 0, failed = 0
         for (index, provider) in providers.enumerated() {
-            if providers.count > 1 { status.text = "Saving \(index + 1) of \(providers.count) to Euno…" }
+            if providers.count > 1 { status.text = "Saving \(index + 1) of \(providers.count) to Afterword…" }
             guard let type = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .audio) == true }) else {
                 failed += 1; continue
             }
@@ -61,12 +61,12 @@ final class ShareViewController: UIViewController {
         }
         let noun = saved == 1 ? "recording" : "recordings"
         if failed == 0, saved > 0 {
-            status.text = "Saved \(saved) \(noun). \(saved == 1 ? "It'll" : "They'll") be in Euno the next time you open it."
+            status.text = "Saved \(saved) \(noun). \(saved == 1 ? "It'll" : "They'll") be in Afterword the next time you open it."
             done.isHidden = false
             try? await Task.sleep(for: .seconds(1.5))
             close()
         } else {
-            status.text = "Saved \(saved) \(noun). \(failed) \(failed == 1 ? "item wasn't" : "items weren't") audio Euno could save."
+            status.text = "Saved \(saved) \(noun). \(failed) \(failed == 1 ? "item wasn't" : "items weren't") audio Afterword could save."
             done.isHidden = false
         }
     }
