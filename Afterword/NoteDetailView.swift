@@ -47,6 +47,7 @@ struct NoteDetailView: View {
     @State private var topics = ""
     @State private var deleting = false
     @State private var aiProblem: String?
+    @State private var replying = false
     @FocusState private var editing: Bool
 
     var body: some View {
@@ -55,9 +56,11 @@ struct NoteDetailView: View {
                 List {
                     headerSection(note)
                     if let match { matchSection(note, match) }
+                    answeringSection(note)
                     if note.insight?.needsSupport == true || Companion.mentionsCrisis(note.transcript) { supportSection }
                     if note.status == .failed { failureSection(note) }
                     reflectionSection(note)
+                    followUpSection(note)
                     moodSection(note)
                     transcriptSection(note)
                     Section("Topics") {
@@ -87,6 +90,9 @@ struct NoteDetailView: View {
                     ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { editing = false } }
                 }
                 .onAppear { draft = note; transcript = note.transcript; topics = note.topics.joined(separator: ", ") }
+                .fullScreenCover(isPresented: $replying) {
+                    RecorderView(prompt: note.insight?.question, replyTo: note.id)
+                }
                 .confirmationDialog("Delete this recording?", isPresented: $deleting, titleVisibility: .visible) {
                     Button("Delete Recording", role: .destructive) { player.stop(); library.delete(id); dismiss() }
                 } message: { Text("The audio, transcript and reflection are removed from Afterword.") }
@@ -98,6 +104,59 @@ struct NoteDetailView: View {
     }
 
     // MARK: Sections
+
+    /// For a follow-up: the question it answers and a way back to the note it continues.
+    @ViewBuilder private func answeringSection(_ note: VoiceNote) -> some View {
+        let parent = note.replyTo.flatMap { id in library.notes.first { $0.id == id } }
+        if parent != nil || !(note.prompt ?? "").isEmpty {
+            Section {
+                if let prompt = note.prompt, !prompt.isEmpty {
+                    Label { Text(prompt).italic() } icon: { Image(systemName: "bubble.left").foregroundStyle(.tint) }
+                        .font(.subheadline)
+                }
+                if let parent {
+                    NavigationLink(value: parent.id) {
+                        Label { Text(parent.title).lineLimit(1) } icon: { Image(systemName: "arrow.turn.up.left") }
+                            .font(.subheadline)
+                    }
+                }
+            } header: {
+                Text(parent != nil ? "Follow-up to" : "Answering")
+            }
+        }
+    }
+
+    /// Spoken answers to this note's question, each with Afterword's reply.
+    @ViewBuilder private func followUpSection(_ note: VoiceNote) -> some View {
+        let replies = library.replies(to: note.id)
+        if !replies.isEmpty {
+            Section("Follow-ups") {
+                ForEach(replies) { reply in
+                    NavigationLink(value: reply.id) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("You").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                Spacer()
+                                Text(reply.recordedAt.formatted(.relative(presentation: .named))).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Text(reply.transcript.isEmpty ? "Transcribing…" : reply.transcript)
+                                .font(.subheadline).lineLimit(3)
+                            if library.reflecting.contains(reply.id) {
+                                HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Afterword is replying…") }
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } else if let answer = reply.insight, answer.isDeep {
+                                Label {
+                                    Text(answer.observation.isEmpty ? answer.summary : answer.observation)
+                                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
+                                } icon: { Image(systemName: "sparkles").foregroundStyle(.tint) }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+        }
+    }
 
     private func headerSection(_ note: VoiceNote) -> some View {
         Section {
@@ -195,6 +254,12 @@ struct NoteDetailView: View {
                         Text(insight.question).font(.subheadline).italic()
                     } icon: {
                         Image(systemName: "bubble.left").foregroundStyle(.tint)
+                    }
+                    if insight.isDeep, !library.processing {
+                        Button { player.stop(); replying = true } label: {
+                            Label("Answer Out Loud", systemImage: "mic.fill")
+                        }
+                        .font(.subheadline.weight(.medium))
                     }
                 }
                 if let suggestion = insight.suggestedMood, suggestion != note.mood {

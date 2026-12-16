@@ -69,7 +69,28 @@ struct CompanionContext: Equatable {
     var checkIns: [String] = []
     /// How this note sounded, compared with the person's usual (see `VoiceSignals`). Goes with the note, not the background.
     var voice: [String] = []
-    var isEmpty: Bool { memories.isEmpty && recent.isEmpty && related.isEmpty && checkIns.isEmpty }
+    /// What this note is answering: an earlier note and the question asked about it, or a question it was recorded for.
+    var answering: String = ""
+    var isEmpty: Bool { memories.isEmpty && recent.isEmpty && related.isEmpty && checkIns.isEmpty && answering.isEmpty }
+
+    /// How a follow-up reads to the companion: what it said before, and that this is the answer.
+    static func answering(_ note: VoiceNote, parent: VoiceNote?) -> String {
+        if let parent, let insight = parent.insight {
+            let ago = RelativeDateTimeFormatter().localizedString(for: parent.recordedAt, relativeTo: note.recordedAt)
+            var text = "This note is my spoken answer to a question you asked me. It continues our conversation about an earlier note "
+            text += "(\"\(parent.title)\", \(ago)):\n"
+            text += "- What I said then: \(insight.isDeep ? insight.summary : String(parent.transcript.prefix(600)))\n"
+            if !insight.observation.isEmpty { text += "- What you reflected back: \(insight.observation)\n" }
+            text += "- What you asked: \(note.prompt ?? insight.question)\n"
+            text += "Reply to my answer as the next turn of that conversation: respond to what I just said, briefly. "
+            text += "Don't repeat your earlier reflection. Your question can go one step deeper, or gently close the thread."
+            return text
+        }
+        if let prompt = note.prompt, !prompt.isEmpty {
+            return "I recorded this note answering the question: \"\(prompt)\". Read it as my answer to that."
+        }
+        return ""
+    }
 
     /// Builds the context for `note` from the rest of the library.
     static func make(for note: VoiceNote, in notes: [VoiceNote], memories: [Memory], checkIns: [CheckIn] = [],
@@ -109,6 +130,7 @@ struct CompanionContext: Equatable {
     /// The context as prompt text, or "" when there's nothing to add.
     var prompt: String {
         var text = ""
+        if !answering.isEmpty { text += answering + "\n\n" }
         if !memories.isEmpty {
             text += "What you already know about me from earlier notes (use it naturally; never recite it back as a list):\n"
             text += memories.map { "- \($0)" }.joined(separator: "\n") + "\n\n"

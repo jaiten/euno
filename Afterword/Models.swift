@@ -42,6 +42,9 @@ struct VoiceNote: Codable, Identifiable {
     var error: String?
     /// Afterword's reflection and mood suggestion. Never overrides `mood`, which is the person's own label.
     var insight: NoteInsight?
+    /// The question this note answers (from a reflection or the week overview), and the note it follows up, if any.
+    var prompt: String? = nil
+    var replyTo: UUID? = nil
     var transcript: String { segments.map(\.text).joined(separator: " ") }
     /// A note title from an imported file name. Drops the `UUID-` prefix older share-extension
     /// builds added, so a Voice Memos recording keeps its own name.

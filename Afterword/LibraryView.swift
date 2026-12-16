@@ -12,6 +12,7 @@ struct LibraryView: View {
     @State private var recording = false
     @State private var recordingPrompt: String?
     @State private var showAI = false
+    @State private var showPeople = false
     @State private var pendingDelete: VoiceNote?
     @State private var checkingIn = false
     @State private var editingCheckIn: CheckIn?
@@ -75,6 +76,7 @@ struct LibraryView: View {
             .sheet(isPresented: $showInsights) { InsightsView() }
             .sheet(isPresented: $showHistory) { HistoryView() }
             .sheet(isPresented: $showAI) { AISettingsView() }
+            .sheet(isPresented: $showPeople) { PeopleView() }
             .fullScreenCover(isPresented: $recording, onDismiss: { recordingPrompt = nil }) { RecorderView(prompt: recordingPrompt) }
             .task(id: "\(library.weekFingerprint)|\(library.processing)") { await library.refreshWeekOverview() }
             .sheet(isPresented: $checkingIn) { CheckInView() }
@@ -83,7 +85,7 @@ struct LibraryView: View {
                 guard requested else { return }
                 reminder.recordRequested = false
                 // Close anything open so the recorder can appear on top.
-                checkingIn = false; showHistory = false; showInsights = false; showAI = false; help = false
+                checkingIn = false; showHistory = false; showInsights = false; showAI = false; showPeople = false; help = false
                 recording = true
             }
             .onChange(of: reminder.openRequested, initial: true) { _, requested in
@@ -99,6 +101,7 @@ struct LibraryView: View {
             Menu {
                 Button { checkingIn = true } label: { Label("Check In", systemImage: "checkmark.circle") }
                 Button { showHistory = true } label: { Label("History", systemImage: "calendar") }
+                Button { showPeople = true } label: { Label("People", systemImage: "person.2") }
                 Button { showInsights = true } label: { Label("Patterns", systemImage: "chart.bar.xaxis") }
                 Button { showAI = true } label: { Label("Memory", systemImage: "brain.head.profile") }
                 Divider()

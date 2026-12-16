@@ -10,6 +10,12 @@ struct CheckIn: Codable, Identifiable, Equatable {
     /// Ratings from 1 to 5, keyed by `CheckIn.Measure`. Missing means skipped.
     var ratings: [Measure: Int] = [:]
     var note = ""
+    /// Where on the mood grid they placed themselves, and the words they picked from it (newer check-ins).
+    var area: FeelingArea? = nil
+    var emotions: [String]? = nil
+    /// What they were doing and who they were with.
+    var doing: [String]? = nil
+    var with: [String]? = nil
 
     enum Measure: String, Codable, CaseIterable, Identifiable, CodingKeyRepresentable {
         case energy, sleep, stress, connection
@@ -62,13 +68,25 @@ struct CheckIn: Codable, Identifiable, Equatable {
         }
     }
 
-    var isEmpty: Bool { mood == .unassigned && ratings.isEmpty && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var isEmpty: Bool {
+        mood == .unassigned && ratings.isEmpty && (emotions ?? []).isEmpty && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// "proud & good", or the mood's name for older check-ins.
+    var feelingText: String? {
+        if let emotions, !emotions.isEmpty { return emotions.formatted(.list(type: .and)).replacingOccurrences(of: " and ", with: " & ") }
+        return mood == .unassigned ? nil : mood.label.lowercased()
+    }
 
     /// One line for the companion, e.g. "2 days ago: feeling calm; energy low, slept well. Note: tired after work".
     func line(relativeTo now: Date) -> String {
         let ago = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: now)
         var parts: [String] = []
-        if mood != .unassigned { parts.append("feeling \(mood.rawValue)") }
+        if let emotions, !emotions.isEmpty {
+            parts.append("feeling \(emotions.joined(separator: ", "))" + (area.map { " (\($0.title.lowercased()))" } ?? ""))
+        } else if mood != .unassigned { parts.append("feeling \(mood.rawValue)") }
+        if let doing, !doing.isEmpty { parts.append("doing: \(doing.joined(separator: ", ").lowercased())") }
+        if let with, !with.isEmpty { parts.append("with: \(with.joined(separator: ", ").lowercased())") }
         let rated = Measure.allCases.compactMap { m in ratings[m].map { "\(m.rawValue) \(m.describe($0))" } }
         if !rated.isEmpty { parts.append(rated.joined(separator: ", ")) }
         var text = "\(ago): " + (parts.isEmpty ? "checked in" : parts.joined(separator: "; "))
@@ -79,6 +97,54 @@ struct CheckIn: Codable, Identifiable, Equatable {
 }
 
 /// Pure check-in logic, kept separate so it can be tested.
+/// The four corners of a mood grid: energy (high/low) by pleasantness. Each has its own words.
+enum FeelingArea: String, Codable, CaseIterable, Identifiable {
+    case highUnpleasant, highPleasant, lowUnpleasant, lowPleasant
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .highUnpleasant: "High energy, unpleasant"
+        case .highPleasant: "High energy, pleasant"
+        case .lowUnpleasant: "Low energy, unpleasant"
+        case .lowPleasant: "Low energy, pleasant"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .highUnpleasant: Color(red: 0.93, green: 0.33, blue: 0.27)
+        case .highPleasant: Color(red: 0.96, green: 0.70, blue: 0.13)
+        case .lowUnpleasant: Color(red: 0.30, green: 0.52, blue: 0.90)
+        case .lowPleasant: Color(red: 0.27, green: 0.70, blue: 0.47)
+        }
+    }
+    var words: [String] {
+        switch self {
+        case .highUnpleasant: ["stressed", "anxious", "overwhelmed", "frustrated", "angry", "nervous", "worried", "irritated",
+                               "tense", "restless", "pressured", "scared", "annoyed", "jealous", "panicked"]
+        case .highPleasant: ["happy", "excited", "proud", "energized", "hopeful", "motivated", "joyful", "confident",
+                             "inspired", "playful", "focused", "optimistic", "amazed", "surprised", "loved"]
+        case .lowUnpleasant: ["sad", "tired", "lonely", "drained", "down", "disappointed", "bored", "hurt",
+                              "discouraged", "numb", "guilty", "empty", "ashamed", "homesick", "hopeless"]
+        case .lowPleasant: ["calm", "content", "relaxed", "grateful", "peaceful", "relieved", "rested", "at ease",
+                            "satisfied", "reflective", "safe", "balanced", "comfortable", "thoughtful", "secure"]
+        }
+    }
+    /// The closest of Afterword's moods, so charts and filters keep working.
+    func mood(for emotion: String?) -> Mood {
+        switch self {
+        case .highUnpleasant:
+            return ["frustrated", "angry", "irritated", "annoyed", "jealous"].contains(emotion ?? "") ? .frustrated : .anxious
+        case .highPleasant:
+            return ["excited", "energized", "motivated", "inspired", "playful", "amazed", "surprised"].contains(emotion ?? "") ? .excited : .happy
+        case .lowUnpleasant: return .sad
+        case .lowPleasant: return .calm
+        }
+    }
+    static let doing = ["Working", "Studying", "Resting", "Exercising", "Commuting", "Eating", "Socializing",
+                        "Hobbies", "Outside", "Chores", "On my phone", "Family time"]
+    static let with = ["Alone", "Partner", "Friends", "Family", "Coworkers", "Classmates", "Pet", "Strangers"]
+}
+
 enum CheckIns {
     static func today(_ checkIns: [CheckIn], now: Date = Date(), calendar: Calendar = .current) -> CheckIn? {
         checkIns.filter { calendar.isDate($0.date, inSameDayAs: now) }.max { $0.date < $1.date }
@@ -256,57 +322,257 @@ enum CheckIns {
 
 // MARK: Views
 
+/// A check-in in three steps: where you are on the mood grid, the words that fit, then what you're doing and who with.
 struct CheckInView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var checkIn: CheckIn
+    @State private var path: [Step] = []
     @State private var saved = false
     private let isNew: Bool
+
+    enum Step: Hashable { case words, details }
 
     init(editing: CheckIn? = nil) {
         _checkIn = State(initialValue: editing ?? CheckIn())
         isNew = editing == nil
+        if let editing, editing.area != nil { _path = State(initialValue: [.words, .details]) }
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("How are you feeling?") {
-                    MoodPicker(selection: $checkIn.mood)
-                }
-                Section {
-                    ForEach(CheckIn.Measure.allCases) { measure in
-                        RatingRow(measure: measure, value: $checkIn.ratings[measure])
-                    }
-                } footer: {
-                    Text("Skip anything you like. Tap again to clear.")
-                }
-                Section("Anything on your mind?") {
-                    TextField("A word or a sentence, optional", text: $checkIn.note, axis: .vertical)
-                        .lineLimit(2...6)
-                }
-                if !isNew {
-                    Section {
-                        Button("Delete Check-In", role: .destructive) { library.deleteCheckIn(checkIn.id); dismiss() }
-                    }
-                }
+        NavigationStack(path: $path) {
+            FeelingGrid(selection: checkIn.area) { area in
+                if checkIn.area != area { checkIn.emotions = [] }
+                checkIn.area = area
+                path = [.words]
             }
             .navigationTitle(isNew ? "Check In" : checkIn.date.formatted(.dateTime.month().day().hour().minute()))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        library.saveCheckIn(checkIn)
-                        saved = true
-                        dismiss()
+                if !isNew {
+                    ToolbarItem(placement: .destructiveAction) {
+                        Button(role: .destructive) { library.deleteCheckIn(checkIn.id); dismiss() } label: { Image(systemName: "trash") }
+                            .accessibilityLabel("Delete check-in")
                     }
-                    .fontWeight(.semibold)
-                    .disabled(checkIn.isEmpty)
                 }
             }
-            .sensoryFeedback(.success, trigger: saved)
+            .navigationDestination(for: Step.self) { step in
+                switch step {
+                case .words:
+                    EmotionPicker(area: checkIn.area ?? .lowPleasant, selection: Binding(get: { checkIn.emotions ?? [] }, set: { checkIn.emotions = $0 })) {
+                        path.append(.details)
+                    }
+                case .details:
+                    CheckInDetails(checkIn: $checkIn) { complete() }
+                }
+            }
         }
+        .sensoryFeedback(.success, trigger: saved)
+    }
+
+    private func complete() {
+        if let area = checkIn.area { checkIn.mood = area.mood(for: checkIn.emotions?.first) }
+        library.saveCheckIn(checkIn)
+        saved = true
+        dismiss()
+    }
+}
+
+/// Four colour fields: energy runs top to bottom, pleasantness left to right.
+struct FeelingGrid: View {
+    var selection: FeelingArea?
+    let choose: (FeelingArea) -> Void
+    private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Text("How are you feeling right now?")
+                .font(.system(.title, design: .serif, weight: .semibold))
+                .multilineTextAlignment(.center)
+                .padding(.top, 8)
+            Group {
+                VStack(spacing: 8) {
+                    Label("Higher energy", systemImage: "arrow.up").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    LazyVGrid(columns: columns, spacing: 12) {
+                        ForEach(FeelingArea.allCases) { area in tile(area) }
+                    }
+                    Label("Lower energy", systemImage: "arrow.down").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    HStack {
+                        Label("Unpleasant", systemImage: "arrow.left")
+                        Spacer()
+                        Label { Text("Pleasant") } icon: { Image(systemName: "arrow.right") }.labelStyle(TrailingIconLabel())
+                    }
+                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal)
+            Spacer()
+        }
+        .background(Color(.systemGroupedBackground))
+    }
+
+    private func tile(_ area: FeelingArea) -> some View {
+        Button { choose(area) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Spacer()
+                Text(area.words.prefix(3).map(\.localizedCapitalized).joined(separator: "\n"))
+                    .font(.headline).foregroundStyle(.white)
+                    .multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, minHeight: 150, alignment: .leading)
+            .padding(16)
+            .background(area.color.gradient, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay {
+                if selection == area {
+                    RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(.primary.opacity(0.6), lineWidth: 3)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(area.title): \(area.words.prefix(3).joined(separator: ", "))")
+    }
+}
+
+struct TrailingIconLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) { configuration.title; configuration.icon }
+    }
+}
+
+/// The words for one area as bubbles. Pick up to three.
+struct EmotionPicker: View {
+    let area: FeelingArea
+    @Binding var selection: [String]
+    let next: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("Which words fit best?")
+                    .font(.system(.title2, design: .serif, weight: .semibold))
+                Text("Pick up to three.").font(.subheadline).foregroundStyle(.secondary).padding(.top, -14)
+                WrapLayout(spacing: 10) {
+                    ForEach(area.words, id: \.self) { word in
+                        let on = selection.contains(word)
+                        Button {
+                            withAnimation(.snappy(duration: 0.15)) {
+                                if on { selection.removeAll { $0 == word } }
+                                else if selection.count < 3 { selection.append(word) }
+                            }
+                        } label: {
+                            Text(word.localizedCapitalized)
+                                .font(.body.weight(on ? .semibold : .regular))
+                                .foregroundStyle(on ? Color.white : .primary)
+                                .padding(.horizontal, 16).padding(.vertical, 11)
+                                .background(on ? AnyShapeStyle(area.color.gradient) : AnyShapeStyle(area.color.opacity(0.14)), in: Capsule())
+                                .fixedSize()
+                        }
+                        .buttonStyle(.plain)
+                        .sensoryFeedback(.selection, trigger: on)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+            }
+            .padding()
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle(area.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            Button(action: next) {
+                Text("Next").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(area.color)
+            .controlSize(.large)
+            .disabled(selection.isEmpty)
+            .padding(.horizontal).padding(.bottom, 8)
+        }
+    }
+}
+
+/// "I'm feeling proud & good", then what you're doing, who with, optional ratings and a note.
+struct CheckInDetails: View {
+    @Binding var checkIn: CheckIn
+    let complete: () -> Void
+    @State private var moreDetail = false
+
+    var body: some View {
+        let color = checkIn.area?.color ?? .accentColor
+        Form {
+            Section {
+                VStack(spacing: 4) {
+                    Text("I\u{2019}m feeling").font(.system(.title2, design: .serif)).italic()
+                    Text(checkIn.feelingText ?? "…")
+                        .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                        .foregroundStyle(color.gradient)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .listRowBackground(Color.clear)
+            }
+            Section("What are you doing?") {
+                ChipChoice(options: FeelingArea.doing, color: color,
+                           selection: Binding(get: { checkIn.doing ?? [] }, set: { checkIn.doing = $0 }))
+            }
+            Section("Who are you with?") {
+                ChipChoice(options: FeelingArea.with, color: color,
+                           selection: Binding(get: { checkIn.with ?? [] }, set: { checkIn.with = $0 }))
+            }
+            Section {
+                DisclosureGroup("Energy, sleep, stress, connection", isExpanded: $moreDetail) {
+                    ForEach(CheckIn.Measure.allCases) { measure in
+                        RatingRow(measure: measure, value: $checkIn.ratings[measure])
+                    }
+                }
+            } footer: {
+                Text("Optional. These draw your trend lines in History.")
+            }
+            Section("Anything on your mind?") {
+                TextField("A word or a sentence, optional", text: $checkIn.note, axis: .vertical)
+                    .lineLimit(2...6)
+            }
+        }
+        .navigationTitle("Check In")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { moreDetail = !checkIn.ratings.isEmpty }
+        .safeAreaInset(edge: .bottom) {
+            Button(action: complete) {
+                Text("Complete Check-In").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(color)
+            .controlSize(.large)
+            .padding(.horizontal).padding(.bottom, 8)
+        }
+    }
+}
+
+/// Multi-select chips that wrap.
+struct ChipChoice: View {
+    let options: [String]
+    let color: Color
+    @Binding var selection: [String]
+    var body: some View {
+        WrapLayout(spacing: 8) {
+            ForEach(options, id: \.self) { option in
+                let on = selection.contains(option)
+                Button {
+                    if on { selection.removeAll { $0 == option } } else { selection.append(option) }
+                } label: {
+                    Text(option)
+                        .font(.subheadline.weight(on ? .semibold : .regular))
+                        .foregroundStyle(on ? Color.white : .primary)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(on ? AnyShapeStyle(color.gradient) : AnyShapeStyle(Color(.tertiarySystemFill)), in: Capsule())
+                        .fixedSize()
+                }
+                .buttonStyle(.plain)
+                .sensoryFeedback(.selection, trigger: on)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 6)
     }
 }
 
@@ -367,7 +633,12 @@ struct CheckInSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                if checkIn.mood != .unassigned { MoodBadge(mood: checkIn.mood) } else { Text("Check-in").font(.subheadline.weight(.medium)) }
+                if let area = checkIn.area, let words = checkIn.feelingText {
+                    HStack(spacing: 6) {
+                        Circle().fill(area.color.gradient).frame(width: 10, height: 10)
+                        Text(words.localizedCapitalized).font(.footnote.weight(.medium))
+                    }
+                } else if checkIn.mood != .unassigned { MoodBadge(mood: checkIn.mood) } else { Text("Check-in").font(.subheadline.weight(.medium)) }
                 Spacer()
                 if showDate {
                     Text(checkIn.date.formatted(.dateTime.weekday(.abbreviated).month().day().hour().minute()))
@@ -384,6 +655,8 @@ struct CheckInSummary: View {
                     }
                 }
             }
+            let context = ((checkIn.doing ?? []) + (checkIn.with ?? [])).joined(separator: " · ")
+            if !context.isEmpty { Text(context).font(.caption).foregroundStyle(.secondary) }
             if !checkIn.note.isEmpty {
                 Text(checkIn.note).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
@@ -406,7 +679,7 @@ struct CheckInsSection: View {
     var body: some View {
         Section {
             if library.checkIns.isEmpty {
-                Text("Daily check-ins take 30 seconds: a mood and how your energy, sleep, stress and connection are. Your trends appear here.")
+                Text("Daily check-ins take 30 seconds: where you are on the mood grid, a few words, what you're doing and who with. Your trends appear here.")
                     .foregroundStyle(.secondary)
             } else {
                 Chart(points) { point in

@@ -138,6 +138,7 @@ final class LibraryStore: ObservableObject {
     /// Everything the companion should know when reflecting on `note`.
     func context(for note: VoiceNote) -> CompanionContext {
         var context = CompanionContext.make(for: note, in: notes, memories: memories, checkIns: checkIns)
+        context.answering = CompanionContext.answering(note, parent: note.replyTo.flatMap { id in notes.first { $0.id == id } })
         if let features = note.features {
             context.voice = VoiceSignals.lines(features, baseline: VoiceSignals.baseline(excluding: note.id, in: notes))
         }
@@ -260,6 +261,10 @@ final class LibraryStore: ObservableObject {
                                      recordedAt: imported.date, duration: imported.duration)
                 // Voice Memos' own transcript: keep it, so processing only analyses.
                 if let transcript = imported.transcript { note.segments = transcript }
+                if let pending = pendingPrompts.removeValue(forKey: url.lastPathComponent) {
+                    note.prompt = pending.prompt
+                    note.replyTo = pending.replyTo
+                }
                 notes.append(note)
                 batchIndexed.append(url)
             }
@@ -357,7 +362,11 @@ final class LibraryStore: ObservableObject {
 
     /// A recording made in Afterword. It goes through the inbox like a share, so it is imported even
     /// if another import is running, then analysed automatically.
-    func addRecording(_ url: URL) async {
+    /// Questions recordings were made to answer, by file name, until they're imported.
+    private var pendingPrompts: [String: (prompt: String?, replyTo: UUID?)] = [:]
+
+    func addRecording(_ url: URL, prompt: String? = nil, replyTo: UUID? = nil) async {
+        if prompt != nil || replyTo != nil { pendingPrompts[url.lastPathComponent] = (prompt, replyTo) }
         guard let inbox = inboxDirectories().first else { return }
         let folder = inbox.appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
@@ -436,6 +445,32 @@ final class LibraryStore: ObservableObject {
         await generateInsight(for: id)
         save()
     }
+    // MARK: People
+
+    /// Everyone the notes mention, most-mentioned first.
+    var people: [Person] { Person.gather(from: notes) }
+
+    /// Follow-ups to a note, oldest first.
+    func replies(to id: UUID) -> [VoiceNote] { notes.filter { $0.replyTo == id }.sorted { $0.recordedAt < $1.recordedAt } }
+
+    @Published private(set) var findingPeople = false
+    /// Notes reflected on before Afterword kept track of people get them looked for once.
+    func findPeopleIfNeeded() async {
+        guard !findingPeople, !processing else { return }
+        let missing = notes.filter { $0.insight != nil && $0.insight?.people == nil && !$0.transcript.isEmpty }.map(\.id)
+        guard !missing.isEmpty else { return }
+        findingPeople = true
+        defer { findingPeople = false }
+        for id in missing {
+            guard !processing, let note = notes.first(where: { $0.id == id }) else { break }
+            guard let found = await Companion.people(in: note.transcript, known: memories.map(\.text),
+                                                     cloud: companionCloud, session: companionSession) else { break }
+            guard let index = notes.firstIndex(where: { $0.id == id }) else { continue }
+            notes[index].insight?.people = found
+        }
+        save()
+    }
+
     func acceptSuggestedMood(_ id: UUID) {
         guard let i = notes.firstIndex(where: { $0.id == id }), let mood = notes[i].insight?.suggestedMood else { return }
         notes[i].mood = mood

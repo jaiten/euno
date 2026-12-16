@@ -108,6 +108,8 @@ struct RecorderView: View {
     @State private var confirmDiscard = false
     /// A question being answered, shown while recording (from the week overview).
     var prompt: String? = nil
+    /// The note this recording answers, for a follow-up to its reflection.
+    var replyTo: UUID? = nil
     private var active: Bool { recorder.state == .recording || recorder.state == .paused }
 
     var body: some View {
@@ -208,7 +210,7 @@ struct RecorderView: View {
 
     private func save() {
         guard let url = recorder.finish() else { recorder.discard(); dismiss(); return }
-        Task { await library.addRecording(url) }
+        Task { await library.addRecording(url, prompt: prompt, replyTo: replyTo) }
         dismiss()
     }
 }

@@ -314,6 +314,23 @@ final class AfterwordTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.appendingPathComponent("Recordings").path), [])
     }
 
+    /// Answering a reflection's question out loud links the new note to the one it follows up.
+    @MainActor func testAnAnswerIsLinkedToTheNoteItFollowsUp() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let scratch = base.appendingPathComponent("rec")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let recording = scratch.appendingPathComponent("Recording Dec 16 at 9.30 AM.wav")
+        try makeAudio(at: recording)
+        let store = LibraryStore(root: base.appendingPathComponent("Library"), autoProcess: false)
+        let parent = UUID()
+        await store.addRecording(recording, prompt: "What would help?", replyTo: parent)
+        let answer = try XCTUnwrap(store.notes.first { $0.title == "Recording Dec 16 at 9.30 AM" })
+        XCTAssertEqual(answer.replyTo, parent)
+        XCTAssertEqual(answer.prompt, "What would help?")
+        XCTAssertEqual(store.replies(to: parent).map(\.id), [answer.id])
+    }
+
     // MARK: Companion
 
     func testBasicInsightSuggestsMoodFromWordingOnly() {

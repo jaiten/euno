@@ -20,8 +20,40 @@ struct NoteInsight: Codable, Equatable {
     var fallbackReason: String? = nil
     /// Lasting things the companion learned about the person from this note.
     var learned: [String]? = nil
+    /// People the note talks about. Nil when it hasn't been looked for yet.
+    var people: [PersonMention]? = nil
 
     var isDeep: Bool { source != .basic }
+}
+
+/// Someone a note mentions: a name ("Maya") or, without one, a role ("Mom", "Manager").
+struct PersonMention: Codable, Equatable, Hashable {
+    var name: String
+    var relation: String? = nil
+
+    /// Reads "Maya (sister)", "Maya – sister" or "Maya".
+    static func parse(_ text: String) -> PersonMention? {
+        var raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var relation: String?
+        if let open = raw.firstIndex(of: "("), raw.hasSuffix(")") {
+            relation = String(raw[raw.index(after: open)..<raw.index(before: raw.endIndex)])
+            raw = String(raw[..<open])
+        } else if let dash = raw.range(of: " – ") ?? raw.range(of: " - ") ?? raw.range(of: ": ") {
+            relation = String(raw[dash.upperBound...])
+            raw = String(raw[..<dash.lowerBound])
+        }
+        return make(name: raw, relation: relation)
+    }
+
+    static func make(name: String, relation: String?) -> PersonMention? {
+        var name = name.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'.,")))
+        if name.lowercased().hasPrefix("my ") { name = String(name.dropFirst(3)) }
+        guard name.count >= 2, name.count <= 40, !["i", "me", "myself", "you", "someone", "people", "everyone", "nobody", "they"].contains(name.lowercased())
+        else { return nil }
+        name = name.prefix(1).uppercased() + name.dropFirst()
+        let relation = relation?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return PersonMention(name: name, relation: (relation?.isEmpty ?? true) || relation == name.lowercased() ? nil : relation)
+    }
 }
 
 /// A warm, reflective companion that reads a note's transcript and suggests a mood.
@@ -193,13 +225,61 @@ enum Companion {
         }
         let remember = ((object["remember"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+        let people = parsePeople(object["people"])
         return NoteInsight(summary: summary,
                            suggestedMood: Mood(rawValue: moodName).flatMap { $0 == .unassigned ? nil : $0 },
                            feelings: Array(feelings.prefix(4)),
                            observation: text("observation"),
                            question: text("question"),
                            needsSupport: support, source: .cloudAI, model: model,
-                           learned: Array(remember.prefix(3)))
+                           learned: Array(remember.prefix(3)), people: people)
+    }
+
+    /// People from a cloud reply: [{"name", "relation"}] or ["Maya (sister)"]. Missing means none.
+    static func parsePeople(_ value: Any?) -> [PersonMention] {
+        var result: [PersonMention] = []
+        for item in (value as? [Any]) ?? [] {
+            let person: PersonMention?
+            if let dict = item as? [String: Any] {
+                person = PersonMention.make(name: dict["name"] as? String ?? "", relation: dict["relation"] as? String)
+            } else {
+                person = (item as? String).flatMap(PersonMention.parse)
+            }
+            if let person, !result.contains(where: { $0.name.lowercased() == person.name.lowercased() }) { result.append(person) }
+        }
+        return Array(result.prefix(8))
+    }
+
+    static let peopleGuide = """
+        Everyone the person talks about in this note, other than themselves: their name if they said one \
+        ("Maya"), otherwise a short role ("Mom", "Manager", "Roommate"). Add how they're related to the person \
+        if it's said or already known ("sister", "coworker"). Leave it empty if nobody is mentioned.
+        """
+
+    /// Just the people in a transcript, for notes reflected on before Afterword kept track of people.
+    static func people(in transcript: String, known: [String] = [], cloud: CloudAI.Configuration?? = .none,
+                       session: URLSession = .shared) async -> [PersonMention]? {
+        let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return [] }
+        let cloud: CloudAI.Configuration? = cloud ?? CloudAI.Configuration.current()
+        let system = """
+            You list the people mentioned in a voice journal entry. \(peopleGuide) \
+            Reply with only a JSON object: {"people": [{"name": "...", "relation": "..."}]}.
+            """
+        var user = ""
+        if !known.isEmpty { user += "What I already know about my life:\n" + known.suffix(40).map { "- \($0)" }.joined(separator: "\n") + "\n\n" }
+        user += "Transcript:\n\"\"\"\n\(text.prefix(8_000))\n\"\"\""
+        #if canImport(FoundationModels)
+        if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, cloud?.preferOverApple != true,
+           let reply = try? await LanguageModelSession(instructions: system).respond(to: user).content,
+           let object = CloudAI.jsonObject(in: reply) {
+            return parsePeople(object["people"])
+        }
+        #endif
+        guard let cloud,
+              let reply = try? await CloudAI(configuration: cloud, session: session).chat(system: system, user: user, json: true, maxTokens: 800),
+              let object = CloudAI.jsonObject(in: reply) else { return nil }
+        return parsePeople(object["people"])
     }
 
     /// The note plus everything the companion knows, as one prompt.
@@ -257,8 +337,11 @@ enum Companion {
           "observation": "2 or 3 gentle sentences: first validate, then point out something they might not have noticed, such as a shift, a need, or something that helped. Ground it in their words.",
           "question": "one short, open, kind question to help them reflect further",
           "needs_support": true only if they express thoughts of suicide, self-harm, or being in danger, otherwise false,
-          "remember": ["0 to 3 new lasting facts worth remembering, as described below"]
+          "remember": ["0 to 3 new lasting facts worth remembering, as described below"],
+          "people": [{"name": "Maya", "relation": "sister"}]
         }
+
+        People: \(peopleGuide)
 
         What to remember: \(rememberGuide)
 
@@ -299,7 +382,8 @@ enum Companion {
             observation: result.observation.trimmingCharacters(in: .whitespacesAndNewlines),
             question: result.question.trimmingCharacters(in: .whitespacesAndNewlines),
             needsSupport: result.needsSupport, source: .onDeviceAI, model: "Apple Intelligence",
-            learned: Array(result.remember.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(3)))
+            learned: Array(result.remember.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(3)),
+            people: parsePeople(result.people))
     }
     #endif
 }
@@ -323,5 +407,7 @@ struct GeneratedInsight {
     var needsSupport: Bool
     @Guide(description: Companion.rememberGuide, .maximumCount(3))
     var remember: [String]
+    @Guide(description: Companion.peopleGuide + " Write each as \"Name (relation)\" or just \"Name\".", .maximumCount(6))
+    var people: [String]
 }
 #endif
