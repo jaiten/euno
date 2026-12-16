@@ -34,7 +34,7 @@ struct WeekOverview: Codable, Equatable {
     static func fingerprint(notes: [VoiceNote], checkIns: [CheckIn]) -> String {
         let parts = notes.map { "\($0.id)|\($0.mood.rawValue)|\($0.transcript.count)|\($0.insight?.generatedAt.timeIntervalSince1970 ?? 0)" }
             + checkIns.map { "\($0.id)|\($0.mood.rawValue)|\($0.ratings.count)|\($0.note.count)" }
-        return String(parts.joined(separator: ";").hashValue, radix: 36) + "-\(parts.count)"
+        return "v2-" + String(parts.joined(separator: ";").hashValue, radix: 36) + "-\(parts.count)"
     }
 
     /// Whether `existing` should be rewritten for the current window.
@@ -74,7 +74,7 @@ struct WeekOverview: Codable, Equatable {
 
     private static func clean(_ items: [String]) -> [String] {
         Array(items.map { $0.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "-•*"))) }
-            .filter { !$0.isEmpty }.prefix(3))
+            .filter { !$0.isEmpty }.prefix(2))
     }
 
     static func prompt(notes: [VoiceNote], checkIns: [CheckIn], memories: [String], brief: Bool, now: Date) -> String {
@@ -108,10 +108,10 @@ struct WeekOverview: Codable, Equatable {
     private static let format = """
         Reply with only a JSON object using exactly these keys:
         {
-          "feeling": "2 or 3 sentences on how the week seems to have felt overall and how it shifted, starting with \\"You\\"",
-          "helped": ["up to 3 short things that seemed to help them, in their terms, e.g. \\"Walks after work\\""],
-          "weighing": ["up to 3 short things that kept coming up or weighed on them"],
-          "questions": ["2 or 3 short, open, kind questions for them to reflect on this week, grounded in what they said"]
+          "feeling": "one or two short sentences, at most 30 words, on how the week seems to have felt, starting with \\"You\\"",
+          "helped": ["up to 2 things that seemed to help, 1 to 3 words each, e.g. \\"Evening walks\\""],
+          "weighing": ["up to 2 things that weighed on them, 1 to 3 words each"],
+          "questions": ["2 short, open, kind questions (under 10 words each) grounded in what they said"]
         }
         Leave a list empty rather than guessing.
         """
@@ -121,13 +121,13 @@ struct WeekOverview: Codable, Equatable {
 @available(iOS 26, *)
 @Generable
 struct GeneratedWeek {
-    @Guide(description: "Two or three sentences on how the week seems to have felt overall and how it shifted, starting with \"You\".")
+    @Guide(description: "One or two short sentences, at most 30 words, on how the week seems to have felt, starting with \"You\".")
     var feeling: String
-    @Guide(description: "Up to three short things that seemed to help, e.g. \"Walks after work\". Empty if none are clear.", .maximumCount(3))
+    @Guide(description: "Up to two things that seemed to help, 1 to 3 words each, e.g. \"Evening walks\". Empty if none are clear.", .maximumCount(2))
     var helped: [String]
-    @Guide(description: "Up to three short things that kept coming up or weighed on them. Empty if none.", .maximumCount(3))
+    @Guide(description: "Up to two things that weighed on them, 1 to 3 words each. Empty if none.", .maximumCount(2))
     var weighing: [String]
-    @Guide(description: "Two or three short, open, kind questions to reflect on, grounded in what they said.", .maximumCount(3))
+    @Guide(description: "Two short, open, kind questions, under 10 words each, grounded in what they said.", .maximumCount(2))
     var questions: [String]
 }
 #endif
@@ -142,12 +142,14 @@ struct WeekOverviewCard: View {
     var body: some View {
         Section {
             if let overview {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 10) {
                     Text(overview.feeling)
-                    if !overview.helped.isEmpty { list("What helped", overview.helped, symbol: "leaf.fill", color: .teal) }
-                    if !overview.weighing.isEmpty { list("On your mind", overview.weighing, symbol: "cloud.fill", color: .indigo) }
+                    if !overview.helped.isEmpty || !overview.weighing.isEmpty {
+                        FlowChips(items: overview.helped.map { ($0, "leaf.fill", Color.teal) }
+                                  + overview.weighing.map { ($0, "cloud.fill", Color.indigo) })
+                    }
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, 4)
                 ForEach(overview.questions, id: \.self) { question in
                     Button { onQuestion(question) } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -174,16 +176,27 @@ struct WeekOverviewCard: View {
                 }
             }
         } footer: {
-            if overview != nil { Text("Tap a question to answer it in a voice note. \(Companion.disclaimer)") }
+            if overview != nil { Text("Tap a question to answer it out loud.") }
         }
     }
 
-    private func list(_ title: String, _ items: [String], symbol: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-            ForEach(items, id: \.self) { item in
-                Label { Text(item).font(.subheadline) } icon: { Image(systemName: symbol).foregroundStyle(color).imageScale(.small) }
-            }
+}
+
+/// What helped (leaf) and what weighed on you (cloud), as small chips that wrap.
+private struct FlowChips: View {
+    let items: [(String, String, Color)]
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { chips }
+            VStack(alignment: .leading, spacing: 6) { chips }
+        }
+    }
+    @ViewBuilder private var chips: some View {
+        ForEach(items, id: \.0) { text, symbol, color in
+            Label(text, systemImage: symbol)
+                .font(.caption.weight(.medium)).foregroundStyle(color)
+                .padding(.horizontal, 9).padding(.vertical, 5)
+                .background(color.opacity(0.12), in: Capsule())
         }
     }
 }

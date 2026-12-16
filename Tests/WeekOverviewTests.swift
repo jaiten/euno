@@ -44,7 +44,7 @@ final class WeekOverviewTests: XCTestCase {
             "questions": ["What made Friday feel lighter?"],
         ], model: "m"))
         XCTAssertEqual(parsed.feeling, "You had a stretched week that eased by Friday.")
-        XCTAssertEqual(parsed.helped, ["Walks after work", "Calling your sister", "Sleep"])
+        XCTAssertEqual(parsed.helped, ["Walks after work", "Calling your sister"])
         XCTAssertEqual(parsed.questions.count, 1)
         XCTAssertNil(WeekOverview.parse(["helped": ["x"]], model: nil), "no overview without the main paragraph")
     }
