@@ -146,6 +146,10 @@ struct RecorderView: View {
                 Button("Discard", role: .destructive) { recorder.discard(); dismiss() }
             }
             .interactiveDismissDisabled(recorder.state != .idle)
+            // Opening the recorder (the Record button or the voice check-in reminder) starts recording
+            // straight away; the big button then stops and saves. If the microphone isn't allowed yet,
+            // iOS asks first, and a refusal leaves the "Tap to record" state with an explanation.
+            .task { if recorder.state == .idle, recorder.fileURL == nil { await recorder.start() } }
             .sensoryFeedback(.impact, trigger: recorder.state)
         }
     }

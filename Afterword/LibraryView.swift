@@ -67,6 +67,13 @@ struct LibraryView: View {
             .fullScreenCover(isPresented: $recording) { RecorderView() }
             .sheet(isPresented: $checkingIn) { CheckInView() }
             .sheet(item: $editingCheckIn) { CheckInView(editing: $0) }
+            .onChange(of: reminder.recordRequested, initial: true) { _, requested in
+                guard requested else { return }
+                reminder.recordRequested = false
+                // Close anything open so the recorder can appear on top.
+                checkingIn = false; showHistory = false; showInsights = false; showAI = false; help = false
+                recording = true
+            }
             .onChange(of: reminder.openRequested, initial: true) { _, requested in
                 guard requested else { return }
                 reminder.openRequested = false

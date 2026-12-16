@@ -1,3 +1,4 @@
+import UserNotifications
 import XCTest
 @testable import Afterword
 
@@ -80,5 +81,19 @@ final class CheckInTests: XCTestCase {
         let entries: [(date: Date, mood: Mood)] = [(daysAgo(0.1), .calm), (daysAgo(0.2), .calm), (daysAgo(0.3), .unassigned)]
         let weekly = History.weeklyMoods(entries, now: now, calendar: calendar)
         XCTAssertEqual(weekly.map(\.count), [2])
+    }
+
+    func testRemindersOpenTheRightPlace() {
+        typealias R = CheckInReminder
+        let tap = UNNotificationDefaultActionIdentifier
+        XCTAssertTrue(R.destination(identifier: R.voiceIdentifier, action: tap).record)
+        XCTAssertFalse(R.destination(identifier: R.voiceIdentifier, action: tap).checkIn)
+        XCTAssertTrue(R.destination(identifier: R.identifier, action: tap).checkIn)
+        XCTAssertFalse(R.destination(identifier: R.identifier, action: tap).record)
+        // Either reminder's buttons go where they say.
+        XCTAssertTrue(R.destination(identifier: R.identifier, action: R.recordAction).record)
+        XCTAssertTrue(R.destination(identifier: R.voiceIdentifier, action: R.checkInAction).checkIn)
+        XCTAssertFalse(R.destination(identifier: "other", action: tap).record)
+        XCTAssertFalse(R.destination(identifier: R.identifier, action: UNNotificationDismissActionIdentifier).checkIn)
     }
 }

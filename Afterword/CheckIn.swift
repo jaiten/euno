@@ -150,49 +150,104 @@ enum CheckIns {
 @MainActor final class CheckInReminder: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     static let shared = CheckInReminder()
     nonisolated static let identifier = "daily-check-in"
+    /// The daily voice check-in: tapping it opens Afterword already recording.
+    nonisolated static let voiceIdentifier = "daily-voice-check-in"
+    nonisolated static let category = "check-in"
+    nonisolated static let recordAction = "record", checkInAction = "check-in"
     private let defaults = UserDefaults.standard
 
     @Published var enabled: Bool
     @Published var time: Date
+    @Published var voiceEnabled: Bool
+    @Published var voiceTime: Date
     /// Set when the person taps the reminder, so the app opens the check-in.
     @Published var openRequested = false
+    /// Set when the person taps the voice reminder (or its Record button), so the app starts recording.
+    @Published var recordRequested = false
     @Published var denied = false
 
     override init() {
         enabled = defaults.bool(forKey: "checkInReminder")
-        var components = DateComponents()
-        components.hour = defaults.object(forKey: "checkInHour") as? Int ?? 20
-        components.minute = defaults.object(forKey: "checkInMinute") as? Int ?? 0
-        time = Calendar.current.date(from: components) ?? Date()
+        time = Self.time(hour: defaults.object(forKey: "checkInHour") as? Int ?? 20, minute: defaults.object(forKey: "checkInMinute") as? Int ?? 0)
+        voiceEnabled = defaults.bool(forKey: "voiceReminder")
+        voiceTime = Self.time(hour: defaults.object(forKey: "voiceHour") as? Int ?? 21, minute: defaults.object(forKey: "voiceMinute") as? Int ?? 0)
         super.init()
     }
 
-    func activate() { UNUserNotificationCenter.current().delegate = self }
+    private static func time(hour: Int, minute: Int) -> Date {
+        var components = DateComponents(); components.hour = hour; components.minute = minute
+        return Calendar.current.date(from: components) ?? Date()
+    }
 
-    func update(enabled: Bool, time: Date) async {
+    func activate() {
         let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [Self.identifier])
-        var on = enabled
-        if on {
-            let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
-            if granted {
-                let content = UNMutableNotificationContent()
-                content.title = "How are you today?"
-                content.body = "Take 30 seconds to check in."
-                content.sound = .default
-                let parts = Calendar.current.dateComponents([.hour, .minute], from: time)
-                let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: true)
-                try? await center.add(UNNotificationRequest(identifier: Self.identifier, content: content, trigger: trigger))
-            } else { on = false; denied = true }
-        }
+        center.delegate = self
+        // Both reminders offer both ways to check in from the notification itself.
+        let record = UNNotificationAction(identifier: Self.recordAction, title: "Record a Voice Note",
+                                          options: [.foreground], icon: UNNotificationActionIcon(systemImageName: "mic.fill"))
+        let checkIn = UNNotificationAction(identifier: Self.checkInAction, title: "Quick Check-In",
+                                           options: [.foreground], icon: UNNotificationActionIcon(systemImageName: "checkmark.circle"))
+        center.setNotificationCategories([UNNotificationCategory(identifier: Self.category, actions: [record, checkIn], intentIdentifiers: [])])
+    }
+
+    /// The written check-in reminder.
+    func update(enabled: Bool, time: Date) async {
+        let on = await schedule(Self.identifier, enabled: enabled, time: time,
+                                title: "How are you today?", body: "Take 30 seconds to check in.")
         self.enabled = on; self.time = time
+        save(on, time, keys: ("checkInReminder", "checkInHour", "checkInMinute"))
+    }
+
+    /// The voice check-in reminder.
+    func updateVoice(enabled: Bool, time: Date) async {
+        let on = await schedule(Self.voiceIdentifier, enabled: enabled, time: time,
+                                title: "How was today?", body: "Tap to talk it through for a minute. Afterword starts listening right away.")
+        voiceEnabled = on; voiceTime = time
+        save(on, time, keys: ("voiceReminder", "voiceHour", "voiceMinute"))
+    }
+
+    /// Schedules (or removes) one repeating daily notification; returns whether it is on.
+    private func schedule(_ identifier: String, enabled: Bool, time: Date, title: String, body: String) async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [identifier])
+        guard enabled else { return false }
+        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { denied = true; return false }
+        denied = false
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.categoryIdentifier = Self.category
+        let trigger = UNCalendarNotificationTrigger(dateMatching: Calendar.current.dateComponents([.hour, .minute], from: time), repeats: true)
+        try? await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+        return true
+    }
+
+    private func save(_ on: Bool, _ time: Date, keys: (on: String, hour: String, minute: String)) {
         let parts = Calendar.current.dateComponents([.hour, .minute], from: time)
-        defaults.set(on, forKey: "checkInReminder")
-        defaults.set(parts.hour, forKey: "checkInHour"); defaults.set(parts.minute, forKey: "checkInMinute")
+        defaults.set(on, forKey: keys.on)
+        defaults.set(parts.hour, forKey: keys.hour); defaults.set(parts.minute, forKey: keys.minute)
+    }
+
+    /// What tapping a reminder (or one of its buttons) should open.
+    nonisolated static func destination(identifier: String, action: String) -> (record: Bool, checkIn: Bool) {
+        switch action {
+        case recordAction: return (true, false)
+        case checkInAction: return (false, true)
+        case UNNotificationDefaultActionIdentifier:
+            if identifier == voiceIdentifier { return (true, false) }
+            if identifier == Self.identifier { return (false, true) }
+            return (false, false)
+        default: return (false, false)
+        }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if response.notification.request.identifier == Self.identifier { await MainActor.run { openRequested = true } }
+        let target = Self.destination(identifier: response.notification.request.identifier, action: response.actionIdentifier)
+        await MainActor.run {
+            if target.record { recordRequested = true }
+            if target.checkIn { openRequested = true }
+        }
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         [.banner, .sound]
@@ -408,14 +463,21 @@ struct CheckInsSection: View {
             if streak > 1 { Text("\(streak) days in a row.") }
         }
         Section {
-            Toggle("Daily Reminder", isOn: Binding(get: { reminder.enabled }, set: { on in Task { await reminder.update(enabled: on, time: reminder.time) } }))
+            Toggle("Check-In Reminder", isOn: Binding(get: { reminder.enabled }, set: { on in Task { await reminder.update(enabled: on, time: reminder.time) } }))
             if reminder.enabled {
                 DatePicker("Time", selection: Binding(get: { reminder.time }, set: { t in Task { await reminder.update(enabled: true, time: t) } }),
                            displayedComponents: .hourAndMinute)
             }
+            Toggle("Voice Check-In Reminder", isOn: Binding(get: { reminder.voiceEnabled }, set: { on in Task { await reminder.updateVoice(enabled: on, time: reminder.voiceTime) } }))
+            if reminder.voiceEnabled {
+                DatePicker("Time", selection: Binding(get: { reminder.voiceTime }, set: { t in Task { await reminder.updateVoice(enabled: true, time: t) } }),
+                           displayedComponents: .hourAndMinute)
+            }
+        } header: {
+            Text("Reminders")
         } footer: {
             if reminder.denied { Text("Notifications are off for Afterword. Turn them on in Settings → Notifications → Afterword.") }
-            else { Text("A gentle notification once a day. It stays on this iPhone.") }
+            else { Text("Gentle daily notifications, scheduled on this iPhone. Tapping the voice reminder opens Afterword already recording.") }
         }
     }
 }
