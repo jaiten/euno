@@ -8,12 +8,14 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var error: String?
     @Published private(set) var isPlaying = false
     @Published private(set) var progress: Double = 0
+    @Published private(set) var currentTime: Double = 0
     func play(_ url: URL, at time: Double = 0) {
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
             if player?.url != url { player = try AVAudioPlayer(contentsOf: url); player?.delegate = self }
             player?.currentTime = time
+            currentTime = time
             player?.play()
             isPlaying = true
             ticker?.invalidate()
@@ -21,6 +23,7 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 Task { @MainActor in
                     guard let self, let player = self.player, player.duration > 0 else { return }
                     self.progress = player.currentTime / player.duration
+                    self.currentTime = player.currentTime
                 }
             }
         } catch { self.error = "Couldn't play this recording: \(error.localizedDescription)" }
@@ -29,7 +32,7 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if isPlaying { pause() } else { play(url, at: (player?.url == url ? player?.currentTime : nil) ?? 0) }
     }
     func pause() { player?.pause(); isPlaying = false; ticker?.invalidate() }
-    func stop() { player?.stop(); isPlaying = false; ticker?.invalidate(); progress = 0 }
+    func stop() { player?.stop(); isPlaying = false; ticker?.invalidate(); progress = 0; currentTime = 0 }
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in self.stop() }
     }
@@ -43,7 +46,6 @@ struct NoteDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var player = AudioPlayer()
     @State private var draft: VoiceNote?
-    @State private var transcript = ""
     @State private var topics = ""
     @State private var deleting = false
     @State private var aiProblem: String?
@@ -63,6 +65,7 @@ struct NoteDetailView: View {
                     if note.insight?.needsSupport == true || Companion.mentionsCrisis(note.transcript) { supportSection }
                     if note.status == .failed { failureSection(note) }
                     reflectionSection(note)
+                    detailSections(note)
                     followUpSection(note)
                     feelingsSection(note)
                     transcriptSection(note)
@@ -93,9 +96,10 @@ struct NoteDetailView: View {
                     ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { editing = false } }
                 }
                 .onAppear {
-                    draft = note; transcript = note.transcript
+                    draft = note
                     topics = note.topics.filter(TextAnalysis.isUseful).joined(separator: ", ")
                 }
+                .task(id: note.insight?.generatedAt) { await library.addDetails(id) }
                 .fullScreenCover(isPresented: $replying) {
                     RecorderView(prompt: note.insight?.question, replyTo: note.id)
                 }
@@ -180,6 +184,9 @@ struct NoteDetailView: View {
                     get: { let title = draft?.title ?? note.title; return note.hasDefaultTitle && title == note.title ? "" : title },
                     set: { draft?.title = $0.isEmpty ? note.title : $0 }), axis: .vertical)
                     .font(Theme.Fonts.display).focused($editing)
+                if let original = note.originalName, !original.isEmpty, original != note.title {
+                    Text("Imported as \u{201C}\(original)\u{201D}").font(.footnote).foregroundStyle(.secondary)
+                }
                 if !feelings.isEmpty, let mix = note.insight?.mix {
                     FeelingWords(mix: mix, separator: ",  ", showPercent: note.insight?.feelingMix != nil)
                         .font(.system(size: 19, design: .serif)).italic()
@@ -258,7 +265,7 @@ struct NoteDetailView: View {
         Section {
             VStack(alignment: .leading, spacing: 8) {
                 WarningLine(text: "Couldn't transcribe this one")
-                Text(note.error ?? "Try again, or paste a transcript below.").font(.footnote).foregroundStyle(.secondary)
+                Text(note.error ?? "Try again, or add a transcript yourself from the Transcript row.").font(.footnote).foregroundStyle(.secondary)
             }
             .padding(.vertical, 4)
             Button("Try again") { library.retry(id); Task { await library.processQueue() } }
@@ -274,6 +281,15 @@ struct NoteDetailView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(insight.summary).font(.system(size: 20, design: .serif))
                         .fixedSize(horizontal: false, vertical: true)
+                    if let takeaway = insight.takeaway {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Eyebrow("Takeaway")
+                            Text(takeaway).font(.system(size: 17, design: .serif).weight(.medium))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.leading, 12)
+                        .overlay(alignment: .leading) { Capsule().fill(Theme.ember).frame(width: 3) }
+                    }
                     if !insight.observation.isEmpty {
                         Text(insight.observation.prefix(1).uppercased() + insight.observation.dropFirst())
                             .font(.system(size: 17, design: .serif)).italic().foregroundStyle(.secondary)
@@ -375,34 +391,81 @@ struct NoteDetailView: View {
         } header: { SectionLabel("Your feelings") }
     }
 
+    /// The transcript lives on its own page; here it's one row, with sharing beside it.
     private func transcriptSection(_ note: VoiceNote) -> some View {
         Section {
-            TextField("Paste or type a transcript", text: $transcript, axis: .vertical)
-                .lineLimit(4...)
-                .focused($editing)
-            if note.segments.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Array(note.segments.enumerated()).filter { $0.offset % 10 == 0 }.map(\.element)) { segment in
-                            Button { player.play(library.audioURL(note), at: segment.start) } label: {
-                                Text(segment.start.clock).font(.caption.monospacedDigit().weight(.medium))
-                                    .foregroundStyle(Theme.chipText)
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(Theme.well, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Play from \(segment.text)")
+            HStack(spacing: 14) {
+                NavigationLink {
+                    TranscriptView(id: id, player: player)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(note.transcript.isEmpty ? "Add a transcript" : "Transcript").font(.body.weight(.medium))
+                        if !note.transcript.isEmpty {
+                            let words = note.transcript.split(whereSeparator: \.isWhitespace).count
+                            Text("\(words) words · tap a paragraph to hear it").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                 }
-            }
-        } header: {
-            HStack {
-                SectionLabel("Transcript")
-                Spacer()
                 if !note.transcript.isEmpty {
-                    ShareLink(item: note.transcript) { Image(systemName: "square.and.arrow.up").foregroundStyle(Theme.accent) }
-                        .accessibilityLabel("Share transcript")
+                    ShareLink(item: note.transcript) {
+                        Image(systemName: "square.and.arrow.up").foregroundStyle(Theme.accent)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Share transcript")
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    /// The longer read: what the note covered and the lines that mattered, each playable from its moment.
+    @ViewBuilder private func detailSections(_ note: VoiceNote) -> some View {
+        if let insight = note.insight, insight.isDeep, !library.reflecting.contains(id) {
+            if insight.hasDetails {
+                if let points = insight.keyPoints, !points.isEmpty {
+                    Section {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(points, id: \.self) { point in
+                                HStack(alignment: .top, spacing: 10) {
+                                    Circle().fill(Theme.ink3).frame(width: 5, height: 5).padding(.top, 9)
+                                    Text(point).fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 6)
+                    } header: { SectionLabel("What you talked about") }
+                }
+                if let quotes = insight.quotes, !quotes.isEmpty {
+                    Section {
+                        ForEach(quotes, id: \.self) { quote in
+                            let time = QuoteFinder.time(of: quote, in: note.segments)
+                            Button {
+                                player.play(library.audioURL(note), at: max(0, (time ?? 0) - 0.5))
+                            } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                    Text("\u{201C}\(quote)\u{201D}")
+                                        .font(.system(size: 18, design: .serif)).italic()
+                                        .foregroundStyle(Theme.ink)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 4)
+                                    if let time, note.segments.count > 1 {
+                                        Label(time.clock, systemImage: "play.fill")
+                                            .font(.caption.monospacedDigit().weight(.semibold))
+                                            .foregroundStyle(Theme.accent)
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Plays the recording from this moment")
+                        }
+                    } header: { SectionLabel("In your words") }
+                }
+            } else if library.detailing.contains(id) {
+                Section {
+                    HStack(spacing: 10) { ProgressView(); Text("Pulling out the details…").foregroundStyle(.secondary) }
                 }
             }
         }
@@ -487,25 +550,13 @@ struct NoteDetailView: View {
     private func hasChanges(_ current: VoiceNote) -> Bool {
         guard let draft else { return false }
         return draft.title != current.title || draft.recordedAt != current.recordedAt || draft.reflection != current.reflection
-            || transcript != current.transcript || topics != current.topics.filter(TextAnalysis.isUseful).joined(separator: ", ")
+            || topics != current.topics.filter(TextAnalysis.isUseful).joined(separator: ", ")
     }
     private func save(_ current: VoiceNote) {
         guard var value = draft else { return }
         value.mood = current.mood
-        if transcript != current.transcript {
-            value.segments = transcript.isEmpty ? [] : [TranscriptSegment(start: 0, text: transcript)]
-            value.sentiment = TextAnalysis.sentiment(transcript)
-            value.features = nil
-            // Queued either way: with a transcript, the queue skips speech recognition and only measures
-            // the audio (pace, pauses, pitch) and reflects, so a pasted transcript gets the same analysis.
-            value.status = .queued
-            value.error = nil
-            value.insight = nil // stale once the words change; reflect again from the note
-            if topics == current.topics.filter(TextAnalysis.isUseful).joined(separator: ", ") { topics = TextAnalysis.topics(transcript).joined(separator: ", ") }
-        }
         value.topics = topics.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         library.update(value); draft = value
         editing = false
-        if transcript != current.transcript, !transcript.isEmpty { Task { await library.processQueue() } }
     }
 }

@@ -30,6 +30,14 @@ struct NoteInsight: Codable, Equatable {
     var feelingMix: [FeelingShare]? = nil
     /// People the note talks about. Nil when it hasn't been looked for yet.
     var people: [PersonMention]? = nil
+    /// The AI's main takeaway from the note, a sentence or two. Nil until the details have been written.
+    var takeaway: String? = nil
+    /// The specific things the note covered: events, names, decisions.
+    var keyPoints: [String]? = nil
+    /// Short phrases the person said, word for word, that carried the most weight.
+    var quotes: [String]? = nil
+
+    var hasDetails: Bool { keyPoints != nil }
 
     var isDeep: Bool { source != .basic }
 }
@@ -368,6 +376,70 @@ enum Companion {
         return (cleanTitle(object["title"] as? String), NoteInsight.parseMix(object["feeling_mix"]))
     }
 
+    /// The longer read on one note: a takeaway, the points it covered and the lines that mattered most.
+    struct Details: Equatable {
+        var takeaway: String
+        var keyPoints: [String]
+        var quotes: [String]
+    }
+
+    static let detailsSystem = """
+        You are Afterword, a warm, calm reflection companion inside a private voice journal. You are reading one \
+        voice note to pull out what matters in it. You are not a therapist: never diagnose or give medical advice. \
+        Stay close to what the person actually said and never invent events or feelings. Speak to them as "you".
+        """
+    static let detailsFormat = """
+        Reply with only a JSON object using exactly these keys:
+        {
+          "takeaway": "1 or 2 sentences, at most 40 words, on the most important thing to take from this note: a gentle insight about what seems to matter to you here, not a summary and not a to-do list. Starting with \\"You\\" is fine.",
+          "key_points": ["3 to 5 short points, each under 16 words, on the specific things you talked about: events, people by name, decisions, worries, plans. In the order they came up. Write them as short phrases about \\"you\\" (\\"Called your sister on the way back\\"), never with I, me or my."],
+          "quotes": ["2 or 3 phrases copied exactly, word for word, from the transcript (6 to 25 words each) that carried the most feeling or meaning. Copy them exactly; do not fix grammar or join separate sentences."]
+        }
+        For a very short or practical note, use fewer points and quotes rather than padding.
+        """
+
+    /// Writes the takeaway, key points and quotes for one note. Quotes that aren't really in the transcript are dropped.
+    static func details(for transcript: String, title: String, cloud: CloudAI.Configuration?? = .none,
+                        session: URLSession = .shared) async -> Details? {
+        let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let cloud: CloudAI.Configuration? = cloud ?? CloudAI.Configuration.current()
+        #if canImport(FoundationModels)
+        if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, cloud?.preferOverApple != true {
+            let user = "Title: \(title)\nTranscript:\n\"\"\"\n\(text.prefix(5_000))\n\"\"\""
+            if let result = try? await LanguageModelSession(instructions: detailsSystem)
+                .respond(to: user, generating: GeneratedDetails.self).content {
+                return clean(Details(takeaway: result.takeaway, keyPoints: result.keyPoints, quotes: result.quotes), transcript: text)
+            }
+        }
+        #endif
+        guard let cloud else { return nil }
+        let user = "Title: \(title)\nTranscript:\n\"\"\"\n\(text.prefix(24_000))\n\"\"\""
+        guard let reply = try? await CloudAI(configuration: cloud, session: session)
+                .chat(system: detailsSystem + "\n\n" + detailsFormat, user: user, json: true, maxTokens: 1_200),
+              let object = CloudAI.jsonObject(in: reply) else { return nil }
+        return parseDetails(object, transcript: text)
+    }
+
+    static func parseDetails(_ object: [String: Any], transcript: String) -> Details? {
+        func list(_ key: String) -> [String] { (object[key] as? [Any] ?? []).compactMap { $0 as? String } }
+        let takeaway = (object["takeaway"] as? String) ?? ""
+        return clean(Details(takeaway: takeaway, keyPoints: list("key_points"), quotes: list("quotes")), transcript: transcript)
+    }
+
+    static func clean(_ raw: Details, transcript: String) -> Details? {
+        func tidy(_ s: String) -> String {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "-•*\"“”")))
+            return t.prefix(1).uppercased() + t.dropFirst()
+        }
+        let takeaway = tidy(raw.takeaway)
+        let points = raw.keyPoints.map(tidy).filter { !$0.isEmpty }.prefix(5)
+        // Only words the person really said: a quote must be found in the transcript.
+        let quotes = raw.quotes.map(tidy).filter { !$0.isEmpty && QuoteFinder.contains($0, in: transcript) }.prefix(3)
+        guard !takeaway.isEmpty || !points.isEmpty else { return nil }
+        return Details(takeaway: takeaway, keyPoints: Array(points), quotes: Array(quotes))
+    }
+
     /// How to use the recording when the model can hear it.
     static let listenGuide = """
         You can also hear the recording. Listen to how they sound, not just what they say: tone, energy, \
@@ -493,6 +565,17 @@ enum Companion {
 }
 
 #if canImport(FoundationModels)
+@available(iOS 26, *)
+@Generable
+struct GeneratedDetails {
+    @Guide(description: "One or two sentences, at most 40 words: the most important thing to take from this note, a gentle insight about what seems to matter to the person. Not a summary or a to-do list.")
+    var takeaway: String
+    @Guide(description: "Three to five short points, each under 16 words, on the specific things the person talked about: events, people by name, decisions, worries, plans, in the order they came up. Short phrases about \"you\" (\"Called your sister on the way back\"), never with I, me or my.", .maximumCount(5))
+    var keyPoints: [String]
+    @Guide(description: "Two or three phrases copied exactly, word for word, from the transcript, 6 to 25 words each, that carried the most feeling or meaning.", .maximumCount(3))
+    var quotes: [String]
+}
+
 @available(iOS 26, *)
 @Generable
 struct GeneratedInsight {

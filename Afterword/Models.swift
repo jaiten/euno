@@ -63,6 +63,8 @@ struct VoiceNote: Codable, Identifiable {
     var replyTo: UUID? = nil
     /// Whether Afterword has shrunk its copy of the audio to voice quality, after analysis.
     var compacted: Bool? = nil
+    /// The name the recording came in with ("New Recording 12"), kept after the AI gives it a real title.
+    var originalName: String? = nil
     var transcript: String { segments.map(\.text).joined(separator: " ") }
     /// A note title from an imported file name. Drops the `UUID-` prefix older share-extension
     /// builds added, so a Voice Memos recording keeps its own name.
@@ -84,7 +86,7 @@ struct VoiceNote: Codable, Identifiable {
     }
     func matches(_ query: String) -> Bool {
         query.split(whereSeparator: \.isWhitespace).allSatisfy { term in
-            [title, transcript, topics.joined(separator: " "), mood.rawValue, reflection, insight?.feelings.joined(separator: " ") ?? ""]
+            [title, originalName ?? "", transcript, topics.joined(separator: " "), mood.rawValue, reflection, insight?.feelings.joined(separator: " ") ?? ""]
                 .joined(separator: " ").localizedCaseInsensitiveContains(String(term))
         }
     }

@@ -189,6 +189,24 @@ final class LibraryStore: ObservableObject {
         return context
     }
 
+    /// Notes imported before original names were kept: a still-automatic title is the original name;
+    /// otherwise Voice Memos usually wrote it into the file's metadata, so read it from there.
+    func recoverOriginalNames() async {
+        var changed = false
+        for id in notes.filter({ $0.originalName == nil }).map(\.id) {
+            guard let note = notes.first(where: { $0.id == id }) else { continue }
+            var name: String? = note.hasDefaultTitle ? note.title : nil
+            if name == nil, note.compacted != true {
+                name = await AudioWorker.metadataTitle(of: audioURL(note))
+            }
+            guard let index = notes.firstIndex(where: { $0.id == id }) else { continue }
+            // "" marks a note whose original name is gone, so it isn't looked for again.
+            notes[index].originalName = name ?? ""
+            changed = true
+        }
+        if changed { save() }
+    }
+
     @Published private(set) var compacting = false
     /// Once a note is fully analysed, its audio is re-encoded at voice quality so 800 imports don't take
     /// gigabytes. Runs on notes analysed before this existed too. Stops whenever the queue has work.
@@ -196,8 +214,9 @@ final class LibraryStore: ObservableObject {
         guard !compacting, !processing else { return }
         compacting = true
         defer { compacting = false }
+        await recoverOriginalNames()
         let eligible = notes.filter {
-            $0.status == .ready && $0.compacted != true && ($0.features?.analysisVersion ?? 0) >= VoiceAnalysis.version
+            $0.originalName != nil && $0.status == .ready && $0.compacted != true && ($0.features?.analysisVersion ?? 0) >= VoiceAnalysis.version
         }.map(\.id)
         for id in eligible {
             guard !processing, !Task.isCancelled, let note = notes.first(where: { $0.id == id }) else { break }
@@ -272,7 +291,57 @@ final class LibraryStore: ObservableObject {
         }
         if let reason = insight.fallbackReason { aiProblem = "\(note.title) got a simple suggestion instead. \(reason)" }
         else if insight.isDeep { aiProblem = nil }
+        if insight.isDeep { await addDetails(id) }
         return insight
+    }
+
+    @Published private(set) var detailing: Set<UUID> = []
+    /// The takeaway, key points and quotes for one note, written once its reflection exists.
+    func addDetails(_ id: UUID) async {
+        guard !detailing.contains(id), let note = notes.first(where: { $0.id == id }),
+              let insight = note.insight, insight.isDeep, !insight.hasDetails, !note.transcript.isEmpty else { return }
+        detailing.insert(id)
+        defer { detailing.remove(id) }
+        guard let details = await Companion.details(for: note.transcript, title: note.title,
+                                                    cloud: companionCloud, session: companionSession),
+              let index = notes.firstIndex(where: { $0.id == id }), notes[index].insight != nil else { return }
+        notes[index].insight?.takeaway = details.takeaway.isEmpty ? nil : details.takeaway
+        notes[index].insight?.keyPoints = details.keyPoints
+        notes[index].insight?.quotes = details.quotes
+        save()
+    }
+
+    private var backfillingDetails = false
+    /// Notes reflected on before details existed get them, newest first, a few at a time between other work.
+    func addDetailsIfNeeded(limit: Int = 25) async {
+        guard !backfillingDetails, !processing else { return }
+        let missing = notes.filter { $0.insight?.isDeep == true && $0.insight?.hasDetails == false && !$0.transcript.isEmpty }
+            .sorted { $0.recordedAt > $1.recordedAt }.prefix(limit).map(\.id)
+        guard !missing.isEmpty else { return }
+        backfillingDetails = true
+        defer { backfillingDetails = false }
+        for id in missing {
+            guard !processing, !Task.isCancelled else { break }
+            await addDetails(id)
+            if notes.first(where: { $0.id == id })?.insight?.hasDetails != true { break } // AI unavailable; try later
+        }
+    }
+
+    /// Replaces a note's transcript by hand. The note is analysed again from the new words.
+    func setTranscript(_ id: UUID, _ text: String) {
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != notes[index].transcript else { return }
+        notes[index].segments = trimmed.isEmpty ? [] : [TranscriptSegment(start: 0, text: trimmed)]
+        notes[index].sentiment = TextAnalysis.sentiment(trimmed)
+        notes[index].features = nil
+        // With a transcript, the queue skips speech recognition and only measures the audio and reflects.
+        notes[index].status = .queued
+        notes[index].error = nil
+        notes[index].insight = nil
+        notes[index].topics = TextAnalysis.topics(trimmed)
+        save()
+        if !trimmed.isEmpty { Task { await processQueue() } }
     }
 
     private var consolidating = false
@@ -356,6 +425,7 @@ final class LibraryStore: ObservableObject {
                 var note = VoiceNote(title: VoiceNote.title(forImported: url),
                                      filename: imported.filename, digest: imported.digest,
                                      recordedAt: imported.date, duration: imported.duration)
+                note.originalName = note.title
                 // Voice Memos' own transcript: keep it, so processing only analyses.
                 if let transcript = imported.transcript { note.segments = transcript }
                 if let pending = pendingPrompts.removeValue(forKey: url.lastPathComponent) {

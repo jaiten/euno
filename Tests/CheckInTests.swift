@@ -97,3 +97,38 @@ final class CheckInTests: XCTestCase {
         XCTAssertFalse(R.destination(identifier: R.identifier, action: UNNotificationDismissActionIdentifier).checkIn)
     }
 }
+
+final class MixedCheckInTests: XCTestCase {
+    func testMixedFeelingsAndIntensityReachTheAI() {
+        var checkIn = CheckIn()
+        checkIn.area = .lowUnpleasant
+        checkIn.emotions = ["sad", "calm"]
+        checkIn.intensity = 3
+        let line = checkIn.line(relativeTo: checkIn.date)
+        XCTAssertTrue(line.contains("feeling very sad, calm (a mix)"), line)
+        XCTAssertEqual(checkIn.intensityWord, "very")
+    }
+
+    func testQuotesMustBeInTheTranscriptAndHaveTimes() {
+        let segments = [TranscriptSegment(start: 0, text: "I went for a walk."),
+                        TranscriptSegment(start: 4.5, text: "Honestly, I'm feeling calmer now,"),
+                        TranscriptSegment(start: 9, text: "maybe a little nervous still.")]
+        let transcript = segments.map(\.text).joined(separator: " ")
+        XCTAssertTrue(QuoteFinder.contains("im feeling calmer now maybe a little nervous", in: transcript))
+        XCTAssertFalse(QuoteFinder.contains("I felt completely at peace today", in: transcript))
+        XCTAssertEqual(QuoteFinder.time(of: "I'm feeling calmer now, maybe a little", in: segments), 4.5)
+        let details = Companion.clean(.init(takeaway: "you needed rest", keyPoints: ["- Went for a walk"],
+                                            quotes: ["feeling calmer now", "something I never said here"]), transcript: transcript)
+        XCTAssertEqual(details?.quotes, ["Feeling calmer now"])
+        XCTAssertEqual(details?.keyPoints, ["Went for a walk"])
+        XCTAssertEqual(details?.takeaway, "You needed rest")
+    }
+
+    func testTranscriptParagraphsKeepTheirStartTimes() {
+        let words = (0..<200).map { TranscriptSegment(start: Double($0), text: $0 % 20 == 19 ? "end." : "word") }
+        let paragraphs = TranscriptParagraph.make(from: words)
+        XCTAssertGreaterThan(paragraphs.count, 1)
+        XCTAssertEqual(paragraphs.first?.start, 0)
+        XCTAssertTrue(paragraphs.dropFirst().allSatisfy { $0.start > 0 })
+    }
+}

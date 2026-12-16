@@ -39,12 +39,14 @@ final class WeekOverviewTests: XCTestCase {
     func testParsesAndTidiesTheModelsReply() throws {
         let parsed = try XCTUnwrap(WeekOverview.parse([
             "feeling": " You had a stretched week that eased by Friday. ",
-            "helped": ["- Walks after work", "", "Calling your sister", "Sleep", "Too many"],
+            "helped": ["- Walks after work", "", "Calling your sister", "Sleep", "Music", "Too many"],
+            "story": "  A longer look.  ",
             "weighing": ["The presentation"],
             "questions": ["What made Friday feel lighter?"],
         ], model: "m"))
         XCTAssertEqual(parsed.feeling, "You had a stretched week that eased by Friday.")
-        XCTAssertEqual(parsed.helped, ["Walks after work", "Calling your sister"])
+        XCTAssertEqual(parsed.helped, ["Walks after work", "Calling your sister", "Sleep", "Music"])
+        XCTAssertEqual(parsed.story, "A longer look.")
         XCTAssertEqual(parsed.questions.count, 1)
         XCTAssertNil(WeekOverview.parse(["helped": ["x"]], model: nil), "no overview without the main paragraph")
     }

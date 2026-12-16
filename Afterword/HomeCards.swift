@@ -40,9 +40,11 @@ struct CheckInCard: View {
                 HStack(alignment: .center, spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
                         Eyebrow("Today's check-in")
-                        Text(words.lowercased()).font(.system(size: 22, weight: .semibold, design: .serif)).foregroundStyle(color)
+                        (today.coloredFeelingText ?? Text(words.lowercased()).foregroundColor(color))
+                            .font(.system(size: 22, weight: .semibold, design: .serif))
                             .multilineTextAlignment(.leading)
-                        let context = ((today.doing ?? []) + (today.with ?? [])).joined(separator: " · ")
+                        let context = ([today.intensityWord.map { "Felt it \($0 == "quite" ? "quite a bit" : $0)" }].compactMap { $0 }
+                                       + (today.doing ?? []) + (today.with ?? [])).joined(separator: " · ")
                         if !context.isEmpty { Text(context).font(.footnote).foregroundStyle(.secondary) }
                     }
                     Spacer(minLength: 0)

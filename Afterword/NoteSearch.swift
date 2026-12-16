@@ -67,7 +67,7 @@ enum NoteSearch {
                        time: time(of: range.lowerBound, in: note))
         }
         let candidates: [(Source, String)] = [
-            (.title, note.title), (.thoughts, note.reflection), (.summary, note.insight?.summary ?? ""),
+            (.title, note.title + ((note.originalName ?? "").isEmpty || note.originalName == note.title ? "" : " · " + note.originalName!)), (.thoughts, note.reflection), (.summary, note.insight?.summary ?? ""),
             (.feelings, note.insight?.feelings.joined(separator: ", ") ?? ""),
             (.topics, note.topics.joined(separator: ", ")), (.mood, note.mood == .unassigned ? "" : note.mood.label),
         ]

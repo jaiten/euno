@@ -39,6 +39,18 @@ actor AudioWorker {
                              transcript: VoiceMemosTranscript.segments(in: source))
     }
 
+    /// The title stored in the audio file's metadata (Voice Memos writes the memo's name there).
+    static func metadataTitle(of url: URL) async -> String? {
+        let asset = AVURLAsset(url: url)
+        guard let items = try? await asset.load(.commonMetadata) else { return nil }
+        for item in AVMetadataItem.metadataItems(from: items, filteredByIdentifier: .commonIdentifierTitle) {
+            if let title = try? await item.load(.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                return title
+            }
+        }
+        return nil
+    }
+
     /// The creation date stored in the audio file's metadata, if it has one.
     static func recordingDate(of url: URL) async -> Date? {
         let asset = AVURLAsset(url: url)

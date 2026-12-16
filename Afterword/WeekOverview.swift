@@ -35,6 +35,8 @@ struct WeekOverview: Codable, Equatable {
     var weighing: [String]
     /// Open questions to reflect on (each can start a voice note).
     var questions: [String]
+    /// A fuller look at the week for the details page: a short paragraph or two.
+    var story: String? = nil
     var generatedAt = Date()
     /// Which notes and check-ins it was written from, so it is rewritten only when they change.
     var fingerprint: String = ""
@@ -55,7 +57,7 @@ struct WeekOverview: Codable, Equatable {
     static func fingerprint(notes: [VoiceNote], checkIns: [CheckIn]) -> String {
         let parts = notes.map { "\($0.id)|\($0.mood.rawValue)|\($0.transcript.count)|\($0.insight?.generatedAt.timeIntervalSince1970 ?? 0)" }
             + checkIns.map { "\($0.id)|\($0.mood.rawValue)|\($0.ratings.count)|\($0.note.count)" }
-        return "v2-" + String(parts.joined(separator: ";").hashValue, radix: 36) + "-\(parts.count)"
+        return "v3-" + String(parts.joined(separator: ";").hashValue, radix: 36) + "-\(parts.count)"
     }
 
     /// Whether `existing` should be rewritten for the current window.
@@ -77,7 +79,7 @@ struct WeekOverview: Codable, Equatable {
         if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, cloud?.preferOverApple != true,
            let result = try? await LanguageModelSession(instructions: system).respond(to: prompt, generating: GeneratedWeek.self).content {
             return WeekOverview(feeling: WeekOverview.fit(result.feeling), helped: clean(result.helped), weighing: clean(result.weighing),
-                                questions: clean(result.questions), model: "Apple Intelligence")
+                                questions: clean(result.questions), story: tidyStory(result.story), model: "Apple Intelligence")
         }
         #endif
         guard let cloud,
@@ -91,12 +93,18 @@ struct WeekOverview: Codable, Equatable {
         let feeling = (object["feeling"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !feeling.isEmpty else { return nil }
         func list(_ key: String) -> [String] { clean((object[key] as? [Any] ?? []).compactMap { $0 as? String }) }
-        return WeekOverview(feeling: WeekOverview.fit(feeling), helped: list("helped"), weighing: list("weighing"), questions: list("questions"), model: model)
+        return WeekOverview(feeling: WeekOverview.fit(feeling), helped: list("helped"), weighing: list("weighing"), questions: list("questions"),
+                            story: tidyStory(object["story"] as? String), model: model)
+    }
+
+    private static func tidyStory(_ text: String?) -> String? {
+        let t = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return t.isEmpty ? nil : t
     }
 
     private static func clean(_ items: [String]) -> [String] {
         Array(items.map { $0.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "-•*"))) }
-            .filter { !$0.isEmpty }.prefix(2))
+            .filter { !$0.isEmpty }.prefix(4))
     }
 
     static func prompt(notes: [VoiceNote], checkIns: [CheckIn], memories: [String], brief: Bool, now: Date,
@@ -134,9 +142,10 @@ struct WeekOverview: Codable, Equatable {
         Reply with only a JSON object using exactly these keys:
         {
           "feeling": "one sentence, at most 22 words, on what was going on and how it felt, starting with \\"You\\". Name the actual feelings; never say \\"mixed feelings\\"",
-          "helped": ["up to 2 things that seemed to help, 1 to 3 words each, e.g. \\"Evening walks\\""],
-          "weighing": ["up to 2 things that weighed on them, 1 to 3 words each"],
-          "questions": ["2 short, open, kind questions (under 10 words each) grounded in what they said"]
+          "story": "a fuller look at the week in 3 to 6 sentences, to \\"you\\": what happened, how it changed over the days, what seemed to matter most, and any pattern worth noticing. Be specific and grounded in what they said",
+          "helped": ["up to 4 things that seemed to help, most important first, 1 to 3 words each, e.g. \\"Evening walks\\""],
+          "weighing": ["up to 4 things that weighed on them, most important first, 1 to 3 words each"],
+          "questions": ["2 or 3 short, open, kind questions (under 12 words each) grounded in what they said"]
         }
         Leave a list empty rather than guessing.
         """
@@ -148,23 +157,24 @@ struct WeekOverview: Codable, Equatable {
 struct GeneratedWeek {
     @Guide(description: "One sentence, at most 22 words, on what was going on and how it felt, starting with \"You\". Name the actual feelings; never say \"mixed feelings\".")
     var feeling: String
-    @Guide(description: "Up to two things that seemed to help, 1 to 3 words each, e.g. \"Evening walks\". Empty if none are clear.", .maximumCount(2))
+    @Guide(description: "A fuller look at the week in three to six sentences, to \"you\": what happened, how it changed over the days, what mattered most, any pattern worth noticing.")
+    var story: String
+    @Guide(description: "Up to four things that seemed to help, most important first, 1 to 3 words each, e.g. \"Evening walks\". Empty if none are clear.", .maximumCount(4))
     var helped: [String]
-    @Guide(description: "Up to two things that weighed on them, 1 to 3 words each. Empty if none.", .maximumCount(2))
+    @Guide(description: "Up to four things that weighed on them, most important first, 1 to 3 words each. Empty if none.", .maximumCount(4))
     var weighing: [String]
-    @Guide(description: "Two short, open, kind questions, under 10 words each, grounded in what they said.", .maximumCount(2))
+    @Guide(description: "Two or three short, open, kind questions, under 12 words each, grounded in what they said.", .maximumCount(3))
     var questions: [String]
 }
 #endif
 
-/// The overview card at the top of the home screen: a soft wash of the week's main mood, the gist in serif,
-/// what helped and what weighed as chips, and questions folded away until you want them.
+/// The overview card at the top of the home screen: the gist in serif and what helped or weighed as chips.
+/// Tapping it opens the week in detail.
 struct WeekOverviewCard: View {
     let overview: WeekOverview?
     let loading: Bool
-    var onQuestion: (String) -> Void
+    var onOpen: () -> Void
     var onRefresh: () -> Void
-    @State private var showQuestions = false
 
     var body: some View {
         Section {
@@ -183,26 +193,86 @@ struct WeekOverviewCard: View {
                     Text(WeekOverview.fit(overview.feeling))
                         .font(Theme.Fonts.reflection)
                         .fixedSize(horizontal: false, vertical: true)
-                    if !overview.helped.isEmpty { TopicGroup(title: "Helped", symbol: "plus", items: overview.helped) }
-                    if !overview.weighing.isEmpty { TopicGroup(title: "Weighed on you", symbol: "minus", items: overview.weighing) }
-                    if !overview.questions.isEmpty {
-                        Divider().padding(.top, 2)
-                        Button { withAnimation(.snappy) { showQuestions.toggle() } } label: {
-                            HStack {
-                                Text(overview.questions.count == 1 ? "A question to sit with" : "\(overview.questions.count) questions to sit with")
-                                    .font(.subheadline.weight(.medium))
-                                Spacer()
-                                Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
-                                    .rotationEffect(.degrees(showQuestions ? 180 : 0))
-                            }
-                            .foregroundStyle(Theme.accent)
-                            .contentShape(Rectangle())
+                    if !overview.helped.isEmpty { TopicGroup(title: "Helped", symbol: "plus", items: Array(overview.helped.prefix(2))) }
+                    if !overview.weighing.isEmpty { TopicGroup(title: "Weighed on you", symbol: "minus", items: Array(overview.weighing.prefix(2))) }
+                    HStack(spacing: 4) {
+                        Text("Your week in detail").font(.subheadline.weight(.medium))
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(Theme.accent)
+                    .padding(.top, 2)
+                } else if loading {
+                    Text("Looking back over your week…").font(Theme.Fonts.reflection).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+            .onTapGesture { if overview != nil { onOpen() } }
+            .accessibilityAddTraits(overview != nil ? .isButton : [])
+            .accessibilityHint(overview != nil ? "Opens your week in detail" : "")
+        }
+    }
+}
+
+/// The week in full: the longer read, everything that helped or weighed, questions to answer out loud,
+/// how the week felt, and the notes it came from.
+struct WeekDetailView: View {
+    var onQuestion: (String) -> Void
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+
+    private var start: Date { Date().addingTimeInterval(-7 * 86_400) }
+    private var weekNotes: [VoiceNote] { library.notes.filter { $0.recordedAt >= start }.sorted { $0.recordedAt > $1.recordedAt } }
+    private var mix: [FeelingShare] {
+        var totals: [String: Double] = [:]
+        for note in weekNotes { for part in note.insight?.mix ?? [] { totals[part.feeling.lowercased(), default: 0] += part.share } }
+        for checkIn in library.checkIns where checkIn.date >= start {
+            let words = checkIn.emotions ?? []
+            for word in words { totals[word.lowercased(), default: 0] += 1 / Double(words.count) }
+        }
+        let sum = totals.values.reduce(0, +)
+        guard sum > 0 else { return [] }
+        return totals.map { FeelingShare(feeling: $0.key, share: $0.value / sum) }
+            .sorted { $0.share != $1.share ? $0.share > $1.share : $0.feeling < $1.feeling }
+    }
+
+    var body: some View {
+        NavigationStack {
+            CardList {
+                Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Eyebrow("The last 7 days")
+                        if let overview = library.weekOverview {
+                            Text(overview.feeling).font(Theme.Fonts.title).fixedSize(horizontal: false, vertical: true)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint(showQuestions ? "Hides the questions" : "Shows questions you can answer out loud")
-                        if showQuestions {
+                        if !mix.isEmpty {
+                            FeelingStrip(mix: mix).padding(.top, 4)
+                            FeelingWords(mix: Array(mix.prefix(4)), showPercent: true).font(.subheadline.weight(.medium))
+                        }
+                    }
+                    .padding(.top, 12).padding(.bottom, 8).padding(.horizontal, 6)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
+                if let overview = library.weekOverview {
+                    Section {
+                        VStack(alignment: .leading, spacing: 14) {
+                            if let story = overview.story {
+                                Text(story).font(.system(size: 19, design: .serif)).fixedSize(horizontal: false, vertical: true)
+                            } else if library.overviewLoading {
+                                HStack(spacing: 10) { ProgressView(); Text("Writing a fuller look…").foregroundStyle(.secondary) }
+                            } else {
+                                Button("Write a fuller look at the week") { Task { await library.refreshWeekOverview(force: true) } }
+                            }
+                            if !overview.helped.isEmpty { TopicGroup(title: "Helped", symbol: "plus", items: overview.helped) }
+                            if !overview.weighing.isEmpty { TopicGroup(title: "Weighed on you", symbol: "minus", items: overview.weighing) }
+                        }
+                        .padding(.vertical, 8)
+                    } header: { SectionLabel("Afterword", ai: true) }
+                    if !overview.questions.isEmpty {
+                        Section {
                             ForEach(overview.questions, id: \.self) { question in
-                                Button { onQuestion(question) } label: {
+                                Button { dismiss(); onQuestion(question) } label: {
                                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                                         Text(question).font(Theme.Fonts.question)
                                             .foregroundStyle(.primary).multilineTextAlignment(.leading)
@@ -210,19 +280,36 @@ struct WeekOverviewCard: View {
                                         Image(systemName: "mic.fill").font(.caption).foregroundStyle(Theme.onFill)
                                             .padding(8).background(Theme.accentFill, in: Circle())
                                     }
+                                    .padding(.vertical, 4)
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityHint("Starts a voice note answering this question")
-                                .transition(.opacity.combined(with: .move(edge: .top)))
                             }
+                        } header: { SectionLabel("Questions to sit with") } footer: {
+                            Text("Tap one to answer it out loud.").foregroundStyle(.secondary)
                         }
                     }
-                } else if loading {
-                    Text("Looking back over your week…").font(Theme.Fonts.reflection).foregroundStyle(.secondary)
+                }
+                if !weekNotes.isEmpty {
+                    Section {
+                        ForEach(weekNotes) { note in NavigationLink(value: note.id) { NoteRow(note: note) } }
+                    } header: { SectionLabel("Notes this week") }
                 }
             }
-            .padding(.vertical, 10)
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(24)
+            .edgeFades()
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { Task { await library.refreshWeekOverview(force: true) } } label: { Image(systemName: "arrow.clockwise") }
+                        .disabled(library.overviewLoading).accessibilityLabel("Rewrite")
+                }
+                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.fontWeight(.semibold) }
+            }
         }
     }
 }

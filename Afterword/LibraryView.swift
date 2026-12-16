@@ -17,6 +17,8 @@ struct LibraryView: View {
     @State private var checkingIn = false
     @State private var editingCheckIn: CheckIn?
     @State private var showAIProblem = false
+    @State private var showWeek = false
+    @State private var showActivity = false
     @ObservedObject private var reminder = CheckInReminder.shared
 
     private var filtered: [VoiceNote] {
@@ -24,6 +26,7 @@ struct LibraryView: View {
             .sorted { $0.recordedAt > $1.recordedAt }
     }
     private var queued: Int { library.notes.filter { $0.status == .queued }.count }
+    private var busy: Bool { library.importing || library.processing || library.overviewLoading || !library.reflecting.isEmpty || !library.detailing.isEmpty }
 
     var body: some View {
         NavigationStack {
@@ -33,7 +36,7 @@ struct LibraryView: View {
                     Section { GreetingHeader(subtitle: headerLine) }
                     if library.weekOverview != nil || library.overviewLoading {
                         WeekOverviewCard(overview: library.weekOverview, loading: library.overviewLoading,
-                                         onQuestion: { recordingPrompt = $0; recording = true },
+                                         onOpen: { showWeek = true },
                                          onRefresh: { Task { await library.refreshWeekOverview(force: true) } })
                     }
                     checkInSection
@@ -78,12 +81,24 @@ struct LibraryView: View {
             } message: { Text("The audio, transcript and reflection are removed from Afterword.") }
             .modifier(AIProblemAlert(isPresented: $showAIProblem))
             .sheet(isPresented: $help) { HelpView() }
+            .sheet(isPresented: $showWeek) {
+                WeekDetailView { question in
+                    // Let the sheet finish closing before the recorder covers the screen.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { recordingPrompt = question; recording = true }
+                }
+            }
+            .task(id: library.message) {
+                // Notices clear themselves; nothing at the top of the list waits to be dismissed.
+                guard library.message != nil else { return }
+                try? await Task.sleep(for: .seconds(5))
+                if !Task.isCancelled { withAnimation { library.message = nil } }
+            }
             .sheet(isPresented: $showInsights) { InsightsView() }
             .sheet(isPresented: $showHistory) { HistoryView() }
             .sheet(isPresented: $showAI) { AISettingsView() }
             .sheet(isPresented: $showPeople) { PeopleView() }
             .fullScreenCover(isPresented: $recording, onDismiss: { recordingPrompt = nil }) { RecorderView(prompt: recordingPrompt) }
-            .task(id: "\(library.weekFingerprint)|\(library.processing)") { await library.refreshWeekOverview(); await library.nameNotesIfNeeded(); await library.compactAudioIfNeeded() }
+            .task(id: "\(library.weekFingerprint)|\(library.processing)") { await library.refreshWeekOverview(); await library.nameNotesIfNeeded(); await library.addDetailsIfNeeded(); await library.compactAudioIfNeeded() }
             .sheet(isPresented: $checkingIn) { CheckInView() }
             .sheet(item: $editingCheckIn) { CheckInView(editing: $0) }
             .onChange(of: reminder.recordRequested, initial: true) { _, requested in
@@ -115,6 +130,16 @@ struct LibraryView: View {
             .accessibilityLabel("More")
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
+            if busy || queued > 0 {
+                Button { showActivity = true } label: {
+                    if busy { ProgressView().controlSize(.small) }
+                    else { Image(systemName: "waveform.badge.magnifyingglass") }
+                }
+                .accessibilityLabel(busy ? "Working: show what's in progress" : "\(queued) waiting to be analyzed")
+                .popover(isPresented: $showActivity) {
+                    ActivityView().presentationCompactAdaptation(.popover)
+                }
+            }
             if library.aiProblem != nil {
                 Button { showAIProblem = true } label: {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
@@ -164,28 +189,8 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var statusSection: some View {
-        if library.importing || library.processing || queued > 0 || library.message != nil {
+        if library.message != nil {
             Section {
-                if library.importing || library.processing {
-                    HStack(spacing: 12) {
-                        ProgressView()
-                        Text(library.progress.isEmpty ? "Getting ready…" : library.progress)
-                            .font(.subheadline).lineLimit(2)
-                        Spacer(minLength: 0)
-                        if library.processing {
-                            Button(library.paused ? "Pausing…" : "Pause") { library.paused = true }
-                                .font(.subheadline).disabled(library.paused)
-                        }
-                    }
-                } else if queued > 0 {
-                    Button { Task { await library.processQueue() } } label: {
-                        HStack {
-                            Label("\(queued) waiting to be analyzed", systemImage: "waveform.badge.magnifyingglass")
-                            Spacer()
-                            Text("Analyze").fontWeight(.semibold)
-                        }
-                    }
-                }
                 if let message = library.message {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Image(systemName: "info.circle.fill").foregroundStyle(.tint)
@@ -483,3 +488,51 @@ private struct HelpRow: View {
     }
 }
 
+
+/// What Afterword is doing right now, behind the spinner in the top bar.
+struct ActivityView: View {
+    @EnvironmentObject private var library: LibraryStore
+    private var queued: Int { library.notes.filter { $0.status == .queued }.count }
+    private func title(_ id: UUID) -> String { library.notes.first { $0.id == id }?.title ?? "A note" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Eyebrow("In progress")
+            if library.importing || library.processing {
+                row(library.progress.isEmpty ? "Getting ready…" : library.progress, symbol: library.importing ? "square.and.arrow.down" : "waveform")
+            }
+            // While the queue runs, its own line above already names the note being reflected on.
+            if !library.processing {
+                ForEach(Array(library.reflecting), id: \.self) { id in row("Reflecting on \(title(id))", symbol: "sparkles") }
+            }
+            ForEach(Array(library.detailing), id: \.self) { id in row("Writing details for \(title(id))", symbol: "text.alignleft") }
+            if library.overviewLoading { row("Looking back over your week", symbol: "calendar") }
+            if queued > 0 {
+                row("\(queued) \(queued == 1 ? "note" : "notes") waiting to be analyzed", symbol: "tray", spinning: false)
+            }
+            if !(library.importing || library.processing || library.overviewLoading || !library.reflecting.isEmpty || !library.detailing.isEmpty || queued > 0) {
+                Text("All caught up.").foregroundStyle(.secondary)
+            }
+            HStack {
+                if library.processing {
+                    Button(library.paused ? "Pausing…" : "Pause") { library.paused = true }.disabled(library.paused)
+                } else if queued > 0, !library.importing {
+                    Button("Analyze now") { Task { await library.processQueue() } }.fontWeight(.semibold)
+                }
+            }
+            .font(.subheadline)
+        }
+        .padding(18)
+        .frame(width: 300, alignment: .leading)
+        .afterwordStyle()
+    }
+
+    private func row(_ text: String, symbol: String, spinning: Bool = true) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: symbol).foregroundStyle(Theme.ink3).frame(width: 18)
+            Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if spinning { ProgressView().controlSize(.mini) }
+        }
+    }
+}

@@ -16,6 +16,20 @@ struct CheckIn: Codable, Identifiable, Equatable {
     /// What they were doing and who they were with.
     var doing: [String]? = nil
     var with: [String]? = nil
+    /// How strongly they felt it: 1 a little, 2 quite, 3 very. Nil if they skipped it.
+    var intensity: Int? = nil
+
+    static let intensityWords = ["a little", "quite", "very"]
+    var intensityWord: String? { intensity.map { CheckIn.intensityWords[max(0, min(2, $0 - 1))] } }
+
+    /// Today's words, each in its own family's colour: "sad & calm" shows blue and green.
+    var coloredFeelingText: Text? {
+        guard let emotions, !emotions.isEmpty else { return feelingText.map { Text($0) } }
+        return emotions.enumerated().reduce(Text("")) { text, item in
+            let separator = item.offset == 0 ? "" : (item.offset == emotions.count - 1 ? " & " : ", ")
+            return text + Text(separator).foregroundColor(Theme.ink3) + Text(item.element.lowercased()).foregroundColor(FeelingColor.textColor(for: item.element))
+        }
+    }
 
     enum Measure: String, Codable, CaseIterable, Identifiable, CodingKeyRepresentable {
         case energy, sleep, stress, connection
@@ -92,7 +106,9 @@ struct CheckIn: Codable, Identifiable, Equatable {
         let ago = RelativeDateTimeFormatter().localizedString(for: date, relativeTo: now)
         var parts: [String] = []
         if let emotions, !emotions.isEmpty {
-            parts.append("feeling \(emotions.joined(separator: ", "))" + (area.map { " (\($0.title.lowercased()))" } ?? ""))
+            let families = Set(emotions.compactMap { FeelingColor.area(of: $0) })
+            parts.append("feeling " + (intensityWord.map { "\($0) " } ?? "") + emotions.joined(separator: ", ")
+                         + (families.count > 1 ? " (a mix)" : area.map { " (\($0.title.lowercased()))" } ?? ""))
         } else if mood != .unassigned { parts.append("feeling \(mood.rawValue)") }
         if let doing, !doing.isEmpty { parts.append("doing: \(doing.joined(separator: ", ").lowercased())") }
         if let with, !with.isEmpty { parts.append("with: \(with.joined(separator: ", ").lowercased())") }
@@ -378,7 +394,8 @@ struct CheckInView: View {
             .navigationDestination(for: Step.self) { step in
                 switch step {
                 case .words:
-                    EmotionPicker(area: checkIn.area ?? .lowPleasant, selection: Binding(get: { checkIn.emotions ?? [] }, set: { checkIn.emotions = $0 })) {
+                    EmotionPicker(area: checkIn.area ?? .lowPleasant, selection: Binding(get: { checkIn.emotions ?? [] }, set: { checkIn.emotions = $0 }),
+                                  intensity: $checkIn.intensity) {
                         path.append(.details)
                     }
                 case .details:
@@ -390,7 +407,9 @@ struct CheckInView: View {
     }
 
     private func complete() {
-        if let area = checkIn.area { checkIn.mood = area.mood(for: checkIn.emotions?.first) }
+        // The first word picked leads; its own family sets the mood used by charts and filters.
+        if let first = checkIn.emotions?.first, let area = FeelingColor.area(of: first) { checkIn.mood = area.mood(for: first) }
+        else if let area = checkIn.area { checkIn.mood = area.mood(for: checkIn.emotions?.first) }
         library.saveCheckIn(checkIn)
         saved = true
         dismiss()
@@ -408,6 +427,8 @@ struct FeelingGrid: View {
             Text("How are you feeling right now?")
                 .font(Theme.Fonts.title)
                 .padding(.top, 12)
+            Text("Start with the strongest feeling. You can add others next.")
+                .font(.subheadline).foregroundStyle(.secondary).padding(.top, 4)
             Spacer(minLength: 16)
             VStack(spacing: 10) {
                 Label("Higher energy", systemImage: "arrow.up").font(.footnote.weight(.medium)).foregroundStyle(.secondary)
@@ -461,40 +482,61 @@ struct TrailingIconLabel: LabelStyle {
     }
 }
 
-/// The words for one area as bubbles. Pick up to three.
+/// The words for the area you tapped, then a few from each other area, since feelings come mixed
+/// ("sad but calm"). Pick up to four, then, optionally, how strongly.
 struct EmotionPicker: View {
     let area: FeelingArea
     @Binding var selection: [String]
+    @Binding var intensity: Int?
     let next: () -> Void
+    static let limit = 4
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Which words fit best?").font(Theme.Fonts.title)
-                Text("Pick up to three.").font(.subheadline).foregroundStyle(.secondary)
-                WrapLayout(spacing: 8) {
-                    ForEach(area.words, id: \.self) { word in
-                        let on = selection.contains(word)
-                        Button {
-                            withAnimation(.snappy(duration: 0.15)) {
-                                if on { selection.removeAll { $0 == word } }
-                                else if selection.count < 3 { selection.append(word) }
+                Text("Pick up to \(Self.limit). Mixed is normal.").font(.subheadline).foregroundStyle(.secondary)
+                chips(area.words, family: area).padding(.top, 18)
+
+                Text("Anything else in there?").font(.system(size: 20, weight: .semibold, design: .serif))
+                    .padding(.top, 30)
+                ForEach(FeelingArea.allCases.filter { $0 != area }) { other in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Eyebrow(other.plainName)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(other.words.prefix(10), id: \.self) { word in chip(word, family: other) }
                             }
-                        } label: {
-                            Text(word.localizedCapitalized)
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(on ? Color.white : area.textColor)
-                                .padding(.horizontal, 16).frame(minHeight: 42)
-                                .background(on ? AnyShapeStyle(area.textColor) : AnyShapeStyle(area.color.opacity(0.13)), in: Capsule())
-                                .overlay(Capsule().strokeBorder(.white.opacity(on ? 0.25 : 0), lineWidth: 1))
-                                .fixedSize()
+                            .padding(.horizontal, Theme.Space.margin)
                         }
-                        .buttonStyle(.plain)
-                        .sensoryFeedback(.selection, trigger: on)
-                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .padding(.horizontal, -Theme.Space.margin)
                     }
+                    .padding(.top, 12)
                 }
-                .padding(.top, 18)
+
+                if !selection.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("How strongly?").font(.system(size: 20, weight: .semibold, design: .serif))
+                        HStack(spacing: 8) {
+                            ForEach(1...3, id: \.self) { level in
+                                let on = intensity == level
+                                Button { withAnimation(.snappy(duration: 0.15)) { intensity = on ? nil : level } } label: {
+                                    Text(CheckIn.intensityWords[level - 1].prefix(1).uppercased() + CheckIn.intensityWords[level - 1].dropFirst())
+                                        .font(.body.weight(.medium))
+                                        .frame(maxWidth: .infinity, minHeight: 42)
+                                        .foregroundStyle(on ? Theme.onFill : Theme.chipText)
+                                        .background(on ? Theme.accentFill : Theme.well, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .sensoryFeedback(.selection, trigger: on)
+                                .accessibilityAddTraits(on ? .isSelected : [])
+                            }
+                        }
+                    }
+                    .padding(.top, 30)
+                    .transition(.opacity)
+                }
+                Color.clear.frame(height: 80)
             }
             .padding(.horizontal, Theme.Space.margin).padding(.vertical, 12)
             .afterwordStyle()
@@ -503,12 +545,42 @@ struct EmotionPicker: View {
         .navigationTitle(area.plainName)
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom) {
-            Button("Next", action: next)
+            Button(nextTitle, action: next)
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(selection.isEmpty)
                 .padding(.horizontal, Theme.Space.margin).padding(.bottom, 8)
                 .background { BottomFade() }
         }
+    }
+
+    private var nextTitle: String {
+        selection.isEmpty ? "Next" : "Next: " + selection.map { $0.lowercased() }.joined(separator: ", ")
+    }
+
+    private func chips(_ words: [String], family: FeelingArea) -> some View {
+        WrapLayout(spacing: 8) { ForEach(words, id: \.self) { chip($0, family: family) } }
+    }
+
+    private func chip(_ word: String, family: FeelingArea) -> some View {
+        let on = selection.contains(word)
+        let full = !on && selection.count >= Self.limit
+        return Button {
+            withAnimation(.snappy(duration: 0.15)) {
+                if on { selection.removeAll { $0 == word } }
+                else if !full { selection.append(word) }
+            }
+        } label: {
+            Text(word.localizedCapitalized)
+                .font(.body.weight(.medium))
+                .foregroundStyle(on ? Color.white : family.textColor)
+                .padding(.horizontal, 16).frame(minHeight: 42)
+                .background(on ? AnyShapeStyle(family.textColor) : AnyShapeStyle(family.color.opacity(0.13)), in: Capsule())
+                .opacity(full ? 0.4 : 1)
+                .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: on)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -533,10 +605,10 @@ struct CheckInDetails: View {
         CardList(tint: area?.color) {
             Section {
                 VStack(spacing: 4) {
-                    Text("I\u{2019}m feeling").font(.system(size: 22, design: .serif)).italic().foregroundStyle(.secondary)
-                    Text((checkIn.feelingText ?? "…").lowercased())
+                    Text("I\u{2019}m feeling" + (checkIn.intensityWord.map { " \($0)" } ?? ""))
+                        .font(.system(size: 22, design: .serif)).italic().foregroundStyle(.secondary)
+                    (checkIn.coloredFeelingText ?? Text("…"))
                         .font(Theme.Fonts.display)
-                        .foregroundStyle(area?.textColor ?? Theme.ink)
                         .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
@@ -658,11 +730,12 @@ struct CheckInSummary: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                if let area = checkIn.area, let words = checkIn.feelingText {
+                if let area = checkIn.area, let words = checkIn.coloredFeelingText {
                     HStack(spacing: 8) {
                         Circle().fill(area.color).frame(width: 10, height: 10)
-                        Text(words.lowercased()).font(.subheadline.weight(.semibold)).foregroundStyle(area.textColor)
+                        (checkIn.intensityWord.map { Text($0 + " ").foregroundColor(Theme.ink3) } ?? Text("")) + words
                     }
+                    .font(.subheadline.weight(.semibold))
                 } else if checkIn.mood != .unassigned { MoodBadge(mood: checkIn.mood) } else { Text("Check-in").font(.subheadline.weight(.medium)) }
                 Spacer()
                 Text(showDate ? checkIn.date.formatted(.dateTime.weekday(.abbreviated).month().day().hour().minute())
