@@ -168,161 +168,215 @@ struct GeneratedWeek {
 }
 #endif
 
-/// The overview card at the top of the home screen: just the gist in serif.
-/// Tapping it opens the week in detail, with what helped and what weighed on you.
-struct WeekOverviewCard: View {
-    let overview: WeekOverview?
-    let loading: Bool
-    var onOpen: () -> Void
-    var onRefresh: () -> Void
+/// The top of Home: one card per week, swipe back through earlier weeks. Each card is the same
+/// summary History shows for that week; tapping it opens the week in detail.
+struct WeekCarousel: View {
+    @EnvironmentObject private var library: LibraryStore
+    var onOpen: (Period) -> Void
+    @State private var selection: String = ""
 
     var body: some View {
+        let weeks = library.recentWeeks
         Section {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    SectionLabel("This week", ai: true)
-                    Spacer()
-                    if loading { ProgressView().controlSize(.small) }
-                    else if overview != nil {
-                        Button(action: onRefresh) { Image(systemName: "arrow.clockwise").font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent) }
-                            .buttonStyle(.borderless).tint(Theme.accent)
-                            .accessibilityLabel("Refresh week overview")
-                    }
-                }
-                if let overview {
-                    Text(WeekOverview.fit(overview.feeling))
-                        .font(Theme.Fonts.reflection)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 4) {
-                        Text("Your week in detail").font(.subheadline.weight(.medium))
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(Theme.accent)
-                    .padding(.top, 2)
-                } else if loading {
-                    Text("Looking back over your week…").font(Theme.Fonts.reflection).foregroundStyle(.secondary)
+            TabView(selection: Binding(get: { selection.isEmpty ? (weeks.last?.id ?? "") : selection }, set: { selection = $0 })) {
+                ForEach(weeks) { week in
+                    WeekCard(period: week) { onOpen(week) }
+                        .tag(week.id)
+                        .padding(.bottom, weeks.count > 1 ? 26 : 0)
                 }
             }
-            .padding(.vertical, 10)
-            .contentShape(Rectangle())
-            .onTapGesture { if overview != nil { onOpen() } }
-            .accessibilityAddTraits(overview != nil ? .isButton : [])
-            .accessibilityHint(overview != nil ? "Opens your week in detail" : "")
+            .tabViewStyle(.page(indexDisplayMode: weeks.count > 1 ? .always : .never))
+            .indexViewStyle(.page(backgroundDisplayMode: .never))
+            .frame(height: weeks.count > 1 ? 222 : 196)
+            .listRowInsets(EdgeInsets())
+            .onAppear { UIPageControl.appearance().currentPageIndicatorTintColor = UIColor(Theme.accent); UIPageControl.appearance().pageIndicatorTintColor = UIColor(Theme.line) }
         }
     }
 }
 
-/// The week in full: the longer read, everything that helped or weighed, questions to answer out loud,
-/// how the week felt, and the notes it came from.
-struct WeekDetailView: View {
+/// One week on Home: its dates, the story in a sentence, and the way into the details.
+struct WeekCard: View {
+    let period: Period
+    var open: () -> Void
+    @EnvironmentObject private var library: LibraryStore
+
+    var body: some View {
+        let overview = library.periodOverviews[period.id]
+        let loading = library.periodsLoading.contains(period.id)
+        let found = library.entries(in: period)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                SectionLabel(period.isCurrent ? "This week" : "Week of \(period.title)", ai: true)
+                Spacer()
+                if loading && overview == nil { ProgressView().controlSize(.small) }
+            }
+            if let overview {
+                Text(WeekOverview.fit(overview.feeling))
+                    .font(Theme.Fonts.reflection)
+                    .lineLimit(4)
+                    .minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if loading {
+                Text("Looking back over this week…").font(Theme.Fonts.reflection).foregroundStyle(.secondary)
+            } else if found.notes.isEmpty && found.checkIns.isEmpty {
+                Text("Nothing yet this week. Record a thought or check in.").font(Theme.Fonts.reflection).foregroundStyle(.secondary)
+            } else {
+                Text("Afterword AI will look back once this week's notes are analysed.").font(.body).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            if overview != nil {
+                HStack(spacing: 4) {
+                    Text(period.isCurrent ? "Your week in detail" : "That week in detail").font(.subheadline.weight(.medium))
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(Theme.accent)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .padding(.horizontal, 1)
+        .contentShape(Rectangle())
+        .onTapGesture { if overview != nil { open() } }
+        .accessibilityAddTraits(overview != nil ? .isButton : [])
+        .task(id: period.id) { if !library.processing { await library.refreshOverview(for: period) } }
+    }
+}
+
+/// A week or month in full: how it felt, Afterword AI's longer read, what helped or weighed,
+/// questions to answer out loud, and everything recorded, day by day.
+struct PeriodDetailView: View {
+    let period: Period
     var onQuestion: (String) -> Void
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
-
-    private var start: Date { Date().addingTimeInterval(-7 * 86_400) }
-    private var weekNotes: [VoiceNote] { library.notes.filter { $0.recordedAt >= start }.sorted { $0.recordedAt > $1.recordedAt } }
-    private var mix: [FeelingShare] {
-        var totals: [String: Double] = [:]
-        for note in weekNotes { for part in note.insight?.mix ?? [] { totals[part.feeling.lowercased(), default: 0] += part.share } }
-        for checkIn in library.checkIns where checkIn.date >= start {
-            let words = checkIn.emotions ?? []
-            for word in words { totals[word.lowercased(), default: 0] += 1 / Double(words.count) }
-        }
-        let sum = totals.values.reduce(0, +)
-        guard sum > 0 else { return [] }
-        return totals.map { FeelingShare(feeling: $0.key, share: $0.value / sum) }
-            .sorted { $0.share != $1.share ? $0.share > $1.share : $0.feeling < $1.feeling }
-    }
+    @State private var editing: CheckIn?
+    var embedded = false
 
     var body: some View {
-        NavigationStack {
-            CardList {
+        if embedded { content } else { NavigationStack { content.navigationDestination(for: UUID.self) { NoteDetailView(id: $0) } } }
+    }
+
+    private var content: some View {
+        let found = library.entries(in: period)
+        let mix = library.feelingMix(in: period)
+        let overview = library.periodOverviews[period.id]
+        let loading = library.periodsLoading.contains(period.id)
+        let calendar = Calendar.current
+        let days = Set(found.notes.map { calendar.startOfDay(for: $0.recordedAt) } + found.checkIns.map { calendar.startOfDay(for: $0.date) })
+        return CardList {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    Eyebrow(period.isCurrent ? (period.scope == .week ? "This week" : "This month") : (period.scope == .week ? "Week" : "Month"))
+                    Text(period.title).font(Theme.Fonts.display)
+                    Text(PeriodDetailView.counts(found)).font(.subheadline).foregroundStyle(.secondary)
+                    if !mix.isEmpty {
+                        FeelingStrip(mix: mix).padding(.top, 6)
+                        FeelingWords(mix: mix, showPercent: true).font(.subheadline.weight(.medium))
+                    }
+                }
+                .padding(.top, 12).padding(.bottom, 8).padding(.horizontal, 6)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+            }
+            Section {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let overview {
+                        Text(overview.feeling).font(Theme.Fonts.reflection).fixedSize(horizontal: false, vertical: true)
+                        if let story = overview.story {
+                            Text(story).font(.system(size: 18, design: .serif)).foregroundStyle(Theme.ink2)
+                                .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if !overview.helped.isEmpty { TopicGroup(title: "Helped", kind: .helped, items: overview.helped) }
+                        if !overview.weighing.isEmpty { TopicGroup(title: "Weighed on you", kind: .weighed, items: overview.weighing) }
+                    } else if loading {
+                        HStack(spacing: 10) { ProgressView(); Text("Looking back…").foregroundStyle(.secondary) }
+                    } else if found.notes.isEmpty && found.checkIns.isEmpty {
+                        Text("Nothing recorded then.").foregroundStyle(.secondary)
+                    } else {
+                        Button("Look back over this \(period.scope.rawValue)") { Task { await library.refreshOverview(for: period, force: true) } }
+                    }
+                    if overview != nil {
+                        HStack {
+                            Text("Written by Afterword AI.").font(.footnote).foregroundStyle(.secondary)
+                            Spacer()
+                            Button { Task { await library.refreshOverview(for: period, force: true) } } label: {
+                                Label("Rewrite", systemImage: "arrow.clockwise").font(.subheadline.weight(.medium))
+                            }
+                            .buttonStyle(.borderless).tint(Theme.accent)
+                            .disabled(loading)
+                        }
+                    }
+                }
+                .padding(.vertical, 8)
+            } header: { SectionLabel("Afterword AI", ai: true) }
+            if let questions = overview?.questions, !questions.isEmpty {
                 Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Eyebrow("The last 7 days")
-                        if let overview = library.weekOverview {
-                            Text(overview.feeling).font(Theme.Fonts.title).fixedSize(horizontal: false, vertical: true)
-                        }
-                        if !mix.isEmpty {
-                            FeelingStrip(mix: mix).padding(.top, 4)
-                            FeelingWords(mix: Array(mix.prefix(4)), showPercent: true).font(.subheadline.weight(.medium))
-                        }
-                    }
-                    .padding(.top, 12).padding(.bottom, 8).padding(.horizontal, 6)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                }
-                if let overview = library.weekOverview {
-                    Section {
-                        VStack(alignment: .leading, spacing: 14) {
-                            if let story = overview.story {
-                                Text(story).font(.system(size: 19, design: .serif)).fixedSize(horizontal: false, vertical: true)
-                            } else if library.overviewLoading {
-                                HStack(spacing: 10) { ProgressView(); Text("Writing a fuller look…").foregroundStyle(.secondary) }
-                            } else {
-                                Button("Write a fuller look at the week") { Task { await library.refreshWeekOverview(force: true) } }
+                    ForEach(questions, id: \.self) { question in
+                        Button { dismiss(); onQuestion(question) } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Text(question).font(Theme.Fonts.question).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                                Spacer(minLength: 4)
+                                Image(systemName: "mic").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
                             }
-                            if !overview.helped.isEmpty { TopicGroup(title: "Helped", symbol: "plus", items: overview.helped) }
-                            if !overview.weighing.isEmpty { TopicGroup(title: "Weighed on you", symbol: "minus", items: overview.weighing) }
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
                         }
-                        .padding(.vertical, 8)
-                    } header: { SectionLabel("Afterword", ai: true) }
-                    if !overview.questions.isEmpty {
-                        Section {
-                            ForEach(overview.questions, id: \.self) { question in
-                                Button { dismiss(); onQuestion(question) } label: {
-                                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                        Text(question).font(Theme.Fonts.question)
-                                            .foregroundStyle(.primary).multilineTextAlignment(.leading)
-                                        Spacer(minLength: 4)
-                                        Image(systemName: "mic.fill").font(.caption).foregroundStyle(Theme.onFill)
-                                            .padding(8).background(Theme.accentFill, in: Circle())
-                                    }
-                                    .padding(.vertical, 4)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityHint("Starts a voice note answering this question")
-                            }
-                        } header: { SectionLabel("Questions to sit with") } footer: {
-                            Text("Tap one to answer it out loud.").foregroundStyle(.secondary)
-                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Starts a voice note answering this question")
                     }
-                }
-                if !weekNotes.isEmpty {
-                    Section {
-                        ForEach(weekNotes) { note in NavigationLink(value: note.id) { NoteRow(note: note) } }
-                    } header: { SectionLabel("Notes this week") }
+                } header: { SectionLabel("Questions to sit with") } footer: {
+                    Text("Tap one to answer it out loud.").foregroundStyle(.secondary)
                 }
             }
-            .listStyle(.insetGrouped)
-            .listSectionSpacing(24)
-            .edgeFades()
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { Task { await library.refreshWeekOverview(force: true) } } label: { Image(systemName: "arrow.clockwise") }
-                        .disabled(library.overviewLoading).accessibilityLabel("Rewrite")
-                }
-                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.fontWeight(.semibold) }
+            ForEach(days.sorted(by: >), id: \.self) { day in
+                Section {
+                    ForEach(found.checkIns.filter { calendar.isDate($0.date, inSameDayAs: day) }.reversed()) { checkIn in
+                        Button { editing = checkIn } label: { CheckInSummary(checkIn: checkIn, showDate: false) }.buttonStyle(.plain)
+                    }
+                    ForEach(found.notes.filter { calendar.isDate($0.recordedAt, inSameDayAs: day) }.reversed()) { note in
+                        NavigationLink(value: note.id) { NoteRow(note: note) }
+                    }
+                } header: { SectionLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day())) }
             }
         }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(24)
+        .edgeFades()
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !embedded { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.fontWeight(.semibold) } }
+        }
+        .sheet(item: $editing) { CheckInView(editing: $0) }
+        .task(id: period.id) { await library.refreshOverview(for: period) }
+    }
+
+    static func counts(_ found: (notes: [VoiceNote], checkIns: [CheckIn])) -> String {
+        var parts: [String] = []
+        if !found.notes.isEmpty { parts.append("\(found.notes.count) \(found.notes.count == 1 ? "voice note" : "voice notes")") }
+        if !found.checkIns.isEmpty { parts.append("\(found.checkIns.count) \(found.checkIns.count == 1 ? "check-in" : "check-ins")") }
+        return parts.isEmpty ? "Nothing recorded" : parts.joined(separator: " · ")
     }
 }
 
-/// What helped, or what weighed on you: a small label and neutral chips. Topics aren't feelings, so no mood colours.
+/// What helped (green) or what weighed on you (warm red): colour-coded chips, no symbols to mistake for buttons.
 struct TopicGroup: View {
+    enum Kind { case helped, weighed }
     let title: String
-    let symbol: String
+    let kind: Kind
     let items: [String]
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Eyebrow(title)
             WrapLayout(spacing: 8) {
                 ForEach(items, id: \.self) { text in
-                    NeutralChip(text: text.prefix(1).uppercased() + text.dropFirst(), symbol: symbol).fixedSize()
+                    Text(text.prefix(1).uppercased() + text.dropFirst())
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(kind == .helped ? Theme.Palette.sageText : Theme.Palette.brickText)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background((kind == .helped ? Theme.Palette.sage : Theme.Palette.brick).opacity(0.14), in: Capsule())
+                        .fixedSize()
                 }
             }
         }

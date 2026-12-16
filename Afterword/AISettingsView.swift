@@ -36,16 +36,16 @@ struct AISettingsView: View {
                 }
                 Section {
                     Toggle(isOn: $library.hearVoice) {
-                        Label("Let the AI hear my voice", systemImage: "waveform")
+                        Label("Let Afterword AI hear my voice", systemImage: "waveform")
                     }
                     DisclosureGroup("How this works") {
-                        Text("Each recording is sent, made small, with its transcript, so the AI can hear your tone: sighs, laughter, a tired or tense voice. It goes to Google's Gemini through Afterword's server for that one reflection and isn't kept. Off means only the words leave your iPhone.")
+                        Text("Each recording is sent, made small, with its transcript, so Afterword AI can hear your tone: sighs, laughter, a tired or tense voice. It goes to Google's Gemini through Afterword's server for that one reflection and isn't kept. Off means only the words leave your iPhone.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     .tint(Theme.ink3)
                 } header: { SectionLabel("Your voice") }
                 Section {
-                    LabeledContent { Text(library.hearVoice && AfterwordAI.isConfigured ? "Afterword AI" : Companion.engineName) }
+                    LabeledContent { Text(library.hearVoice && AfterwordAI.isConfigured ? "Afterword AI, online" : Companion.appleAvailable ? "Afterword AI, on this iPhone" : Companion.engineName) }
                         label: { Label("Reflections by", systemImage: "sparkles") }
                 } footer: {
                     Text(library.hearVoice ? "Your transcripts and recordings are sent to Afterword AI to write reflections."

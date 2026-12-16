@@ -172,6 +172,7 @@ struct TranscriptView: View {
             .accessibilityHidden(true)
             Text(player.currentTime > 0 ? player.currentTime.clock + " / " + note.duration.clock : note.duration.clock)
                 .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            SpeedButton(player: player)
         }
         .padding(.horizontal, Theme.Space.margin)
         .padding(.top, 12).padding(.bottom, 8)
@@ -180,26 +181,48 @@ struct TranscriptView: View {
     }
 
     private func editor(_ note: VoiceNote) -> some View {
+        TranscriptEditor(id: id, initial: note.transcript)
+    }
+}
+
+/// Type or fix what was said. Saving analyses the note again.
+struct TranscriptEditor: View {
+    let id: UUID
+    let initial: String
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
         NavigationStack {
             TextEditor(text: $draft)
                 .font(.body)
+                .focused($focused)
                 .padding(.horizontal, 14)
                 .scrollContentBackground(.hidden)
                 .background(Theme.canvas)
-                .navigationTitle("Edit transcript")
+                .navigationTitle(initial.isEmpty ? "Type what you said" : "Edit transcript")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { editing = false } }
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") { library.setTranscript(id, draft); editing = false }.fontWeight(.semibold)
-                            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines) == note.transcript)
+                        Button("Save") {
+                            library.setTranscript(id, draft); dismiss()
+                            Task { await library.processQueue() }
+                        }
+                        .fontWeight(.semibold)
+                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                  || draft.trimmingCharacters(in: .whitespacesAndNewlines) == initial)
                     }
                 }
                 .safeAreaInset(edge: .bottom) {
-                    Text("Saving a new transcript analyses the note again and replaces its reflection. Timings are lost.")
+                    Text(initial.isEmpty ? "Afterword AI reflects on it once you save."
+                                         : "Saving a new transcript analyses the note again and replaces its reflection. Timings are lost.")
                         .font(.footnote).foregroundStyle(.secondary).padding()
                 }
         }
         .tint(Theme.accent)
+        .onAppear { draft = initial; if initial.isEmpty { focused = true } }
     }
 }

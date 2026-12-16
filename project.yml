@@ -48,6 +48,8 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSSpeechRecognitionUsageDescription: Afterword transcribes imported recordings on your device so you can search your thoughts.
         NSMicrophoneUsageDescription: Afterword records voice notes on your iPhone so you can transcribe and reflect on them.
+        NSHealthUpdateUsageDescription: Afterword saves your check-ins to Apple Health as State of Mind, when you turn that on in Settings.
+        NSHealthShareUsageDescription: Afterword only saves check-ins to Apple Health; it doesn't read your health data.
         # Keep recording when the screen locks.
         UIBackgroundModes: [audio]
         UIApplicationSceneManifest:
@@ -65,6 +67,8 @@ targets:
       path: Config/App.entitlements
       properties:
         com.apple.security.application-groups: [$(AFTERWORD_APP_GROUP)]
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
     dependencies:
       - target: AfterwordShare
   AfterwordShare:

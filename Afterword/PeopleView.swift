@@ -80,7 +80,7 @@ struct PeopleView: View {
                             NavigationLink(value: person.id) { PersonRow(person: person) }
                         }
                     } footer: {
-                        Text("Found by the AI in your notes.").foregroundStyle(.secondary)
+                        Text("Afterword AI noticed these people in your notes.").foregroundStyle(.secondary)
                     }
                 }
             }

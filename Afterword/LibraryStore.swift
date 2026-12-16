@@ -25,33 +25,46 @@ final class LibraryStore: ObservableObject {
     /// The cloud model to use; `.none` reads Settings. Tests inject one along with a mock session.
     var companionCloud: CloudAI.Configuration?? = .none
     var companionSession: URLSession = .shared
-    /// The AI's look back over the last 7 days, cached in week.json and rewritten when the week changes.
-    @Published private(set) var weekOverview: WeekOverview?
-    @Published private(set) var overviewLoading = false
+    /// The calendar week holding today. Every week summary, on Home and in History, is keyed to calendar weeks,
+    /// so the same week always has one story.
+    var currentWeek: Period { Period.all(.week, from: Date()).last ?? Period(scope: .week, start: Date(), end: Date()) }
+    /// Afterword AI's look back over this week (the same one History shows).
+    var weekOverview: WeekOverview? { periodOverviews[currentWeek.id] }
+    var overviewLoading: Bool { !periodsLoading.isEmpty }
 
     var weekFingerprint: String {
-        let window = WeekOverview.window(notes: notes, checkIns: checkIns)
-        return WeekOverview.fingerprint(notes: window.notes, checkIns: window.checkIns)
+        let found = entries(in: currentWeek)
+        return WeekOverview.fingerprint(notes: found.notes.filter { !$0.transcript.isEmpty }, checkIns: found.checkIns)
     }
 
-    /// Rewrites the week overview if the week's notes or check-ins changed or it's over 12 hours old.
+    /// Rewrites this week's overview if its notes or check-ins changed or it's over 12 hours old.
     /// Waits while notes are being analysed, so it's written once with their reflections.
     func refreshWeekOverview(force: Bool = false) async {
-        guard !processing, !overviewLoading, deepReflectionAvailable else { return }
-        let window = WeekOverview.window(notes: notes, checkIns: checkIns)
-        guard !window.notes.isEmpty || !window.checkIns.isEmpty else { weekOverview = nil; return }
-        let fingerprint = WeekOverview.fingerprint(notes: window.notes, checkIns: window.checkIns)
-        guard force || WeekOverview.needsRefresh(weekOverview, fingerprint: fingerprint) else { return }
-        overviewLoading = true
-        defer { overviewLoading = false }
-        guard var overview = await WeekOverview.generate(notes: window.notes, checkIns: window.checkIns,
-                                                         memories: MemoryBook.promptLines(memories), cloud: companionCloud,
-                                                         session: companionSession) else { return }
-        overview.fingerprint = fingerprint
-        weekOverview = overview
-        if canSave {
-            try? JSONEncoder().encode(overview).write(to: root.appendingPathComponent("week.json"), options: [.atomic, .completeFileProtection])
+        guard !processing else { return }
+        await refreshOverview(for: currentWeek, force: force)
+    }
+
+    /// Weeks worth showing on Home, oldest first, ending with this week: ones with something recorded.
+    var recentWeeks: [Period] {
+        let earliest = (notes.map(\.recordedAt) + checkIns.map(\.date)).min() ?? Date()
+        let weeks = Period.all(.week, from: earliest, limit: 26)
+        return weeks.filter { period in period.isCurrent || notes.contains { period.contains($0.recordedAt) } || checkIns.contains { period.contains($0.date) } }
+    }
+
+    /// Feelings in a period from notes' reflections and check-ins' words, added up, biggest first.
+    func feelingMix(in period: Period) -> [FeelingShare] {
+        var totals: [String: Double] = [:]
+        for note in notes where period.contains(note.recordedAt) {
+            for part in note.insight?.mix ?? [] { totals[part.feeling.lowercased(), default: 0] += part.share }
         }
+        for checkIn in checkIns where period.contains(checkIn.date) {
+            let words = checkIn.emotions ?? []
+            for word in words { totals[word.lowercased(), default: 0] += 1 / Double(words.count) }
+        }
+        let sum = totals.values.reduce(0, +)
+        guard sum > 0 else { return [] }
+        return totals.map { FeelingShare(feeling: $0.key, share: $0.value / sum) }
+            .sorted { $0.share != $1.share ? $0.share > $1.share : $0.feeling < $1.feeling }
     }
 
     // MARK: Looking back over a week or month
@@ -108,6 +121,15 @@ final class LibraryStore: ObservableObject {
             if FileManager.default.fileExists(atPath: index.path) {
                 notes = try JSONDecoder().decode([VoiceNote].self, from: Data(contentsOf: index))
                 for i in notes.indices where notes[i].status == .processing { notes[i].status = .queued }
+                // Older builds called an empty or tiny recording a failure; it's just a quiet note.
+                for i in notes.indices where notes[i].status == .failed
+                    && (notes[i].isTooShortToHear || notes[i].error?.hasPrefix("No speech") == true) {
+                    notes[i].status = .ready; notes[i].error = nil
+                }
+            }
+            let trashFile = self.root.appendingPathComponent("trash.json")
+            if let data = try? Data(contentsOf: trashFile), let stored = try? JSONDecoder().decode([VoiceNote].self, from: data) {
+                trash = stored
             }
             let memoryFile = self.root.appendingPathComponent("memories.json")
             if let data = try? Data(contentsOf: memoryFile), let stored = try? JSONDecoder().decode(StoredMemories.self, from: data) {
@@ -120,9 +142,6 @@ final class LibraryStore: ObservableObject {
             if let data = try? Data(contentsOf: self.root.appendingPathComponent("periods.json")),
                let stored = try? JSONDecoder().decode([String: WeekOverview].self, from: data) {
                 periodOverviews = stored
-            }
-            if let data = try? Data(contentsOf: self.root.appendingPathComponent("week.json")) {
-                weekOverview = try? JSONDecoder().decode(WeekOverview.self, from: data)
             }
             if let data = try? Data(contentsOf: self.root.appendingPathComponent("checkins.json")),
                let stored = try? JSONDecoder().decode([CheckIn].self, from: data) {
@@ -148,8 +167,13 @@ final class LibraryStore: ObservableObject {
         if let i = checkIns.firstIndex(where: { $0.id == checkIn.id }) { checkIns[i] = checkIn } else { checkIns.append(checkIn) }
         checkIns.sort { $0.date < $1.date }
         saveCheckIns()
+        let saved = checkIn
+        Task { await HealthSync.shared.save(saved) }
     }
-    func deleteCheckIn(_ id: UUID) { checkIns.removeAll { $0.id == id }; saveCheckIns() }
+    func deleteCheckIn(_ id: UUID) {
+        checkIns.removeAll { $0.id == id }; saveCheckIns()
+        Task { await HealthSync.shared.remove(id) }
+    }
     private func saveCheckIns() {
         do {
             try JSONEncoder().encode(checkIns).write(to: root.appendingPathComponent("checkins.json"), options: [.atomic, .completeFileProtection])
@@ -163,6 +187,14 @@ final class LibraryStore: ObservableObject {
         guard canSave else { return }
         try? JSONEncoder().encode(StoredMemories(learning: learningEnabled, items: memories))
             .write(to: root.appendingPathComponent("memories.json"), options: [.atomic, .completeFileProtection])
+    }
+    /// Adds memories from a backup that aren't here yet.
+    func restoreMemories(from file: URL) {
+        guard let data = try? Data(contentsOf: file), let stored = try? JSONDecoder().decode(StoredMemories.self, from: data) else { return }
+        let ids = Set(memories.map(\.id))
+        let new = stored.items.filter { !ids.contains($0.id) }
+        guard !new.isEmpty else { return }
+        memories += new; saveMemories()
     }
     func addMemory(_ text: String) {
         let text = MemoryBook.clean(text)
@@ -422,6 +454,8 @@ final class LibraryStore: ObservableObject {
             for (url, result) in zip(batch, results) {
                 guard case .success(let imported) = result else { failures += 1; continue }
                 if notes.contains(where: { $0.digest == imported.digest }) { duplicates += 1; indexed.insert(url); continue }
+                // Importing a recording that's in Recently deleted brings that note back, reflections and all.
+                if let deleted = trash.first(where: { $0.digest == imported.digest }) { restore(deleted.id); indexed.insert(url); continue }
                 var note = VoiceNote(title: VoiceNote.title(forImported: url),
                                      filename: imported.filename, digest: imported.digest,
                                      recordedAt: imported.date, duration: imported.duration)
@@ -586,8 +620,12 @@ final class LibraryStore: ObservableObject {
                     progress = "Analysing \(notes[index].title)"
                 }
                 let text = notes[index].transcript
+                // Nothing said (a pocket tap, a second of silence): not a failure, just a quiet note.
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    throw NSError(domain: "Afterword", code: 2, userInfo: [NSLocalizedDescriptionKey: "No speech was recognized. Paste a transcript or retry."])
+                    notes[index].status = .ready
+                    try? FileManager.default.removeItem(at: temporary)
+                    guard save() else { paused = true; return }
+                    continue
                 }
                 if notes[index].topics.isEmpty { notes[index].topics = TextAnalysis.topics(text) }
                 notes[index].sentiment = TextAnalysis.sentiment(text)
@@ -601,7 +639,10 @@ final class LibraryStore: ObservableObject {
                 await generateInsight(for: id)
                 reflecting.remove(id)
             } catch is CancellationError { notes[index].status = .queued }
-            catch { notes[index].status = .failed; notes[index].error = error.localizedDescription }
+            catch {
+                if notes[index].isTooShortToHear { notes[index].status = .ready; notes[index].segments = [] }
+                else { notes[index].status = .failed; notes[index].error = error.localizedDescription }
+            }
             try? FileManager.default.removeItem(at: temporary)
             guard save() else { paused = true; return }
         }
@@ -683,15 +724,46 @@ final class LibraryStore: ObservableObject {
         guard let i = notes.firstIndex(where: { $0.id == note.id }), notes[i].status != .processing else { return }
         notes[i] = note; save()
     }
+    // MARK: Recently deleted
+
+    /// Deleted notes, kept with their audio for 30 days so a delete can be undone.
+    @Published private(set) var trash: [VoiceNote] = []
+    static let keepDeletedFor: TimeInterval = 30 * 86_400
+
+    /// Moves a note to Recently deleted. What Afterword AI learned from it is forgotten now.
     func delete(_ id: UUID) {
-        guard canSave, !processing, let note = notes.first(where: { $0.id == id }) else { return }
-        let previous = notes
+        guard canSave, !processing, var note = notes.first(where: { $0.id == id }) else { return }
+        note.deletedAt = Date()
         notes.removeAll { $0.id == id }
-        do {
-            try JSONEncoder().encode(notes).write(to: root.appendingPathComponent("library.json"), options: .atomic)
-            try FileManager.default.removeItem(at: audioURL(note))
-            // Deleting a note also forgets what the companion learned from it.
-            if memories.contains(where: { $0.sourceNote == id }) { memories.removeAll { $0.sourceNote == id }; saveMemories() }
-        } catch { notes = previous; save(); message = error.localizedDescription }
+        trash.insert(note, at: 0)
+        guard save(), saveTrash() else { notes.append(note); trash.removeAll { $0.id == id }; return }
+        if memories.contains(where: { $0.sourceNote == id }) { memories.removeAll { $0.sourceNote == id }; saveMemories() }
+    }
+
+    func restore(_ id: UUID) {
+        guard var note = trash.first(where: { $0.id == id }) else { return }
+        note.deletedAt = nil
+        trash.removeAll { $0.id == id }
+        notes.append(note)
+        notes.sort { $0.recordedAt > $1.recordedAt }
+        save(); saveTrash()
+    }
+
+    /// Deletes notes and their audio for good: the given ones, or every one past 30 days.
+    func purge(_ ids: Set<UUID>? = nil, now: Date = Date()) {
+        let gone = trash.filter { note in
+            ids.map { $0.contains(note.id) } ?? (now.timeIntervalSince(note.deletedAt ?? now) > Self.keepDeletedFor)
+        }
+        guard !gone.isEmpty else { return }
+        for note in gone { try? FileManager.default.removeItem(at: audioURL(note)) }
+        let removed = Set(gone.map(\.id))
+        trash.removeAll { removed.contains($0.id) }
+        saveTrash()
+    }
+
+    @discardableResult private func saveTrash() -> Bool {
+        guard canSave else { return false }
+        do { try JSONEncoder().encode(trash).write(to: root.appendingPathComponent("trash.json"), options: [.atomic, .completeFileProtection]); return true }
+        catch { message = "Could not save: \(error.localizedDescription)"; return false }
     }
 }

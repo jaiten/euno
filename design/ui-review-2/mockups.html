@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Afterword: ideas, mocked up</title>
+<style>
+  :root {
+    --canvas:#FFFFFF; --card:#F6F4F1; --well:#EDEAE6; --line:#E4E0DB;
+    --ink:#2A1F1C; --ink2:#6B5F57; --ink3:#857870;
+    --accent:#8E1B2A; --fill:#7A1220; --cream:#F7E6C4; --ember:#B24A23;
+    --gold:#D9A03A; --sage:#5E9C8C; --dusk:#5F7FAA; --brick:#B4483A;
+    --goldT:#8E6414; --sageT:#3F7668; --duskT:#4A6690; --brickT:#9A3A2E;
+    --serif: "New York", "Iowan Old Style", "Charter", Georgia, serif;
+    --sans: -apple-system, "SF Pro Text", system-ui, sans-serif;
+  }
+  * { box-sizing:border-box; margin:0; padding:0 }
+  body { background:#EFECE8; color:var(--ink); font-family:var(--sans); padding:40px 24px 80px }
+  header.page { max-width:1180px; margin:0 auto 36px }
+  header.page h1 { font-family:var(--serif); font-size:40px; font-weight:600; letter-spacing:-.01em }
+  header.page p { color:var(--ink2); font-size:17px; max-width:720px; margin-top:10px; line-height:1.5 }
+  .grid { max-width:1180px; margin:0 auto; display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:40px 28px }
+  figure { display:flex; flex-direction:column; align-items:center; gap:14px }
+  figcaption { width:330px }
+  figcaption .num { font-size:12px; font-weight:700; letter-spacing:.12em; color:var(--ember); text-transform:uppercase }
+  figcaption h2 { font-family:var(--serif); font-size:22px; font-weight:600; margin:4px 0 6px }
+  figcaption p { color:var(--ink2); font-size:14.5px; line-height:1.45 }
+  figcaption .where { color:var(--ink3); font-size:12.5px; margin-top:6px }
+  button.replay { margin-top:10px; font:600 13px var(--sans); color:var(--accent); background:rgba(142,27,42,.08); border:0; border-radius:99px; padding:7px 14px; cursor:pointer }
+
+  .phone { width:330px; height:680px; border-radius:48px; background:var(--canvas); position:relative; overflow:hidden;
+           box-shadow:0 0 0 10px #1c1716, 0 30px 60px rgba(42,31,28,.25) }
+  .status { height:44px; display:flex; justify-content:space-between; align-items:center; padding:0 28px; font:600 14px var(--sans) }
+  .screen { padding:6px 18px; }
+  .eyebrow { font:700 11px var(--sans); letter-spacing:.12em; text-transform:uppercase; color:var(--ink3) }
+  .eyebrow.ai { color:var(--ember) }
+  .card { background:var(--card); border-radius:22px; padding:16px }
+  .serif { font-family:var(--serif) }
+  .row { display:flex; gap:12px; padding:12px 0; border-bottom:1px solid var(--line) }
+  .row:last-child { border-bottom:0 }
+  .bar { width:6px; border-radius:4px; background:var(--line); overflow:hidden; display:flex; flex-direction:column; flex:none }
+  .row .t { font-family:var(--serif); font-size:16px; font-weight:600 }
+  .row .s { font-size:13px; color:var(--ink2); margin-top:3px; line-height:1.35 }
+  .row .m { font-size:11.5px; color:var(--ink3); margin-top:5px; font-weight:500 }
+  .toolbar { display:flex; justify-content:space-between; align-items:center; padding:4px 2px 10px }
+  .icon { width:34px; height:34px; border-radius:50%; background:var(--card); display:grid; place-items:center; color:var(--accent); font-weight:700 }
+  .mic { position:absolute; bottom:28px; left:50%; transform:translateX(-50%); width:66px; height:66px; border-radius:50%; background:var(--fill); display:grid; place-items:center }
+  .mic:before { content:""; width:16px; height:24px; border-radius:9px; background:var(--cream) }
+
+  /* 1. ink settles */
+  .rec { position:absolute; inset:0; background:var(--canvas); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:24px; z-index:3 }
+  .wave { display:flex; gap:4px; align-items:center; height:80px }
+  .wave i { width:5px; border-radius:3px; background:var(--accent); height:20px; animation:wob 0.9s ease-in-out infinite alternate }
+  @keyframes wob { to { height:70px } }
+  .p1.play .rec { animation:recOut 1.4s 1.4s forwards }
+  .p1.play .wave i { animation:wob .9s ease-in-out infinite alternate, collapse .5s 1.2s forwards }
+  @keyframes collapse { to { height:3px; width:3px } }
+  @keyframes recOut { 0% { opacity:1 } 60% { opacity:1; transform:translateY(0) scale(1) } 100% { opacity:0; transform:translateY(120px) scale(.2); visibility:hidden } }
+  .newrow { opacity:0 }
+  .p1.play .newrow { animation:fadeIn .4s 2.6s forwards }
+  .p1 .fill i { height:0 }
+  .p1.play .fill i { animation:grow .7s ease-out forwards }
+  .p1.play .fill i:nth-child(1){ animation-delay:4.2s } .p1.play .fill i:nth-child(2){ animation-delay:4.5s } .p1.play .fill i:nth-child(3){ animation-delay:4.8s }
+  @keyframes grow { to { height:var(--h) } }
+  .swap { position:relative; height:20px }
+  .swap span { position:absolute; left:0; top:0; white-space:nowrap }
+  .swap .b { opacity:0 }
+  .p1.play .swap .a { animation:fadeOut .6s 4.4s forwards } .p1.play .swap .b { animation:fadeIn .6s 4.6s forwards }
+  .p1 .later { opacity:0 } .p1.play .later { animation:fadeIn .5s 4.8s forwards }
+  @keyframes fadeIn { to { opacity:1 } } @keyframes fadeOut { to { opacity:0 } }
+
+  /* 2. breathe */
+  .tiles { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:14px }
+  .tile { height:150px; border-radius:24px; padding:14px; display:flex; flex-direction:column; justify-content:flex-end; color:#fff }
+  .tile b { font-family:var(--serif); font-size:22px } .tile span { font-size:12px; opacity:.85 }
+  .p2.play .tiles { animation:breathe 10s ease-in-out 1 }
+  @keyframes breathe { 0% { transform:scale(1) } 40% { transform:scale(1.07) } 100% { transform:scale(1) } }
+  .breath-label { text-align:center; font-family:var(--serif); font-size:19px; color:var(--ink2); height:26px; margin-top:16px }
+  .breath-label span { opacity:0; position:absolute; left:0; right:0 }
+  .p2.play .breath-label .in { animation:show 4s 0s }
+  .p2.play .breath-label .out { animation:show 6s 4s }
+  .p2.play .breath-label .go { animation:fadeIn .6s 10s forwards }
+  @keyframes show { 0%,100% { opacity:0 } 15%,85% { opacity:1 } }
+  .breathe-btn { display:inline-flex; gap:6px; font-size:13px; font-weight:600; color:var(--accent); background:rgba(142,27,42,.08); padding:7px 12px; border-radius:99px; margin-top:6px }
+
+  /* 3. weave */
+  .weave { display:flex; gap:6px; height:170px; align-items:flex-end; margin:16px 0 8px }
+  .weave .d { flex:1; display:flex; flex-direction:column; justify-content:flex-end; gap:0; border-radius:8px; overflow:hidden; cursor:pointer; transition:transform .2s }
+  .weave .d:hover, .weave .d.on { transform:translateY(-4px) }
+  .weave .d i { display:block; transform-origin:bottom; transform:scaleY(0) }
+  .p3.play .weave .d i { animation:rise .6s ease-out forwards }
+  @keyframes rise { to { transform:scaleY(1) } }
+  .days { display:flex; gap:6px } .days span { flex:1; text-align:center; font-size:11px; color:var(--ink3); font-weight:600 }
+  .quilt { display:grid; grid-template-columns:repeat(7,1fr); gap:3px; margin-top:12px }
+  .quilt i { height:12px; border-radius:3px; opacity:0 }
+  .p3.play .quilt i { animation:fadeIn .3s forwards }
+
+  /* 4. kept lines */
+  .keep-menu { position:absolute; left:30px; right:30px; top:300px; background:rgba(255,255,255,.96); border-radius:16px; box-shadow:0 12px 40px rgba(0,0,0,.18); opacity:0; transform:scale(.9) }
+  .keep-menu div { padding:13px 16px; font-size:15px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between }
+  .keep-menu div:last-child { border:0 }
+  .p4.play .quote { animation:press 1.2s .4s }
+  @keyframes press { 30% { transform:scale(.97); background:var(--well) } 100% { transform:scale(1) } }
+  .p4.play .keep-menu { animation:pop 1.6s 1.2s }
+  @keyframes pop { 0% { opacity:0; transform:scale(.9) } 15%,80% { opacity:1; transform:scale(1) } 100% { opacity:0 } }
+  .kept-card { margin-top:14px; opacity:0; transform:translateY(10px) }
+  .p4.play .kept-card { animation:up .6s 3.4s forwards }
+  @keyframes up { to { opacity:1; transform:none } }
+  .p4 .shelf { opacity:1 } .p4.play .shelf { animation:fadeOut .4s 3s forwards }
+
+  /* 5. answered */
+  .q { background:var(--well); border-radius:18px; padding:14px 16px; margin-top:10px; position:relative; transition:all .5s }
+  .q .text { font-family:var(--serif); font-style:italic; font-size:17px; line-height:1.35 }
+  .q .ans { font-size:12px; font-weight:600; color:var(--sageT); margin-top:8px; opacity:0 }
+  .q:before { content:""; position:absolute; left:0; top:12px; bottom:12px; width:3px; border-radius:3px; background:var(--sage); transform:scaleY(0) }
+  .p5.play .q.a1 .text { animation:upright .01s 1.2s forwards } .p5.play .q.a1 .ans { animation:fadeIn .4s 1.3s forwards } .p5.play .q.a1:before { animation:rise .4s 1.2s forwards }
+  .p5.play .q.a2 .text { animation:upright .01s 2.4s forwards } .p5.play .q.a2 .ans { animation:fadeIn .4s 2.5s forwards } .p5.play .q.a2:before { animation:rise .4s 2.4s forwards }
+  @keyframes upright { to { font-style:normal } }
+  .tally span { opacity:0 } .tally .t0 { opacity:1 }
+  .p5.play .tally .t0 { animation:fadeOut .2s 1.2s forwards } .p5.play .tally .t1 { animation:show2 1.2s 1.2s }
+  .p5.play .tally .t2 { animation:fadeIn .3s 2.4s forwards }
+  @keyframes show2 { 0%,95% { opacity:1 } 100% { opacity:0 } }
+  .tally { position:relative; height:18px; font-size:13px; color:var(--ink2); margin-top:12px } .tally span { position:absolute; left:0 }
+
+  /* 6. tint */
+  .p6 .phone { transition:background 1.2s }
+  .tint { position:absolute; inset:0; pointer-events:none; transition:background 1.2s }
+  .p6[data-t="morning"] .tint { background:linear-gradient(180deg, rgba(217,160,58,.20), rgba(217,160,58,0) 55%) }
+  .p6[data-t="night"] .tint { background:linear-gradient(180deg, rgba(95,127,170,.26), rgba(95,127,170,0) 55%) }
+  .p6 .greet { font-family:var(--serif); font-size:30px; font-weight:600; margin-top:8px }
+  .switch { display:flex; gap:6px; margin-top:8px }
+  .switch button { font:600 12px var(--sans); border:0; border-radius:99px; padding:6px 11px; background:var(--well); color:var(--ink2); cursor:pointer }
+  .switch button.on { background:var(--ink); color:#fff }
+
+  /* 7. first words */
+  .invite { margin-top:16px; background:var(--card); border-radius:22px; padding:18px }
+  .invite .qq { font-family:var(--serif); font-size:21px; line-height:1.3; margin-top:8px }
+  .invite .go { display:inline-block; margin-top:14px; font-weight:600; font-size:14px; color:var(--cream); background:var(--fill); padding:9px 16px; border-radius:99px }
+  .p7 .qq { opacity:0 } .p7.play .qq { animation:fadeIn .8s .4s forwards }
+  .p7 .go { opacity:0 } .p7.play .go { animation:fadeIn .5s 1.4s forwards }
+
+  /* 8. check-in payoff */
+  .mini { width:44px; height:44px; display:grid; grid-template-columns:1fr 1fr; gap:3px; flex:none }
+  .mini i { border-radius:5px; opacity:.35 }
+  .mini i.pick { opacity:1 }
+  .p8.play .mini i.pick { animation:pulse 1s 1.2s 1 }
+  @keyframes pulse { 50% { transform:scale(1.35) } }
+  .p8 .words span { opacity:0 }
+  .p8.play .words span { animation:fadeIn .6s forwards }
+  .p8.play .words span:nth-child(1){ animation-delay:.5s } .p8.play .words span:nth-child(3){ animation-delay:.9s }
+  .toast { position:absolute; top:52px; left:50%; transform:translate(-50%,-80px); background:var(--ink); color:#fff; font-size:13px; font-weight:600; padding:8px 14px; border-radius:99px; transition:transform .4s }
+  .p8.play .toast { animation:drop 2.2s .1s }
+  @keyframes drop { 15%,80% { transform:translate(-50%,0) } 100% { transform:translate(-50%,-80px) } }
+</style>
+</head>
+<body>
+<header class="page">
+  <h1>Ideas, mocked up</h1>
+  <p>The eight "fun and grounding" ideas from the second UI review, each as a small moving sketch in Afterword's own colours. None of these are built. They're for choosing which to make real. Tap <b>Replay</b> under any phone.</p>
+</header>
+
+<div class="grid">
+
+<!-- 1 -->
+<figure class="p1" id="f1">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●●</span></div>
+    <div class="screen">
+      <div class="toolbar"><div class="icon">···</div><div class="icon">+</div></div>
+      <div class="eyebrow">Today</div>
+      <div class="card" style="margin-top:8px;padding:4px 16px">
+        <div class="row newrow">
+          <div class="bar fill" style="height:62px"><i style="--h:50%;background:var(--sage)"></i><i style="--h:30%;background:var(--gold)"></i><i style="--h:20%;background:var(--dusk)"></i></div>
+          <div style="flex:1">
+            <div class="t swap"><span class="a" style="color:var(--ink3)">A 42-second note</span><span class="b">The walk that fixed the day</span></div>
+            <div class="s later">You noticed how much lighter the afternoon felt once…</div>
+            <div class="m later"><span style="color:var(--sageT)">calm</span> · <span style="color:var(--goldT)">hopeful</span> · 9:41 AM · 0:42</div>
+          </div>
+        </div>
+        <div class="row">
+          <div class="bar" style="height:62px"><i style="height:60%;background:var(--brick)"></i><i style="height:40%;background:var(--dusk)"></i></div>
+          <div><div class="t">Before the presentation</div><div class="s">You were rehearsing the opening again and…</div><div class="m"><span style="color:var(--brickT)">nervous</span> · <span style="color:var(--duskT)">tired</span> · 8:02 AM</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="mic"></div>
+    <div class="rec">
+      <div class="eyebrow">Listening</div>
+      <div class="wave"><i></i><i style="animation-delay:.1s"></i><i style="animation-delay:.3s"></i><i style="animation-delay:.2s"></i><i style="animation-delay:.4s"></i><i style="animation-delay:.15s"></i><i style="animation-delay:.35s"></i><i style="animation-delay:.05s"></i><i style="animation-delay:.25s"></i></div>
+      <div class="serif" style="font-size:28px">0:42</div>
+      <div style="background:var(--fill);color:var(--cream);font-weight:600;padding:12px 28px;border-radius:99px">Save</div>
+    </div>
+  </div>
+  <figcaption><div class="num">Idea 1 · Recorder → Home</div><h2>The ink settles</h2>
+    <p>Saving pours the waveform down into the new row. When Afterword AI finishes, the feeling bar fills with colour and the real title fades in, so you see it finish listening.</p>
+    <div class="where">Light haptic on save · 0.6 s fill</div>
+    <button class="replay" data-f="f1">Replay</button></figcaption>
+</figure>
+
+<!-- 2 -->
+<figure class="p2" id="f2">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●●</span></div>
+    <div class="screen">
+      <div class="serif" style="font-size:26px;font-weight:600;margin-top:10px">How are you, right now?</div>
+      <div class="breathe-btn">◯ Take a breath first</div>
+      <div class="tiles">
+        <div class="tile" style="background:var(--brick)"><b>Tense</b><span>stressed, anxious, overwhelmed</span></div>
+        <div class="tile" style="background:var(--gold);color:var(--ink)"><b>Bright</b><span>happy, excited, proud</span></div>
+        <div class="tile" style="background:var(--dusk)"><b>Heavy</b><span>sad, tired, lonely</span></div>
+        <div class="tile" style="background:var(--sage)"><b>Settled</b><span>calm, content, relaxed</span></div>
+      </div>
+      <div class="breath-label" style="position:relative"><span class="in">Breathe in…</span><span class="out">…and out</span><span class="go">Now, which one?</span></div>
+    </div>
+  </div>
+  <figcaption><div class="num">Idea 2 · Check-in</div><h2>Breathe before you check in</h2>
+    <p>One optional tap. The four tiles swell for four seconds and settle for six, with a soft tick at each turn. Ten seconds, never forced.</p>
+    <div class="where">4 s in · 6 s out · once</div>
+    <button class="replay" data-f="f2">Replay</button></figcaption>
+</figure>
+
+<!-- 3 -->
+<figure class="p3" id="f3">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●●</span></div>
+    <div class="screen">
+      <div class="eyebrow">This week</div>
+      <div class="serif" style="font-size:30px;font-weight:600">Dec 13 – 19</div>
+      <div style="font-size:13px;color:var(--ink2)">9 voice notes · 4 check-ins</div>
+      <div class="weave" id="weave"></div>
+      <div class="days"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
+      <div id="dayNote" style="font-size:13px;color:var(--ink2);margin-top:12px;height:18px">Tap a day to jump to its notes.</div>
+      <div class="eyebrow" style="margin-top:20px">The last three months, in History</div>
+      <div class="quilt" id="quilt"></div>
+    </div>
+  </div>
+  <figcaption><div class="num">Idea 3 · Week page &amp; History</div><h2>The weekly weave</h2>
+    <p>Seven stripes, one per day, each stacked in that day's feelings. Tap one to jump to it. Over months, History becomes a quilt: rewarding to look at, never a score.</p>
+    <div class="where">Hover or tap a stripe</div>
+    <button class="replay" data-f="f3">Replay</button></figcaption>
+</figure>
+
+<!-- 4 -->
+<figure class="p4" id="f4">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●●</span></div>
+    <div class="screen">
+      <div class="shelf">
+        <div class="eyebrow ai">✦ In your words</div>
+        <div class="card quote" style="margin-top:8px">
+          <div class="serif" style="font-size:18px;font-style:italic;line-height:1.4">“I don't need to have it all figured out to start.”</div>
+          <div style="font-size:12px;color:var(--accent);margin-top:8px;font-weight:600">▶ 0:38</div>
+        </div>
+        <div class="card" style="margin-top:10px">
+          <div class="serif" style="font-size:16px;color:var(--ink2);line-height:1.4">“Honestly the walk did more than the coffee.”</div>
+        </div>
+      </div>
+      <div class="kept-card" style="position:absolute;left:18px;right:18px;top:60px">
+        <div class="eyebrow">Home · a line you kept</div>
+        <div class="card" style="margin-top:8px;border-left:3px solid var(--ember)">
+          <div class="serif" style="font-size:21px;font-style:italic;line-height:1.35">“I don't need to have it all figured out to start.”</div>
+          <div style="font-size:12px;color:var(--ink3);margin-top:10px">You said this on Nov 28 · Open note ›</div>
+        </div>
+        <div style="font-size:12.5px;color:var(--ink3);margin-top:10px;text-align:center">One a day, from at least a week ago.</div>
+      </div>
+    </div>
+    <div class="keep-menu"><div>Keep this line <span>♡</span></div><div>Play from here <span>▶</span></div><div>Copy <span>⧉</span></div></div>
+  </div>
+  <figcaption><div class="num">Idea 4 · Note → Home</div><h2>Kept lines</h2>
+    <p>Press and hold a quote or a takeaway to keep it. Once a day Home shows one kept line from at least a week ago, with its date. A quiet "you said this, and it was true".</p>
+    <div class="where">Long-press · shelf of kept lines in Memory</div>
+    <button class="replay" data-f="f4">Replay</button></figcaption>
+</figure>
+
+<!-- 5 -->
+<figure class="p5" id="f5">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●●</span></div>
+    <div class="screen">
+      <div class="eyebrow">Questions to sit with</div>
+      <div class="q a1"><div class="text">What would it look like to rest before you're exhausted?</div><div class="ans">✓ Answered Tue · 1:12</div></div>
+      <div class="q a2"><div class="text">Did calling your sister help, or just distract?</div><div class="ans">✓ Answered today · 0:48</div></div>
+      <div class="q"><div class="text">What are you proud of that nobody saw?</div><div style="font-size:12px;font-weight:600;color:var(--accent);margin-top:8px">🎙 Answer out loud</div></div>
+      <div class="tally"><span class="t0">0 of 3 answered</span><span class="t1">1 of 3 answered</span><span class="t2">2 of 3 answered</span></div>
+    </div>
+  </div>
+  <figcaption><div class="num">Idea 5 · Note &amp; week page</div><h2>Close the loop</h2>
+    <p>Answering a question out loud turns it upright with a thin green rule and "Answered Tue". The week shows "2 of 3 answered". No streaks, no badges: just a sense the conversation went somewhere.</p>
+    <button class="replay" data-f="f5">Replay</button></figcaption>
+</figure>
+
+<!-- 6 -->
+<figure class="p6" id="f6" data-t="night">
+  <div class="phone">
+    <div class="tint"></div>
+    <div class="status"><span id="clock6">1:04</span><span>●●●</span></div>
+    <div class="screen" style="position:relative">
+      <div class="toolbar"><div class="icon">···</div><div class="icon">+</div></div>
+      <div class="eyebrow" id="date6">Wednesday, December 16</div>
+      <div class="greet" id="greet6">Hello, night owl</div>
+      <div style="font-size:14px;color:var(--ink2);margin-top:4px" id="sub6">Still up? Say what's keeping you awake.</div>
+      <div class="card" style="margin-top:18px">
+        <div class="eyebrow ai">✦ This week</div>
+        <div class="serif" style="font-size:19px;line-height:1.35;margin-top:8px">A tiring week, steadied by walks and a good call with your sister.</div>
+      </div>
+    </div>
+    <div class="mic"></div>
+  </div>
+  <figcaption><div class="num">Idea 6 · Home</div><h2>Morning and night tint</h2>
+    <p>A faint gold wash before 11, nothing during the day, dusk-blue after 9 pm. The greeting changes with it, so 1 am feels like the app noticed.</p>
+    <div class="switch"><button data-t="morning">7 am</button><button data-t="day">2 pm</button><button data-t="night" class="on">1 am</button></div></figcaption>
+</figure>
+
+<!-- 7 -->
+<figure class="p7" id="f7">
+  <div class="phone">
+    <div class="status"><span>9:41</span><span>●●●</span></div>
+    <div class="screen">
+      <div class="toolbar"><div class="icon">···</div><div class="icon">+</div></div>
+      <div class="eyebrow">Thursday, December 17</div>
+      <div class="greet serif" style="font-size:30px;font-weight:600;margin-top:8px">Good morning</div>
+      <div class="invite">
+        <div class="eyebrow ai">✦ Something from this week</div>
+        <div class="qq">Did calling your sister help, or did it just fill the evening?</div>
+        <div class="go">🎙 Answer</div>
+      </div>
+      <div style="font-size:13px;color:var(--ink3);margin-top:16px;text-align:center">Nothing recorded yet today.</div>
+    </div>
+    <div class="mic"></div>
+  </div>
+  <figcaption><div class="num">Idea 7 · Home, empty day</div><h2>First words of the day</h2>
+    <p>On a day with no notes, Home opens with one of the week's open questions and an Answer button: an invitation instead of a count.</p>
+    <button class="replay" data-f="f7">Replay</button></figcaption>
+</figure>
+
+<!-- 8 -->
+<figure class="p8" id="f8">
+  <div class="phone">
+    <div class="toast">Checked in ✓</div>
+    <div class="status"><span>9:41</span><span>●●●</span></div>
+    <div class="screen">
+      <div class="toolbar"><div class="icon">···</div><div class="icon">+</div></div>
+      <div class="eyebrow">Wednesday, December 16</div>
+      <div class="serif" style="font-size:30px;font-weight:600;margin-top:8px">Good morning</div>
+      <div class="card" style="margin-top:18px;display:flex;gap:14px;align-items:center">
+        <div class="mini"><i style="background:var(--brick)"></i><i style="background:var(--gold)"></i><i style="background:var(--dusk)"></i><i class="pick" style="background:var(--sage)"></i></div>
+        <div>
+          <div class="eyebrow">Checked in · 9:41</div>
+          <div class="serif words" style="font-size:20px;margin-top:4px">I'm feeling quite <span style="color:var(--sageT)">calm</span><span> &amp; </span><span style="color:var(--goldT)">hopeful</span></div>
+          <div style="font-size:12.5px;color:var(--ink3);margin-top:4px">Resting · Alone</div>
+        </div>
+      </div>
+    </div>
+    <div class="mic"></div>
+  </div>
+  <figcaption><div class="num">Idea 8 · Check-in → Home</div><h2>The check-in lands</h2>
+    <p>After saving, the home card's words fade in their colours and a tiny mood grid pulses the square you chose, tying the tap to the result.</p>
+    <button class="replay" data-f="f8">Replay</button></figcaption>
+</figure>
+
+</div>
+
+<script>
+  // Weave: seven days of feelings, and a three-month quilt.
+  const C = { s:'var(--sage)', g:'var(--gold)', d:'var(--dusk)', b:'var(--brick)' };
+  const week = [['d','s'],['b','b','d'],['b','d','g'],['s','g'],['d','d','s'],['g','s','s'],['s','g']];
+  const names = ['Sunday: steady, a little low','Monday: tense and tired','Tuesday: the presentation','Wednesday: calmer, hopeful','Thursday: heavy evening','Friday: light, settled','Saturday: bright'];
+  const heights = [90, 150, 140, 110, 120, 130, 95];
+  const weave = document.getElementById('weave');
+  week.forEach((day, i) => {
+    const d = document.createElement('div'); d.className = 'd'; d.style.height = heights[i] + 'px';
+    day.forEach((k, j) => { const s = document.createElement('i'); s.style.background = C[k]; s.style.flex = 1; s.style.animationDelay = (i * .12 + j * .05) + 's'; d.appendChild(s); });
+    d.onclick = () => { document.querySelectorAll('.weave .d').forEach(x => x.classList.remove('on')); d.classList.add('on'); document.getElementById('dayNote').textContent = names[i] + ' ›'; };
+    weave.appendChild(d);
+  });
+  const quilt = document.getElementById('quilt'); const keys = Object.keys(C);
+  let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  for (let i = 0; i < 91; i++) { const q = document.createElement('i'); q.style.background = C[keys[Math.floor(rnd() * 4)]]; q.style.opacity = 0; q.style.animationDelay = (1 + i * .015) + 's'; if (rnd() < .12) q.style.background = 'var(--line)'; quilt.appendChild(q); }
+
+  function play(id) { const f = document.getElementById(id); f.classList.remove('play'); void f.offsetWidth; f.classList.add('play'); }
+  document.querySelectorAll('button.replay').forEach(b => b.onclick = () => play(b.dataset.f));
+  ['f1','f2','f3','f4','f5','f7','f8'].forEach((id, i) => setTimeout(() => play(id), 300 + i * 150));
+
+  // Tint switcher.
+  const f6 = document.getElementById('f6');
+  const T = { morning:['7:12','Good morning','A fresh page. What\'s on your mind?'], day:['2:30','Good afternoon','3 notes this week.'], night:['1:04','Hello, night owl','Still up? Say what\'s keeping you awake.'] };
+  document.querySelectorAll('.switch button').forEach(b => b.onclick = () => {
+    f6.dataset.t = b.dataset.t; document.querySelectorAll('.switch button').forEach(x => x.classList.toggle('on', x === b));
+    const [c, g, s] = T[b.dataset.t]; document.getElementById('clock6').textContent = c; document.getElementById('greet6').textContent = g; document.getElementById('sub6').textContent = s;
+  });
+</script>
+</body>
+</html>

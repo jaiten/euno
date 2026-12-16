@@ -65,6 +65,8 @@ struct VoiceNote: Codable, Identifiable {
     var compacted: Bool? = nil
     /// The name the recording came in with ("New Recording 12"), kept after the AI gives it a real title.
     var originalName: String? = nil
+    /// When it was moved to Recently deleted.
+    var deletedAt: Date? = nil
     var transcript: String { segments.map(\.text).joined(separator: " ") }
     /// A note title from an imported file name. Drops the `UUID-` prefix older share-extension
     /// builds added, so a Voice Memos recording keeps its own name.
@@ -74,6 +76,11 @@ struct VoiceNote: Codable, Identifiable {
         let t = title.trimmingCharacters(in: .whitespaces)
         return t.isEmpty || t.hasPrefix("Recording ") || t.hasPrefix("New Recording")
     }
+
+    /// A second or so: too short to hold anything worth transcribing.
+    var isTooShortToHear: Bool { duration < 1.5 }
+    /// Analysed, but there were no words in it.
+    var isQuiet: Bool { status == .ready && segments.allSatisfy { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
 
     static func title(forImported url: URL) -> String {
         let name = url.deletingPathExtension().lastPathComponent

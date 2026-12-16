@@ -61,7 +61,7 @@ final class WeekOverviewTests: XCTestCase {
         MockURLProtocol.handler = { _, _ in
             (200, [:], try! JSONSerialization.data(withJSONObject: ["choices": [["message": ["role": "assistant", "content": content]]]]))
         }
-        store.notes = [note("Long walk after a tiring day at work.", daysAgo: 1, now: Date())]
+        store.notes = [note("Long walk after a tiring day at work.", daysAgo: 0, now: Date())]
         await store.refreshWeekOverview()
         XCTAssertEqual(store.weekOverview?.helped, ["Walks"])
         XCTAssertEqual(MockURLProtocol.sent.count, 1)

@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     @EnvironmentObject private var library: LibraryStore
     @State private var query = ""
-    @State private var moodFilter: Mood?
+    @State private var moodFilter: FeelingArea?
     @State private var importer = false
     @State private var help = false
     @State private var showInsights = false
@@ -13,16 +13,17 @@ struct LibraryView: View {
     @State private var recordingPrompt: String?
     @State private var showAI = false
     @State private var showPeople = false
+    @State private var showSettings = false
     @State private var pendingDelete: VoiceNote?
     @State private var checkingIn = false
     @State private var editingCheckIn: CheckIn?
     @State private var showAIProblem = false
-    @State private var showWeek = false
+    @State private var openWeek: Period?
     @State private var showActivity = false
     @ObservedObject private var reminder = CheckInReminder.shared
 
     private var filtered: [VoiceNote] {
-        library.notes.filter { $0.matches(query) && (moodFilter == nil || $0.mood == moodFilter) }
+        library.notes.filter { $0.matches(query) && (moodFilter == nil || FeelingArea.of($0) == moodFilter) }
             .sorted { $0.recordedAt > $1.recordedAt }
     }
     private var queued: Int { library.notes.filter { $0.status == .queued }.count }
@@ -34,10 +35,8 @@ struct LibraryView: View {
                 statusSection
                 if query.isEmpty && moodFilter == nil {
                     Section { GreetingHeader(subtitle: headerLine) }
-                    if library.weekOverview != nil || library.overviewLoading {
-                        WeekOverviewCard(overview: library.weekOverview, loading: library.overviewLoading,
-                                         onOpen: { showWeek = true },
-                                         onRefresh: { Task { await library.refreshWeekOverview(force: true) } })
+                    if !library.notes.isEmpty || !library.checkIns.isEmpty {
+                        WeekCarousel { openWeek = $0 }
                     }
                     checkInSection
                 }
@@ -63,7 +62,7 @@ struct LibraryView: View {
             .contentMargins(.top, 0, for: .scrollContent)
             .edgeFades()
             .animation(.default, value: library.notes.map(\.id))
-            .navigationTitle(moodFilter.map { "\($0.label) notes" } ?? (query.isEmpty ? "" : "Afterword"))
+            .navigationTitle(moodFilter.map { "\($0.plainName) notes" } ?? (query.isEmpty ? "" : "Afterword"))
             .navigationBarTitleDisplayMode(moodFilter == nil ? .inline : .large)
             .searchable(text: $query, prompt: "Search thoughts, topics, feelings")
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
@@ -81,11 +80,8 @@ struct LibraryView: View {
             } message: { Text("The audio, transcript and reflection are removed from Afterword.") }
             .modifier(AIProblemAlert(isPresented: $showAIProblem))
             .sheet(isPresented: $help) { HelpView() }
-            .sheet(isPresented: $showWeek) {
-                WeekDetailView { question in
-                    // Let the sheet finish closing before the recorder covers the screen.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { recordingPrompt = question; recording = true }
-                }
+            .sheet(item: $openWeek) { week in
+                PeriodDetailView(period: week) { question in answer(question) }
             }
             .task(id: library.message) {
                 // Notices clear themselves; nothing at the top of the list waits to be dismissed.
@@ -94,18 +90,19 @@ struct LibraryView: View {
                 if !Task.isCancelled { withAnimation { library.message = nil } }
             }
             .sheet(isPresented: $showInsights) { InsightsView() }
-            .sheet(isPresented: $showHistory) { HistoryView() }
+            .sheet(isPresented: $showHistory) { HistoryView { question in answer(question) } }
             .sheet(isPresented: $showAI) { AISettingsView() }
             .sheet(isPresented: $showPeople) { PeopleView() }
+            .sheet(isPresented: $showSettings) { SettingsView() }
             .fullScreenCover(isPresented: $recording, onDismiss: { recordingPrompt = nil }) { RecorderView(prompt: recordingPrompt) }
-            .task(id: "\(library.weekFingerprint)|\(library.processing)") { await library.refreshWeekOverview(); await library.nameNotesIfNeeded(); await library.addDetailsIfNeeded(); await library.compactAudioIfNeeded() }
+            .task(id: "\(library.weekFingerprint)|\(library.processing)") { library.purge(); await library.refreshWeekOverview(); await library.nameNotesIfNeeded(); await library.addDetailsIfNeeded(); await library.compactAudioIfNeeded() }
             .sheet(isPresented: $checkingIn) { CheckInView() }
             .sheet(item: $editingCheckIn) { CheckInView(editing: $0) }
             .onChange(of: reminder.recordRequested, initial: true) { _, requested in
                 guard requested else { return }
                 reminder.recordRequested = false
                 // Close anything open so the recorder can appear on top.
-                checkingIn = false; showHistory = false; showInsights = false; showAI = false; showPeople = false; help = false
+                checkingIn = false; showHistory = false; showInsights = false; showAI = false; showPeople = false; showSettings = false; help = false
                 recording = true
             }
             .onChange(of: reminder.openRequested, initial: true) { _, requested in
@@ -114,6 +111,11 @@ struct LibraryView: View {
                 if CheckIns.today(library.checkIns) == nil { checkingIn = true }
             }
         }
+    }
+
+    /// Answer a question out loud, once the sheet it came from has finished closing.
+    private func answer(_ question: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { recordingPrompt = question; recording = true }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -125,6 +127,7 @@ struct LibraryView: View {
                 Button { showInsights = true } label: { Label("Patterns", systemImage: "chart.bar.xaxis") }
                 Button { showAI = true } label: { Label("Memory", systemImage: "brain") }
                 Divider()
+                Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                 Button { help = true } label: { Label("Help & privacy", systemImage: "questionmark.circle") }
             } label: { Image(systemName: "ellipsis") }
             .accessibilityLabel("More")
@@ -147,14 +150,17 @@ struct LibraryView: View {
                 .accessibilityLabel("AI reflection didn't work")
             }
             Menu {
-                Picker("Mood", selection: $moodFilter) {
-                    Label("All notes", systemImage: "tray.full").tag(Mood?.none)
-                    ForEach(Mood.labeled) { mood in Label(mood.label, systemImage: mood.symbol).tag(Mood?.some(mood)) }
+                Picker("Feeling", selection: $moodFilter) {
+                    Label("All notes", systemImage: "tray.full").tag(FeelingArea?.none)
+                    ForEach([FeelingArea.highPleasant, .lowPleasant, .lowUnpleasant, .highUnpleasant]) { area in
+                        Label { Text(area.plainName) } icon: { Image(systemName: "circle.fill").foregroundStyle(area.color) }
+                            .tag(FeelingArea?.some(area))
+                    }
                 }
             } label: {
                 Image(systemName: moodFilter == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
             }
-            .accessibilityLabel("Filter by mood")
+            .accessibilityLabel("Filter by feeling")
             Button { importer = true } label: { Image(systemName: "plus") }
                 .disabled(library.importing).accessibilityLabel("Import audio")
         }
@@ -170,7 +176,7 @@ struct LibraryView: View {
 
     /// Search results with the matching words in context, best first.
     @ViewBuilder private var searchResults: some View {
-        let pool = library.notes.filter { moodFilter == nil || $0.mood == moodFilter }
+        let pool = library.notes.filter { moodFilter == nil || FeelingArea.of($0) == moodFilter }
         let hits = NoteSearch.search(query, in: pool)
         let byID = Dictionary(uniqueKeysWithValues: pool.map { ($0.id, $0) })
         if hits.isEmpty {
@@ -238,8 +244,8 @@ struct LibraryView: View {
             } else if !query.isEmpty {
                 ContentUnavailableView.search(text: query)
             } else {
-                ContentUnavailableView("No \(moodFilter?.label.lowercased() ?? "") notes", systemImage: moodFilter?.symbol ?? "waveform",
-                                       description: Text("Notes you mark with this mood appear here."))
+                ContentUnavailableView("No \(moodFilter?.plainName.lowercased() ?? "") notes", systemImage: "waveform",
+                                       description: Text("Notes that mostly felt \(moodFilter?.plainName.lowercased() ?? "this way") appear here."))
             }
         }
         .padding(.top, 40)
@@ -293,10 +299,10 @@ struct NoteRow: View {
         case .queued: return "Waiting to be analyzed"
         case .processing: return "Transcribing…"
         case .failed: return NoteRow.failedText
-        case .ready: return "No speech found"
+        case .ready: return note.isTooShortToHear ? "Too short to hear anything" : "No words in this one"
         }
     }
-    static let failedText = "Couldn't hear this one yet. Tap to try again."
+    static let failedText = "Couldn't make out this one. Tap for options."
     private var timeText: String {
         Calendar.current.isDateInToday(note.recordedAt) || Calendar.current.isDateInYesterday(note.recordedAt)
             ? note.recordedAt.formatted(date: .omitted, time: .shortened)
@@ -402,17 +408,17 @@ struct AIStatusIcon: View {
         } else if let insight = note.insight {
             if insight.isDeep {
                 Image(systemName: "sparkles").foregroundStyle(Theme.ember)
-                    .accessibilityLabel("Reflected on by AI")
+                    .accessibilityLabel("Reflected on by Afterword AI")
             } else if insight.fallbackReason != nil {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
                     .accessibilityLabel("AI reflection didn't work")
             } else {
                 Image(systemName: "sparkles").foregroundStyle(Theme.line)
-                    .accessibilityLabel("Not yet reflected on by AI")
+                    .accessibilityLabel("Not yet reflected on by Afterword AI")
             }
         } else if note.status == .ready, !note.transcript.isEmpty {
             Image(systemName: "sparkles").foregroundStyle(Theme.line)
-                .accessibilityLabel("Not yet reflected on by AI")
+                .accessibilityLabel("Not yet reflected on by Afterword AI")
         }
     }
 }
@@ -433,10 +439,10 @@ struct HelpView: View {
                     HelpRow("checkmark.circle", Theme.accent, "Check in", "A 30-second mood and energy check. Reminders are in History.")
                 } header: { SectionLabel("Getting started") }
                 Section {
-                    HelpRow("sparkles", Theme.ember, "Reflected on", "The AI has read this note.")
+                    HelpRow("sparkles", Theme.ember, "Reflected on", "Afterword AI has read this note.")
                     HelpRow("sparkles", Theme.ink3, "Not yet", "Only a simple word-based guess so far.")
                     HelpRow("progress", Theme.ink3, "Working", "Being transcribed or reflected on now.")
-                    HelpRow("exclamationmark.triangle.fill", Theme.warning, "Couldn't reach the AI", "Tap the warning to try again.")
+                    HelpRow("exclamationmark.triangle.fill", Theme.warning, "Couldn't reach Afterword AI", "Tap the warning to try again.")
                 } header: { SectionLabel("Icons on your notes") }
                 Section {
                     HelpRow("text.bubble", Theme.accent, "Reads your words", "It names feelings and asks a question.")
@@ -444,10 +450,10 @@ struct HelpView: View {
                             "Measured on your iPhone and compared with your usual. Only ever a faint hint.")
                     HelpRow("brain", Theme.accent, "Remembers what matters",
                             "People, routines, what helps. Edit or turn off in Memory.")
-                } header: { SectionLabel("How the AI works") }
+                } header: { SectionLabel("How Afterword AI works") }
                 Section {
-                    HelpRow("lock", Theme.accent, "Audio stays on your iPhone", "Transcription happens on it. Once a note is analysed, Afterword keeps a smaller voice-quality copy to save space. Recordings leave your phone only if you turn on Let the AI hear my voice in Memory.")
-                    HelpRow("icloud.slash", Theme.accent, "Text goes to the AI only",
+                    HelpRow("lock", Theme.accent, "Audio stays on your iPhone", "Transcription happens on it. Once a note is analysed, Afterword keeps a smaller voice-quality copy to save space. Recordings leave your phone only if you turn on Let Afterword AI hear my voice in Memory.")
+                    HelpRow("icloud.slash", Theme.accent, "Only text goes to Afterword AI",
                             "On iPhones without Apple Intelligence, transcripts go to Afterword AI. No ads, no tracking.")
                 } header: { SectionLabel("Privacy") }
                 Section {

@@ -110,18 +110,21 @@ struct Period: Hashable, Identifiable {
     }
 }
 
+/// Looking back, simply: a card for each week (or month) with something in it, newest first. Each shows
+/// how it felt and Afterword AI's one-line read; tap for the whole story and everything recorded.
 struct HistoryView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var scope: Period.Scope = .week
-    @State private var selected: Period?
-    @State private var editing: CheckIn?
+    @State private var recordingPrompt: String?
+    var onQuestion: (String) -> Void = { _ in }
 
     private var periods: [Period] {
         let earliest = (library.notes.map(\.recordedAt) + library.checkIns.map(\.date)).min() ?? Date()
-        return Period.all(scope, from: earliest)
+        return Period.all(scope, from: earliest).filter { period in
+            library.notes.contains { period.contains($0.recordedAt) } || library.checkIns.contains { period.contains($0.date) }
+        }.reversed()
     }
-    private var current: Period? { selected.flatMap { s in periods.first { $0 == s } } ?? periods.last }
 
     var body: some View {
         NavigationStack {
@@ -134,173 +137,63 @@ struct HistoryView: View {
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
-                    // One bar says nothing; the strip appears once there's something to compare.
-                    if periods.count > 1 {
-                        PeriodStrip(periods: periods, selected: current, mix: mix(in:)) { selected = $0 }
-                            .listRowBackground(Color.clear)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
-                    }
                 }
-                if let period = current {
-                    PeriodSummary(period: period, mix: mix(in: period))
-                    daySections(period)
+                if periods.isEmpty {
+                    ContentUnavailableView("Nothing to look back on yet", systemImage: "calendar",
+                                           description: Text("Record a thought or check in, and each week gets its own story here."))
+                        .listRowBackground(Color.clear)
+                }
+                ForEach(periods) { period in
+                    Section {
+                        NavigationLink(value: period) { PeriodCard(period: period) }
+                    }
                 }
                 CheckInsSection()
             }
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(16)
             .edgeFades()
             .contentMargins(.top, 8, for: .scrollContent)
             .navigationTitle("History")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: Period.self) { period in
+                PeriodDetailView(period: period, onQuestion: { question in dismiss(); onQuestion(question) }, embedded: true)
+            }
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
-            .listStyle(.insetGrouped)
             .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
-            .sheet(item: $editing) { CheckInView(editing: $0) }
-            .onChange(of: scope) { selected = nil }
-        }
-    }
-
-    /// Feelings in a period from notes' reflections and check-ins' words, added up, biggest first.
-    private func mix(in period: Period) -> [FeelingShare] {
-        var totals: [String: Double] = [:]
-        for note in library.notes where period.contains(note.recordedAt) {
-            for part in note.insight?.mix ?? [] { totals[part.feeling.lowercased(), default: 0] += part.share }
-        }
-        for checkIn in library.checkIns where period.contains(checkIn.date) {
-            let words = checkIn.emotions ?? []
-            for word in words { totals[word.lowercased(), default: 0] += 1 / Double(words.count) }
-        }
-        let sum = totals.values.reduce(0, +)
-        guard sum > 0 else { return [] }
-        return totals.map { FeelingShare(feeling: $0.key, share: $0.value / sum) }
-            .sorted { $0.share != $1.share ? $0.share > $1.share : $0.feeling < $1.feeling }
-    }
-
-    @ViewBuilder private func daySections(_ period: Period) -> some View {
-        let found = library.entries(in: period)
-        let calendar = Calendar.current
-        let days = Set(found.notes.map { calendar.startOfDay(for: $0.recordedAt) } + found.checkIns.map { calendar.startOfDay(for: $0.date) })
-        ForEach(days.sorted(by: >), id: \.self) { day in
-            Section {
-                ForEach(found.checkIns.filter { calendar.isDate($0.date, inSameDayAs: day) }.reversed()) { checkIn in
-                    Button { editing = checkIn } label: { CheckInSummary(checkIn: checkIn, showDate: false) }.buttonStyle(.plain)
-                }
-                ForEach(found.notes.filter { calendar.isDate($0.recordedAt, inSameDayAs: day) }.reversed()) { note in
-                    NavigationLink(value: note.id) { NoteRow(note: note) }
-                }
-            } header: { SectionLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day())) }
         }
     }
 }
 
-/// Weeks or months as bars you can scroll back through: height is how much you recorded, colour is how it felt.
-struct PeriodStrip: View {
-    let periods: [Period]
-    let selected: Period?
-    let mix: (Period) -> [FeelingShare]
-    let choose: (Period) -> Void
-    @EnvironmentObject private var library: LibraryStore
-
-    var body: some View {
-        let counts = periods.map { p in library.notes.filter { p.contains($0.recordedAt) }.count + library.checkIns.filter { p.contains($0.date) }.count }
-        let most = max(1, counts.max() ?? 1)
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .bottom, spacing: 10) {
-                    ForEach(Array(periods.enumerated()), id: \.element.id) { index, period in
-                        let on = period == selected
-                        Button { withAnimation(.snappy) { choose(period) } } label: {
-                            VStack(spacing: 6) {
-                                bar(mix(period), height: 14 + 70 * CGFloat(counts[index]) / CGFloat(most))
-                                Text(period.shortTitle).font(.caption2.weight(on ? .bold : .regular))
-                                    .foregroundStyle(on ? .primary : .secondary).fixedSize()
-                            }
-                            .padding(.horizontal, 6).padding(.vertical, 8)
-                            .background(on ? Theme.card : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .id(period.id)
-                        .accessibilityLabel("\(period.title), \(counts[index]) entries")
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                    }
-                }
-                .padding(.horizontal, 4)
-            }
-            .onAppear { proxy.scrollTo(selected?.id ?? periods.last?.id, anchor: .trailing) }
-            .onChange(of: periods.map(\.id)) { proxy.scrollTo(periods.last?.id, anchor: .trailing) }
-        }
-        .frame(height: 124)
-    }
-
-    private func bar(_ shares: [FeelingShare], height: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            if shares.isEmpty {
-                Rectangle().fill(Theme.line)
-            } else {
-                ForEach(shares, id: \.feeling) { item in
-                    Rectangle().fill(FeelingColor.color(for: item.feeling)).frame(height: max(3, height * item.share))
-                }
-            }
-        }
-        .frame(width: 22, height: height, alignment: .bottom)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-}
-
-/// The selected week or month: its dates, what was recorded, the mood mix, and an AI overview of what was going on.
-struct PeriodSummary: View {
+/// One week or month in the History list: dates, how much was recorded, the feeling bar and the one-line read.
+struct PeriodCard: View {
     let period: Period
-    let mix: [FeelingShare]
     @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
         let found = library.entries(in: period)
+        let mix = library.feelingMix(in: period)
         let overview = library.periodOverviews[period.id]
-        let loading = library.periodsLoading.contains(period.id)
-        Section {
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Eyebrow(period.isCurrent ? (period.scope == .week ? "This week" : "This month") : (period.scope == .week ? "Week of" : "Month"))
-                    Text(period.title).font(Theme.Fonts.title)
-                    Text(counts(found)).font(.subheadline).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(period.title).font(.system(size: 20, weight: .semibold, design: .serif))
+                    if period.isCurrent { Eyebrow(period.scope == .week ? "This week" : "This month") }
                 }
-                if !mix.isEmpty {
-                    FeelingStrip(mix: mix)
-                    FeelingWords(mix: Array(mix.prefix(4)), showPercent: true).font(.subheadline.weight(.medium))
-                }
-                if let overview {
-                    Divider().overlay(Theme.line)
-                    SectionLabel("Afterword", ai: true)
-                    Text(overview.feeling).font(.system(size: 19, design: .serif))
-                    if !overview.helped.isEmpty { TopicGroup(title: "Helped", symbol: "plus", items: overview.helped) }
-                    if !overview.weighing.isEmpty { TopicGroup(title: "Weighed on you", symbol: "minus", items: overview.weighing) }
-                } else if loading {
-                    Divider()
-                    HStack(spacing: 10) { ProgressView(); Text("Looking back…").foregroundStyle(.secondary) }
-                } else if found.notes.isEmpty && found.checkIns.isEmpty {
-                    Text(period.isCurrent ? "Nothing yet. Record a note or check in." : "Nothing recorded then.")
-                        .foregroundStyle(.secondary)
-                }
+                Text(PeriodDetailView.counts(found)).font(.caption).foregroundStyle(.secondary)
             }
-            .padding(.vertical, 6)
-        } footer: {
-            if overview != nil {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Written by \(overview?.model ?? "AI") from your notes and check-ins.").foregroundStyle(.secondary)
-                    Spacer()
-                    Button { Task { await library.refreshOverview(for: period, force: true) } } label: {
-                        Label("Rewrite", systemImage: "arrow.clockwise").font(.subheadline.weight(.medium)).foregroundStyle(Theme.accent)
-                    }
-                    .disabled(loading)
-                }
+            if !mix.isEmpty {
+                FeelingStrip(mix: mix)
+                FeelingWords(mix: Array(mix.prefix(3)), showPercent: true).font(.footnote.weight(.medium))
+            }
+            if let overview {
+                Text(overview.feeling).font(.system(size: 16, design: .serif)).foregroundStyle(Theme.ink2)
+                    .lineLimit(3)
+            } else if library.periodsLoading.contains(period.id) {
+                HStack(spacing: 8) { ProgressView().controlSize(.mini); Text("Looking back…").font(.footnote).foregroundStyle(.secondary) }
             }
         }
-        .task(id: period.id) { await library.refreshOverview(for: period) }
-    }
-
-    private func counts(_ found: (notes: [VoiceNote], checkIns: [CheckIn])) -> String {
-        var parts: [String] = []
-        if !found.notes.isEmpty { parts.append("\(found.notes.count) \(found.notes.count == 1 ? "voice note" : "voice notes")") }
-        if !found.checkIns.isEmpty { parts.append("\(found.checkIns.count) \(found.checkIns.count == 1 ? "check-in" : "check-ins")") }
-        return parts.isEmpty ? "No entries" : parts.joined(separator: " · ")
+        .padding(.vertical, 6)
+        .task(id: period.id) { if !library.processing { await library.refreshOverview(for: period) } }
     }
 }

@@ -127,7 +127,7 @@ enum CloudAIError: LocalizedError, Equatable {
         case .rateLimited: "The free tier's request limit was reached. Try again in a minute, or tomorrow if the daily limit is used up."
         case .modelNotFound(let model): "The model \"\(model)\" isn't available right now."
         case .server(let code, let message): "The AI service returned an error (\(code))\(message.isEmpty ? "" : ": \(message)")."
-        case .network(let message): "Couldn't reach the AI service: \(message)"
+        case .network(let message): "Couldn't reach Afterword AI: \(message)"
         case .timedOut: "The AI service took too long to answer."
         case .unreadable: "The AI's answer couldn't be read."
         case .limited(let message): message

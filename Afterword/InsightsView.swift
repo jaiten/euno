@@ -73,7 +73,7 @@ struct InsightsView: View {
                         .padding(.vertical, 6)
                     }
                 } header: { SectionLabel("What keeps coming up") } footer: {
-                    Text("From \(library.notes.count) \(library.notes.count == 1 ? "note" : "notes"), \(reflected) reflected on by the AI. A description of what you said, not a measure of your wellbeing.")
+                    Text("From \(library.notes.count) \(library.notes.count == 1 ? "note" : "notes"), \(reflected) reflected on by Afterword AI. A description of what you said, not a measure of your wellbeing.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -99,6 +99,17 @@ struct InsightsView: View {
 }
 
 extension FeelingArea {
+    /// The family a note mostly felt like: its strongest feeling, or the mood you gave it.
+    static func of(_ note: VoiceNote) -> FeelingArea? {
+        if let top = note.insight?.mix.first, let area = FeelingColor.area(of: top.feeling) { return area }
+        switch note.mood != .unassigned ? note.mood : (note.insight?.suggestedMood ?? .unassigned) {
+        case .happy, .excited: return .highPleasant
+        case .calm: return .lowPleasant
+        case .sad: return .lowUnpleasant
+        case .anxious, .frustrated: return .highUnpleasant
+        case .mixed, .unassigned: return nil
+        }
+    }
     /// A friendly name for the family: "Tense", "Bright", "Heavy", "Settled".
     var plainName: String {
         switch self {

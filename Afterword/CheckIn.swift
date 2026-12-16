@@ -455,10 +455,11 @@ struct FeelingGrid: View {
         let ink: Color = area == .highPleasant ? Color(UIColor(hex: 0x2A1F1C)) : .white
         let words = area.words.prefix(3).map(\.localizedCapitalized)
         return Button { choose(area) } label: {
+            // The family's name, the same one the next screen, Patterns and the filter use, and a few of its words.
             VStack(alignment: .leading, spacing: 4) {
                 Spacer()
-                Text(words[0]).font(.system(size: 24, weight: .semibold, design: .serif))
-                Text(words.dropFirst().joined(separator: ", ")).font(.subheadline.weight(.medium)).opacity(0.85)
+                Text(area.plainName).font(.system(size: 26, weight: .semibold, design: .serif))
+                Text(words.joined(separator: ", ")).font(.subheadline.weight(.medium)).opacity(0.85)
             }
             .foregroundStyle(ink)
             .frame(maxWidth: .infinity, minHeight: 200, alignment: .leading)
@@ -472,7 +473,7 @@ struct FeelingGrid: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(area.title): \(area.words.prefix(3).joined(separator: ", "))")
+        .accessibilityLabel("\(area.plainName), \(area.title.lowercased()): \(area.words.prefix(3).joined(separator: ", "))")
     }
 }
 
@@ -893,7 +894,7 @@ struct FeelingEditor: View {
         NavigationStack {
             CardList {
                 Section {
-                    Text("Pick up to three words that fit how this note felt. They replace the AI's guess.")
+                    Text("Pick up to three words that fit how this note felt. They replace Afterword AI's guess.")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .listRowBackground(Color.clear)
                 }
