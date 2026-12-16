@@ -100,7 +100,6 @@ extension LibraryStore {
             if note.status == .processing { note.status = .queued }
             notes.append(note); added += 1
         }
-        notes.sort { $0.recordedAt > $1.recordedAt }
         save()
         var addedCheckIns = 0
         if let stored = try? JSONDecoder().decode([CheckIn].self, from: Data(contentsOf: data.appendingPathComponent("checkins.json"))) {

@@ -14,6 +14,25 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private var recorder: AVAudioRecorder?
     private var meter: Timer?
     private(set) var fileURL: URL?
+    private var interruptions: NSObjectProtocol?
+
+    override init() {
+        super.init()
+        // A call, Siri or an alarm stops the microphone. Show that as paused, so the screen never claims
+        // to be recording when it isn't; Resume picks up where it stopped.
+        interruptions = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
+                                                               object: nil, queue: .main) { [weak self] note in
+            let began = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
+                .flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .began
+            Task { @MainActor in
+                guard let self, began, self.state == .recording else { return }
+                self.recorder?.pause()
+                self.state = .paused
+                self.error = "Paused because something else needed the microphone. Tap play to carry on."
+            }
+        }
+    }
+    deinit { if let interruptions { NotificationCenter.default.removeObserver(interruptions) } }
 
     /// A file name that doubles as the note title, e.g. "Recording Dec 14 at 6.10 PM.m4a".
     nonisolated static func filename(for date: Date) -> String {
@@ -58,7 +77,10 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     func togglePause() {
         guard let recorder else { return }
         if state == .recording { recorder.pause(); state = .paused }
-        else if state == .paused, recorder.record() { state = .recording }
+        else if state == .paused {
+            try? AVAudioSession.sharedInstance().setActive(true)
+            if recorder.record() { state = .recording; error = nil }
+        }
     }
 
     /// Stops and returns the finished file, or nil if nothing was recorded.
@@ -136,7 +158,7 @@ struct RecorderView: View {
                 }
                 Spacer()
                 controls
-                Text("Recordings stay on this iPhone and are transcribed on-device after you save.")
+                Text("Recordings are transcribed on this iPhone after you save.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .padding(.horizontal, 32).padding(.top, 28).padding(.bottom, 8)
             }

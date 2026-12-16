@@ -77,7 +77,7 @@ struct LibraryView: View {
             .confirmationDialog("Delete \(pendingDelete?.title ?? "this note")?", isPresented: Binding(
                 get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
                 Button("Delete recording", role: .destructive) { if let note = pendingDelete { library.delete(note.id) } }
-            } message: { Text("The audio, transcript and reflection are removed from Afterword.") }
+            } message: { Text("It moves to Recently deleted for 30 days, then it's gone for good.") }
             .modifier(AIProblemAlert(isPresented: $showAIProblem))
             .sheet(isPresented: $help) { HelpView() }
             .sheet(item: $openWeek) { week in
@@ -521,9 +521,9 @@ struct ActivityView: View {
             }
             HStack {
                 if library.processing {
-                    Button(library.paused ? "Pausing…" : "Pause") { library.paused = true }.disabled(library.paused)
+                    Button(library.paused ? "Pausing…" : "Pause") { library.paused = true; library.pausedByYou = true }.disabled(library.paused)
                 } else if queued > 0, !library.importing {
-                    Button("Analyze now") { Task { await library.processQueue() } }.fontWeight(.semibold)
+                    Button("Analyze now") { library.pausedByYou = false; Task { await library.processQueue() } }.fontWeight(.semibold)
                 }
             }
             .font(.subheadline)

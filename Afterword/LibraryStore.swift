@@ -12,6 +12,15 @@ final class LibraryStore: ObservableObject {
     @Published var processing = false
     @Published var progress = ""
     @Published var paused = false
+    /// You tapped Pause: analysis waits for "Analyze now" instead of resuming on its own.
+    var pausedByYou = false
+    /// Picks the queue back up (after a relaunch or a trip to the background) unless you paused it.
+    func resumeIfNeeded() async {
+        // Back from the background mid-note: let the running loop carry on rather than stop after it.
+        if !pausedByYou { paused = false }
+        guard autoProcess, !pausedByYou, !processing, notes.contains(where: { $0.status == .queued }) else { return }
+        await processQueue()
+    }
     /// What the companion has learned about the person; see Memory.swift.
     @Published private(set) var memories: [Memory] = []
     /// Quick daily check-ins, newest last.
@@ -79,7 +88,8 @@ final class LibraryStore: ObservableObject {
 
     /// Writes (or rewrites, when its notes changed) the overview for a past or current week or month.
     func refreshOverview(for period: Period, force: Bool = false) async {
-        guard !periodsLoading.contains(period.id), deepReflectionAvailable else { return }
+        // One look-back at a time: scrolling History shouldn't fire a request per card at once.
+        guard periodsLoading.isEmpty, deepReflectionAvailable else { return }
         let found = entries(in: period)
         let notes = found.notes.filter { !$0.transcript.isEmpty }
         guard !notes.isEmpty || !found.checkIns.isEmpty else { return }
@@ -453,6 +463,10 @@ final class LibraryStore: ObservableObject {
             var batchIndexed: [URL] = []
             for (url, result) in zip(batch, results) {
                 guard case .success(let imported) = result else { failures += 1; continue }
+                if let existing = (notes + trash).first(where: { $0.digest == imported.digest }), existing.filename != imported.filename {
+                    // Its audio was made smaller since, under another name: drop the fresh full-size copy.
+                    try? FileManager.default.removeItem(at: directory.appendingPathComponent(imported.filename))
+                }
                 if notes.contains(where: { $0.digest == imported.digest }) { duplicates += 1; indexed.insert(url); continue }
                 // Importing a recording that's in Recently deleted brings that note back, reflections and all.
                 if let deleted = trash.first(where: { $0.digest == imported.digest }) { restore(deleted.id); indexed.insert(url); continue }
@@ -595,53 +609,65 @@ final class LibraryStore: ObservableObject {
             await importFiles([url])
         }
     }
+    /// Changes a note by id. Indexes go stale across `await` (a note can be deleted, restored or imported
+    /// meanwhile), so code that waits always finds the note again; a note that's gone is left alone.
+    private func edit(_ id: UUID, _ change: (inout VoiceNote) -> Void) {
+        guard let i = notes.firstIndex(where: { $0.id == id }) else { return }
+        change(&notes[i])
+    }
+
     func processQueue() async {
         guard !processing, canSave else { return }
         processing = true; paused = false
         defer { processing = false; progress = "" }
-        while !paused, let id = notes.first(where: { $0.status == .queued })?.id {
-            guard let index = notes.firstIndex(where: { $0.id == id }) else { break }
+        while !paused, let note = notes.first(where: { $0.status == .queued }) {
+            let id = note.id
             // A note that arrived with a transcript (e.g. from Voice Memos) only needs analysis;
             // speech permission, if the older recognizer needs it, is asked for only when transcribing.
-            let hasTranscript = !notes[index].segments.isEmpty
-            let url = audioURL(notes[index])
-            notes[index].status = .processing; notes[index].error = nil
-            guard save() else { notes[index].status = .queued; return }
+            let hasTranscript = !note.segments.isEmpty
+            let url = audioURL(note)
+            edit(id) { $0.status = .processing; $0.error = nil }
+            guard save() else { edit(id) { $0.status = .queued }; return }
             let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             do {
                 let prepared = try await AudioWorker.shared.prepare(url, temporary: temporary)
                 if !hasTranscript {
-                    let title = notes[index].title
+                    let title = note.title
                     let segments = try await speech.transcribe(file: url, chunks: prepared.chunks) { [weak self] step in
                         self?.progress = "\(title) · \(step)"
                     }
-                    notes[index].segments = segments
+                    edit(id) { $0.segments = segments }
                 } else {
-                    progress = "Analysing \(notes[index].title)"
+                    progress = "Analysing \(note.title)"
                 }
-                let text = notes[index].transcript
+                guard let current = notes.first(where: { $0.id == id }) else { try? FileManager.default.removeItem(at: temporary); continue }
+                let text = current.transcript
                 // Nothing said (a pocket tap, a second of silence): not a failure, just a quiet note.
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    notes[index].status = .ready
+                    edit(id) { $0.status = .ready }
                     try? FileManager.default.removeItem(at: temporary)
                     guard save() else { paused = true; return }
                     continue
                 }
-                if notes[index].topics.isEmpty { notes[index].topics = TextAnalysis.topics(text) }
-                notes[index].sentiment = TextAnalysis.sentiment(text)
-                notes[index].features = VoiceFeatures(rmsDB: prepared.rmsDB, pauseFraction: prepared.pauseFraction,
-                    wordsPerMinute: Double(text.split(whereSeparator: \.isWhitespace).count) / max(notes[index].duration / 60, 0.01),
-                    pitchHz: prepared.pitch?.median, pitchRange: prepared.pitch?.rangeSemitones, pitchChecked: true)
-                notes[index].status = .ready
+                edit(id) { note in
+                    if note.topics.isEmpty { note.topics = TextAnalysis.topics(text) }
+                    note.sentiment = TextAnalysis.sentiment(text)
+                    note.features = VoiceFeatures(rmsDB: prepared.rmsDB, pauseFraction: prepared.pauseFraction,
+                        wordsPerMinute: Double(text.split(whereSeparator: \.isWhitespace).count) / max(note.duration / 60, 0.01),
+                        pitchHz: prepared.pitch?.median, pitchRange: prepared.pitch?.rangeSemitones, pitchChecked: true)
+                    note.status = .ready
+                }
                 // The companion's reflection; a suggestion only, so it never touches `mood`.
-                progress = "Reflecting on \(notes[index].title)"
+                progress = "Reflecting on \(current.title)"
                 reflecting.insert(id)
                 await generateInsight(for: id)
                 reflecting.remove(id)
-            } catch is CancellationError { notes[index].status = .queued }
+            } catch is CancellationError { edit(id) { $0.status = .queued } }
             catch {
-                if notes[index].isTooShortToHear { notes[index].status = .ready; notes[index].segments = [] }
-                else { notes[index].status = .failed; notes[index].error = error.localizedDescription }
+                edit(id) { note in
+                    if note.isTooShortToHear { note.status = .ready; note.segments = [] }
+                    else { note.status = .failed; note.error = error.localizedDescription }
+                }
             }
             try? FileManager.default.removeItem(at: temporary)
             guard save() else { paused = true; return }
@@ -731,13 +757,19 @@ final class LibraryStore: ObservableObject {
     static let keepDeletedFor: TimeInterval = 30 * 86_400
 
     /// Moves a note to Recently deleted. What Afterword AI learned from it is forgotten now.
-    func delete(_ id: UUID) {
-        guard canSave, !processing, var note = notes.first(where: { $0.id == id }) else { return }
+    @discardableResult func delete(_ id: UUID) -> Bool {
+        guard canSave, var note = notes.first(where: { $0.id == id }) else { return false }
+        // The note being transcribed right now finishes first; any other note can go at any time.
+        guard note.status != .processing, !reflecting.contains(id) else {
+            message = "Afterword is working on that note. Delete it once it's done."
+            return false
+        }
         note.deletedAt = Date()
         notes.removeAll { $0.id == id }
         trash.insert(note, at: 0)
-        guard save(), saveTrash() else { notes.append(note); trash.removeAll { $0.id == id }; return }
+        guard save(), saveTrash() else { notes.append(note); trash.removeAll { $0.id == id }; return false }
         if memories.contains(where: { $0.sourceNote == id }) { memories.removeAll { $0.sourceNote == id }; saveMemories() }
+        return true
     }
 
     func restore(_ id: UUID) {
@@ -745,7 +777,6 @@ final class LibraryStore: ObservableObject {
         note.deletedAt = nil
         trash.removeAll { $0.id == id }
         notes.append(note)
-        notes.sort { $0.recordedAt > $1.recordedAt }
         save(); saveTrash()
     }
 

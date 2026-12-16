@@ -363,6 +363,7 @@ struct CheckInView: View {
     @State private var checkIn: CheckIn
     @State private var path: [Step] = []
     @State private var saved = false
+    @State private var confirmDelete = false
     private let isNew: Bool
 
     enum Step: Hashable { case words, details }
@@ -386,7 +387,7 @@ struct CheckInView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 if !isNew {
                     ToolbarItem(placement: .destructiveAction) {
-                        Button(role: .destructive) { library.deleteCheckIn(checkIn.id); dismiss() } label: { Image(systemName: "trash") }
+                        Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
                             .accessibilityLabel("Delete check-in")
                     }
                 }
@@ -404,6 +405,9 @@ struct CheckInView: View {
             }
         }
         .sensoryFeedback(.success, trigger: saved)
+        .confirmationDialog("Delete this check-in?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete check-in", role: .destructive) { library.deleteCheckIn(checkIn.id); dismiss() }
+        } message: { Text("This can't be undone.") }
     }
 
     private func complete() {

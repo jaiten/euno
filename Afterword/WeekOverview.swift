@@ -239,7 +239,7 @@ struct WeekCard: View {
         .contentShape(Rectangle())
         .onTapGesture { if overview != nil { open() } }
         .accessibilityAddTraits(overview != nil ? .isButton : [])
-        .task(id: period.id) { if !library.processing { await library.refreshOverview(for: period) } }
+        .task(id: "\(period.id)|\(library.periodsLoading.isEmpty)|\(library.processing)") { if !library.processing { await library.refreshOverview(for: period) } }
     }
 }
 
@@ -349,7 +349,7 @@ struct PeriodDetailView: View {
             if !embedded { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.fontWeight(.semibold) } }
         }
         .sheet(item: $editing) { CheckInView(editing: $0) }
-        .task(id: period.id) { await library.refreshOverview(for: period) }
+        .task(id: "\(period.id)|\(library.periodsLoading.isEmpty)") { await library.refreshOverview(for: period) }
     }
 
     static func counts(_ found: (notes: [VoiceNote], checkIns: [CheckIn])) -> String {

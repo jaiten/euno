@@ -71,6 +71,9 @@ struct NoteDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var player = AudioPlayer()
     @State private var draft: VoiceNote?
+    /// The note as it was when editing began. Only fields that differ from it are yours to save; everything
+    /// else (a new title from Afterword AI, details, smaller audio) keeps arriving underneath.
+    @State private var original: VoiceNote?
     @State private var topics = ""
     @State private var deleting = false
     @State private var aiProblem: String?
@@ -122,7 +125,9 @@ struct NoteDetailView: View {
                     ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { editing = false } }
                 }
                 .onAppear {
-                    draft = note
+                    // Coming back from the transcript keeps anything you were in the middle of typing.
+                    guard draft == nil else { return }
+                    draft = note; original = note
                     topics = note.topics.filter(TextAnalysis.isUseful).joined(separator: ", ")
                 }
                 .task(id: note.insight?.generatedAt) { await library.addDetails(id) }
@@ -135,7 +140,7 @@ struct NoteDetailView: View {
                         .presentationDetents([.large])
                 }
                 .confirmationDialog("Delete this recording?", isPresented: $deleting, titleVisibility: .visible) {
-                    Button("Delete recording", role: .destructive) { player.stop(); library.delete(id); dismiss() }
+                    Button("Delete recording", role: .destructive) { player.stop(); if library.delete(id) { dismiss() } }
                 } message: { Text("It moves to Recently deleted for 30 days, then it's gone for good.") }
             } else {
                 ContentUnavailableView("Note unavailable", systemImage: "waveform")
@@ -208,7 +213,7 @@ struct NoteDetailView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Eyebrow(note.recordedAt.formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()))
                 TextField("Title", text: Binding(
-                    get: { draft?.title ?? note.title },
+                    get: { draft?.title != original?.title ? (draft?.title ?? note.title) : note.title },
                     set: { draft?.title = $0.isEmpty ? note.title : $0 }), axis: .vertical)
                     .font(Theme.Fonts.display).foregroundStyle(Theme.ink).lineLimit(1...4).focused($editing)
                 if let original = note.originalName, !original.isEmpty, original != note.title {
@@ -609,15 +614,23 @@ struct NoteDetailView: View {
         Binding(get: { draft?[keyPath: keyPath] ?? fallback }, set: { draft?[keyPath: keyPath] = $0 })
     }
     private func hasChanges(_ current: VoiceNote) -> Bool {
-        guard let draft else { return false }
-        return draft.title != current.title || draft.recordedAt != current.recordedAt || draft.reflection != current.reflection
-            || topics != current.topics.filter(TextAnalysis.isUseful).joined(separator: ", ")
+        guard let draft, let original else { return false }
+        return draft.title != original.title || draft.recordedAt != original.recordedAt || draft.reflection != original.reflection
+            || topics != original.topics.filter(TextAnalysis.isUseful).joined(separator: ", ")
     }
+    /// Writes only what you changed onto the note as it is now.
     private func save(_ current: VoiceNote) {
-        guard var value = draft else { return }
-        value.mood = current.mood
-        value.topics = topics.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        library.update(value); draft = value
+        guard let draft, let original else { return }
+        var value = current
+        if draft.title != original.title { value.title = draft.title }
+        if draft.recordedAt != original.recordedAt { value.recordedAt = draft.recordedAt }
+        if draft.reflection != original.reflection { value.reflection = draft.reflection }
+        if topics != original.topics.filter(TextAnalysis.isUseful).joined(separator: ", ") {
+            value.topics = topics.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        library.update(value)
+        self.draft = value; self.original = value
+        topics = value.topics.filter(TextAnalysis.isUseful).joined(separator: ", ")
         editing = false
     }
 }

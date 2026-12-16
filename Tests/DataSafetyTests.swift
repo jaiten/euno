@@ -110,3 +110,20 @@ final class DataSafetyTests: XCTestCase {
         XCTAssertTrue(store.feelingMix(in: store.currentWeek).isEmpty, "no reflection yet, so no feelings")
     }
 }
+
+@MainActor
+final class StaleIndexTests: XCTestCase {
+    /// Deleting a different note while one is being worked on must not shift edits onto the wrong note.
+    func testDeleteAnotherNoteWhileProcessing() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = LibraryStore(root: directory, inboxes: [], autoProcess: false)
+        var busy = VoiceNote(title: "busy", filename: "b.m4a", digest: "b", recordedAt: Date(), duration: 10)
+        busy.status = .processing
+        let other = VoiceNote(title: "other", filename: "o.m4a", digest: "o", recordedAt: Date(), duration: 10)
+        store.notes = [other, busy]
+        XCTAssertFalse(store.delete(busy.id), "the note being worked on can't be deleted")
+        XCTAssertTrue(store.delete(other.id), "another note can, even while something is processing")
+        XCTAssertEqual(store.notes.map(\.title), ["busy"])
+    }
+}
