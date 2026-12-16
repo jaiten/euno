@@ -149,7 +149,7 @@ enum CheckIns {
 /// The daily check-in reminder, a local notification only.
 @MainActor final class CheckInReminder: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
     static let shared = CheckInReminder()
-    static let identifier = "daily-check-in"
+    nonisolated static let identifier = "daily-check-in"
     private let defaults = UserDefaults.standard
 
     @Published var enabled: Bool
