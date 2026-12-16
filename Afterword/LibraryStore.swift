@@ -262,7 +262,11 @@ final class LibraryStore: ObservableObject {
     /// in Afterword from a share sheet, and the share extension's App Group inbox.
     private func inboxDirectories() -> [URL] {
         if let inboxes { return inboxes }
-        var directories = [FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Inbox")]
+        // Recordings made in Afterword are staged in a folder the app owns, listed first so `addRecording`
+        // uses it. Documents/Inbox is where iOS hands over files from "Open In": apps may read and delete
+        // there but not write, so a recording moved into it fails on a real iPhone (the Simulator allows it).
+        let recordings = root.appendingPathComponent("Recordings", isDirectory: true)
+        var directories = [recordings, FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Inbox")]
         do { directories.append(try SharedInbox.directory()) } catch { message = error.localizedDescription }
         return directories
     }

@@ -294,6 +294,26 @@ final class AfterwordTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: inbox.path), [])
     }
 
+    /// Without injected inboxes, recordings are staged in the library's own folder, never Documents/Inbox,
+    /// which iOS makes read-only for the app on a real iPhone.
+    @MainActor func testRecordingsAreStagedInAFolderTheAppOwns() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let scratch = base.appendingPathComponent("rec")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let recording = scratch.appendingPathComponent("Recording Dec 16 at 9.00 AM.wav")
+        try makeAudio(at: recording)
+        let documentsInbox = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Inbox")
+        let before = (try? FileManager.default.contentsOfDirectory(atPath: documentsInbox.path)) ?? []
+        let library = base.appendingPathComponent("Library")
+        let store = LibraryStore(root: library, autoProcess: false)
+        await store.addRecording(recording)
+        XCTAssertFalse(store.message?.contains("Couldn't") ?? false, store.message ?? "")
+        XCTAssertTrue(store.notes.contains { $0.title == "Recording Dec 16 at 9.00 AM" })
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: documentsInbox.path)) ?? [], before)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.appendingPathComponent("Recordings").path), [])
+    }
+
     // MARK: Companion
 
     func testBasicInsightSuggestsMoodFromWordingOnly() {

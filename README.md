@@ -72,7 +72,7 @@ Wording sentiment is a lexical signal, not a diagnosis or a reliable mood readin
 
 ## Validation
 
-XCTest (60 tests) plus `server/` Node tests (9) covers search, metadata round trips, queue recovery, corrupt-index preservation, Voice Memos transfer and transcripts, History, the recorder, the companion, the cloud AI client (mocked network: retries, rate limits, unsupported options, bad replies) and memory. The live Apple Intelligence test skips where it isn't available; the live Gemini test runs only with `TEST_RUNNER_GEMINI_API_KEY` set. See `docs/DEVICE_CHECKLIST.md` for the real-device release gate.
+XCTest (61 tests) plus `server/` Node tests (9) covers search, metadata round trips, queue recovery, corrupt-index preservation, Voice Memos transfer and transcripts, History, the recorder, the companion, the cloud AI client (mocked network: retries, rate limits, unsupported options, bad replies) and memory. The live Apple Intelligence test skips where it isn't available; the live Gemini test runs only with `TEST_RUNNER_GEMINI_API_KEY` set. See `docs/DEVICE_CHECKLIST.md` for the real-device release gate.
 
 ## Architecture
 
