@@ -18,6 +18,10 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var checkIns: [CheckIn] = []
     /// Whether the companion adds new memories after reflecting. Existing ones are still used.
     @Published var learningEnabled = true { didSet { saveMemories() } }
+    /// Send each recording (made small) with its transcript, so Afterword AI can hear how you sounded. Off by default.
+    @Published var hearVoice = UserDefaults.standard.bool(forKey: "hearVoice") {
+        didSet { UserDefaults.standard.set(hearVoice, forKey: "hearVoice") }
+    }
     /// The cloud model to use; `.none` reads Settings. Tests inject one along with a mock session.
     var companionCloud: CloudAI.Configuration?? = .none
     var companionSession: URLSession = .shared
@@ -185,24 +189,31 @@ final class LibraryStore: ObservableObject {
         return context
     }
 
-    /// Notes analysed before pitch was measured get it measured once, the first time they're reflected on.
+    /// Notes measured by an older version of the voice analysis are measured again once, before they're reflected on.
     private func measurePitchIfNeeded(_ id: UUID) async {
-        guard let note = notes.first(where: { $0.id == id }), note.features != nil, note.features?.pitchChecked != true else { return }
+        guard let note = notes.first(where: { $0.id == id }), note.features != nil,
+              (note.features?.analysisVersion ?? 0) < VoiceAnalysis.version else { return }
         let url = audioURL(note)
-        let pitch = await Task.detached(priority: .utility) { try? PitchTracker.measure(url) }.value
-        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
-        notes[index].features?.pitchHz = pitch?.median
-        notes[index].features?.pitchRange = pitch?.rangeSemitones
-        notes[index].features?.pitchChecked = true
+        let result = await Task.detached(priority: .utility) { try? VoiceAnalysis.measure(url) }.value
+        guard let index = notes.firstIndex(where: { $0.id == id }), var features = notes[index].features else { return }
+        VoiceAnalysis.apply(result, to: &features, words: notes[index].transcript.split(whereSeparator: \.isWhitespace).count)
+        notes[index].features = features
     }
 
     /// Reflects on one note with full context, stores the result, and learns from it.
     @discardableResult private func generateInsight(for id: UUID) async -> NoteInsight? {
         await measurePitchIfNeeded(id)
         guard let note = notes.first(where: { $0.id == id }), !note.transcript.isEmpty else { return nil }
+        var audio: AudioClipInput?
+        if hearVoice, (companionCloud ?? CloudAI.Configuration.current()) != nil {
+            let url = audioURL(note)
+            audio = await Task.detached(priority: .utility) {
+                (try? AudioClip.wav(from: url)).map { AudioClipInput(wav: $0.data, seconds: $0.seconds, partial: $0.partial) }
+            }.value
+        }
         let insight = await Companion.insight(title: note.title, transcript: note.transcript, sentiment: note.sentiment,
                                               recordedAt: note.recordedAt, context: context(for: note),
-                                              cloud: companionCloud, session: companionSession)
+                                              cloud: companionCloud, session: companionSession, audio: audio)
         guard let index = notes.firstIndex(where: { $0.id == id }) else { return nil }
         var stored = insight
         if !learningEnabled { stored.learned = nil }

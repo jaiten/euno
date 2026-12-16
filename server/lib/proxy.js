@@ -13,6 +13,11 @@ const DEFAULTS = {
 };
 
 const MAX_BODY_BYTES = 120_000;
+// A request with a recording attached: ~3 minutes of 8 kHz WAV, base64, inside Vercel's 4.5 MB body limit.
+const MAX_AUDIO_BODY_BYTES = 4_400_000;
+const MAX_AUDIO_CHARS = 4_200_000;
+const AUDIO_FORMATS = new Set(["wav", "mp3"]);
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 // Two attempts must fit inside the function's 60-second limit.
 const ATTEMPT_TIMEOUT_MS = 27_000;
 const MAX_MESSAGES = 4;
@@ -55,16 +60,40 @@ export function sanitize(input, model) {
   if (!Array.isArray(messages) || messages.length === 0 || messages.length > MAX_MESSAGES) {
     return { error: `Send between 1 and ${MAX_MESSAGES} messages.` };
   }
-  let chars = 0;
+  let chars = 0, audioParts = 0;
+  const cleaned = [];
   for (const m of messages) {
-    if (!m || !ROLES.has(m.role) || typeof m.content !== "string") return { error: "Each message needs a role and text content." };
-    chars += m.content.length;
+    if (!m || !ROLES.has(m.role)) return { error: "Each message needs a role and text content." };
+    if (typeof m.content === "string") {
+      chars += m.content.length;
+      cleaned.push({ role: m.role, content: m.content });
+      continue;
+    }
+    // A user message may carry text parts and one recording.
+    if (m.role !== "user" || !Array.isArray(m.content) || m.content.length === 0 || m.content.length > 4) {
+      return { error: "Each message needs a role and text content." };
+    }
+    const parts = [];
+    for (const part of m.content) {
+      if (part?.type === "text" && typeof part.text === "string") {
+        chars += part.text.length;
+        parts.push({ type: "text", text: part.text });
+      } else if (part?.type === "input_audio" && typeof part.input_audio?.data === "string" && AUDIO_FORMATS.has(part.input_audio.format)) {
+        audioParts += 1;
+        const data = part.input_audio.data;
+        if (audioParts > 1 || data.length > MAX_AUDIO_CHARS || !BASE64.test(data)) return { error: "Send at most one short recording." };
+        parts.push({ type: "input_audio", input_audio: { data, format: part.input_audio.format } });
+      } else {
+        return { error: "Each message needs a role and text content." };
+      }
+    }
+    cleaned.push({ role: m.role, content: parts });
   }
   if (chars > MAX_CHARS) return { error: "This note is too long for Afterword AI." };
 
   const body = {
     model,
-    messages: messages.map(({ role, content }) => ({ role, content })),
+    messages: cleaned,
     max_completion_tokens: Math.min(Math.floor(number(input.max_completion_tokens ?? input.max_tokens, 2_000)), MAX_TOKENS),
     temperature: Math.min(Math.max(Number.isFinite(input.temperature) ? input.temperature : 0.6, 0), 1.2),
   };
@@ -153,7 +182,8 @@ export async function handle(request, rawEnv, deps = {}) {
   }
 
   const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) return error(413, "This note is too long for Afterword AI.");
+  const limit = text.length > MAX_BODY_BYTES && text.includes('"input_audio"') ? MAX_AUDIO_BODY_BYTES : MAX_BODY_BYTES;
+  if (text.length > limit) return error(413, "This note is too long for Afterword AI.");
   let input;
   try { input = JSON.parse(text); } catch { return error(400, "The request isn't valid JSON."); }
   const { body, error: invalid } = sanitize(input, env.AFTERWORD_MODEL || DEFAULTS.model);

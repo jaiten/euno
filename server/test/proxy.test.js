@@ -142,3 +142,15 @@ test("settings saved under the old EUNO_ names still work", async () => {
   assert.equal(up.calls[0].body.model, "old-model");
   assert.equal(settings({ EUNO_MODEL: "a", AFTERWORD_MODEL: "b" }).AFTERWORD_MODEL, "b", "New names win");
 });
+
+test("sanitize lets one recording through with the text, and nothing else", () => {
+  const audio = { type: "input_audio", input_audio: { data: "UklGRg==", format: "wav", extra: 1 } };
+  const { body } = sanitize({ messages: [{ role: "system", content: "s" },
+    { role: "user", content: [{ type: "text", text: "hi" }, audio] }] }, "m");
+  assert.deepEqual(body.messages[1].content, [{ type: "text", text: "hi" }, { type: "input_audio", input_audio: { data: "UklGRg==", format: "wav" } }]);
+  assert.ok(sanitize({ messages: [{ role: "user", content: [audio, audio] }] }, "m").error, "one recording only");
+  assert.ok(sanitize({ messages: [{ role: "system", content: [audio] }] }, "m").error, "only in user messages");
+  assert.ok(sanitize({ messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "x" } }] }] }, "m").error);
+  assert.ok(sanitize({ messages: [{ role: "user", content: [{ type: "input_audio", input_audio: { data: "not base64!", format: "wav" } }] }] }, "m").error);
+  assert.ok(sanitize({ messages: [{ role: "user", content: [{ type: "input_audio", input_audio: { data: "UklGRg==", format: "flac" } }] }] }, "m").error);
+});

@@ -247,6 +247,10 @@ struct NoteDetailView: View {
                     if !insight.observation.isEmpty {
                         Text(insight.observation).font(.subheadline).foregroundStyle(.secondary)
                     }
+                    if let heard = insight.heard {
+                        Label { Text(heard).font(.subheadline) } icon: { Image(systemName: "waveform").foregroundStyle(.tint) }
+                            .accessibilityLabel("How you sounded: \(heard)")
+                    }
                 }
                 .padding(.vertical, 4)
                 if !insight.question.isEmpty {
@@ -369,11 +373,20 @@ struct NoteDetailView: View {
                     LabeledContent("Wording", value: sentiment > 0.2 ? "More positive" : sentiment < -0.2 ? "More negative" : "Mixed or neutral")
                 }
                 if let features = note.features {
-                    LabeledContent("Speaking pace", value: "\(Int(features.wordsPerMinute)) wpm")
-                    LabeledContent("Quiet audio", value: "\(Int(features.pauseFraction * 100))%")
+                    LabeledContent("Overall pace", value: "\(Int(features.wordsPerMinute)) wpm")
+                    LabeledContent("Time in pauses", value: "\(Int(features.pauseFraction * 100))%")
                     LabeledContent("Average level", value: String(format: "%.1f dBFS", features.rmsDB))
                     if let pitch = features.pitchHz { LabeledContent("Pitch", value: "\(Int(pitch.rounded())) Hz") }
                     if let range = features.pitchRange { LabeledContent("Pitch movement", value: String(format: "%.1f semitones", range)) }
+                    if let rate = features.articulationRate { LabeledContent("Rate while talking", value: "\(Int(rate)) wpm") }
+                    if let perMinute = features.pausesPerMinute, let mean = features.meanPause {
+                        LabeledContent("Pauses", value: String(format: "%.0f/min · %.1f s avg", perMinute, mean))
+                    }
+                    if let longest = features.longestPause, longest > 0 { LabeledContent("Longest pause", value: String(format: "%.1f s", longest)) }
+                    if let variation = features.loudnessVariation { LabeledContent("Loudness variation", value: String(format: "%.1f dB", variation)) }
+                    if let clarity = features.clarityDB { LabeledContent("Voice clarity", value: String(format: "%.1f dB", clarity)) }
+                    if let shift = features.pitchShift { LabeledContent("Pitch, start → end", value: String(format: "%+.1f semitones", shift)) }
+                    if let shift = features.loudnessShift { LabeledContent("Loudness, start → end", value: String(format: "%+.1f dB", shift)) }
                 }
                 LabeledContent("Length", value: note.duration.clock)
                 LabeledContent("Status", value: note.status.rawValue.capitalized)

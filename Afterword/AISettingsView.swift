@@ -34,9 +34,17 @@ struct AISettingsView: View {
                     }
                 }
                 Section {
-                    LabeledContent("Reflections by", value: Companion.engineName)
+                    Toggle(isOn: $library.hearVoice) {
+                        Label("Let the AI hear my voice", systemImage: "waveform")
+                    }
                 } footer: {
-                    Text(Companion.appleAvailable ? "Runs on this iPhone. Your words don't leave it."
+                    Text("Sends each recording, made small, with its transcript so the AI can hear your tone: sighs, laughter, a tired or tense voice. Recordings go to Google's Gemini through Afterword's server for that one reflection and aren't kept. Off means only the words leave your iPhone.")
+                }
+                Section {
+                    LabeledContent("Reflections by", value: library.hearVoice && AfterwordAI.isConfigured ? "Afterword AI" : Companion.engineName)
+                } footer: {
+                    Text(library.hearVoice ? "Your transcripts and recordings are sent to Afterword AI to write reflections."
+                         : Companion.appleAvailable ? "Runs on this iPhone. Your words don't leave it."
                          : "Your transcripts are sent to Afterword AI to write reflections. Audio never leaves your iPhone.")
                 }
             }

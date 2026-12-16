@@ -163,13 +163,13 @@ struct CloudAI: Sendable {
 
     /// Sends one system + user message pair and returns the reply text.
     /// Retries rate limits and transient server errors, and drops optional parameters a server rejects.
-    func chat(system: String, user: String, json: Bool, maxTokens: Int = 2_000) async throws -> String {
+    func chat(system: String, user: String, json: Bool, maxTokens: Int = 2_000, audio: Data? = nil) async throws -> String {
         var options = RequestOptions(json: json, reasoning: configuration.provider.reasoningEffort)
         var attempt = 0
         while true {
             attempt += 1
             await Pacer.shared.wait(for: configuration.provider)
-            let (data, response) = try await send(path: "chat/completions", body: body(system: system, user: user, maxTokens: maxTokens, options: options))
+            let (data, response) = try await send(path: "chat/completions", body: body(system: system, user: user, maxTokens: maxTokens, options: options, audio: audio))
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             switch status {
             case 200..<300:
@@ -229,10 +229,14 @@ struct CloudAI: Sendable {
 
     struct RequestOptions { var json: Bool; var reasoning: String? }
 
-    private func body(system: String, user: String, maxTokens: Int, options: RequestOptions) -> [String: Any] {
+    private func body(system: String, user: String, maxTokens: Int, options: RequestOptions, audio: Data? = nil) -> [String: Any] {
+        // A recording goes alongside the text as an OpenAI-style audio part, which Gemini understands.
+        let content: Any = audio.map { clip -> [[String: Any]] in
+            [["type": "text", "text": user], ["type": "input_audio", "input_audio": ["data": clip.base64EncodedString(), "format": "wav"]]]
+        } ?? user
         var body: [String: Any] = [
             "model": configuration.model,
-            "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
+            "messages": [["role": "system", "content": system], ["role": "user", "content": content]],
             "temperature": 0.6,
             "max_completion_tokens": maxTokens
         ]

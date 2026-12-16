@@ -16,6 +16,8 @@ struct PitchTracker {
     private var pending: [Float] = []
     private var carry: (sum: Float, count: Int) = (0, 0)
     private(set) var pitches: [Double] = []
+    /// How periodic each voiced frame was (normalised autocorrelation peak, 0–1). Higher is a clearer, less breathy voice.
+    private(set) var clarity: [Double] = []
 
     init(sampleRate: Double) {
         step = max(1, Int((sampleRate / Self.rate).rounded()))
@@ -33,13 +35,18 @@ struct PitchTracker {
             if carry.count == step { pending.append(carry.sum / Float(step)); carry = (0, 0) }
         }
         while pending.count >= Self.hop {
-            if let pitch = Self.pitch(of: Array(pending[0..<Self.frame]), sampleRate: rate) { pitches.append(pitch) }
+            if let found = Self.analyse(Array(pending[0..<Self.frame]), sampleRate: rate) {
+                pitches.append(found.pitch); clarity.append(found.strength)
+            }
             pending.removeFirst(Self.hop)
         }
     }
 
     /// The pitch of one frame in Hz, or nil when it is quiet or not clearly voiced.
-    static func pitch(of samples: [Float], sampleRate: Double = rate) -> Double? {
+    static func pitch(of samples: [Float], sampleRate: Double = rate) -> Double? { analyse(samples, sampleRate: sampleRate)?.pitch }
+
+    /// The pitch of one frame and how strongly periodic it was, or nil when quiet or unvoiced.
+    static func analyse(_ samples: [Float], sampleRate: Double = rate) -> (pitch: Double, strength: Double)? {
         let n = samples.count
         var mean: Float = 0
         vDSP_meanv(samples, 1, &mean, vDSP_Length(n))
@@ -69,7 +76,7 @@ struct PitchTracker {
         let left = Double(scores[max(lag - 1, 0)]), mid = Double(scores[lag]), right = Double(scores[lag + 1])
         let curve = left - 2 * mid + right
         let offset = curve < 0 ? max(-0.5, min(0.5, 0.5 * (left - right) / curve)) : 0
-        return sampleRate / (Double(lag) + offset)
+        return (sampleRate / (Double(lag) + offset), Double(best))
     }
 
     /// Median pitch and how much it moved (10th to 90th percentile, in semitones), or nil with too little voiced speech.
@@ -107,6 +114,12 @@ enum VoiceSignals {
         var rmsDB: Double
         var pitchHz: Double?
         var pitchRange: Double?
+        var articulationRate: Double? = nil
+        var pausesPerMinute: Double? = nil
+        var meanPause: Double? = nil
+        var speechDB: Double? = nil
+        var loudnessVariation: Double? = nil
+        var clarityDB: Double? = nil
     }
 
     /// The person's typical voice, the median of their other notes, or nil with too few.
@@ -115,46 +128,82 @@ enum VoiceSignals {
             .compactMap(\.features).filter { $0.wordsPerMinute > 20 }.prefix(limit)
         guard others.count >= baselineMinimum else { return nil }
         func median(_ values: [Double]) -> Double? {
-            guard !values.isEmpty else { return nil }
+            guard values.count >= baselineMinimum else { return nil }
             let s = values.sorted(); return s.count.isMultiple(of: 2) ? (s[s.count / 2 - 1] + s[s.count / 2]) / 2 : s[s.count / 2]
         }
-        let pitches = others.compactMap(\.pitchHz), ranges = others.compactMap(\.pitchRange)
         return Baseline(wordsPerMinute: median(others.map(\.wordsPerMinute))!,
                         pauseFraction: median(others.map(\.pauseFraction))!,
                         rmsDB: median(others.map(\.rmsDB))!,
-                        pitchHz: pitches.count >= baselineMinimum ? median(pitches) : nil,
-                        pitchRange: ranges.count >= baselineMinimum ? median(ranges) : nil)
+                        pitchHz: median(others.compactMap(\.pitchHz)),
+                        pitchRange: median(others.compactMap(\.pitchRange)),
+                        articulationRate: median(others.compactMap(\.articulationRate)),
+                        pausesPerMinute: median(others.compactMap(\.pausesPerMinute)),
+                        meanPause: median(others.compactMap(\.meanPause)),
+                        speechDB: median(others.compactMap(\.speechDB)),
+                        loudnessVariation: median(others.compactMap(\.loudnessVariation)),
+                        clarityDB: median(others.compactMap(\.clarityDB)))
     }
 
-    /// One line per measurement for the AI prompt, compared with the baseline when there is one.
+    /// Each measurement in words, next to the person's usual where there is one.
     static func lines(_ f: VoiceFeatures, baseline b: Baseline?) -> [String] {
         var lines: [String] = []
-        var pace = "Pace: \(Int(f.wordsPerMinute.rounded())) words per minute"
-        if let b, b.wordsPerMinute > 0 {
-            let change = f.wordsPerMinute / b.wordsPerMinute - 1
-            pace += change > 0.15 ? " (faster than usual for them, usually about \(Int(b.wordsPerMinute.rounded())))"
-                : change < -0.15 ? " (slower than usual for them, usually about \(Int(b.wordsPerMinute.rounded())))" : " (about their usual)"
+        func usual(_ value: Double, _ base: Double?, up: Double, down: Double, more: String, less: String, show: (Double) -> String) -> String {
+            guard let base, base > 0 else { return "" }
+            let ratio = value / base
+            return ratio > up ? " (\(more) than usual for them, usually about \(show(base)))"
+                : ratio < down ? " (\(less) than usual for them, usually about \(show(base)))" : " (about their usual)"
+        }
+        let wpm = { (v: Double) in "\(Int(v.rounded()))" }
+        if let rate = f.articulationRate {
+            lines.append("Speaking rate while talking: \(wpm(rate)) words per minute"
+                         + usual(rate, b?.articulationRate, up: 1.12, down: 0.88, more: "faster", less: "slower", show: wpm))
         } else {
-            pace += f.wordsPerMinute < 110 ? " (on the slow side)" : f.wordsPerMinute > 170 ? " (on the fast side)" : " (a moderate pace)"
+            var pace = "Pace: \(wpm(f.wordsPerMinute)) words per minute"
+            if let b, b.wordsPerMinute > 0 {
+                pace += usual(f.wordsPerMinute, b.wordsPerMinute, up: 1.15, down: 0.85, more: "faster", less: "slower", show: wpm)
+            } else {
+                pace += f.wordsPerMinute < 110 ? " (on the slow side)" : f.wordsPerMinute > 170 ? " (on the fast side)" : " (a moderate pace)"
+            }
+            lines.append(pace)
         }
-        lines.append(pace)
 
-        var pauses = "Pauses and silence: \(Int((f.pauseFraction * 100).rounded()))% of the recording"
-        if let b {
-            let change = f.pauseFraction - b.pauseFraction
-            pauses += change > 0.1 ? " (more than usual for them, usually about \(Int((b.pauseFraction * 100).rounded()))%)"
-                : change < -0.1 ? " (less than usual for them, usually about \(Int((b.pauseFraction * 100).rounded()))%)" : " (about their usual)"
+        if let perMinute = f.pausesPerMinute, let mean = f.meanPause {
+            var line = "Pauses: \(Int(perMinute.rounded())) a minute, about \(String(format: "%.1f", mean)) s each"
+            if let longest = f.longestPause, longest >= 2 { line += ", longest \(String(format: "%.1f", longest)) s" }
+            var notes: [String] = []
+            if let base = b?.meanPause, base > 0 {
+                if mean / base > 1.35 { notes.append("longer than usual for them") } else if mean / base < 0.7 { notes.append("shorter than usual for them") }
+            }
+            if let base = b?.pausesPerMinute, base > 0 {
+                if perMinute / base > 1.35 { notes.append("more often than usual") } else if perMinute / base < 0.65 { notes.append("less often than usual") }
+            }
+            if b?.meanPause != nil { line += notes.isEmpty ? " (about their usual)" : " (\(notes.joined(separator: ", ")))" }
+            lines.append(line)
+        } else {
+            var pauses = "Pauses and silence: \(Int((f.pauseFraction * 100).rounded()))% of the recording"
+            if let b {
+                let change = f.pauseFraction - b.pauseFraction
+                pauses += change > 0.1 ? " (more than usual for them, usually about \(Int((b.pauseFraction * 100).rounded()))%)"
+                    : change < -0.1 ? " (less than usual for them, usually about \(Int((b.pauseFraction * 100).rounded()))%)" : " (about their usual)"
+            }
+            lines.append(pauses)
         }
-        lines.append(pauses)
 
-        if let b {
+        if let speech = f.speechDB, let base = b?.speechDB {
+            let change = speech - base
+            lines.append(change > 4 ? "Loudness: louder than usual for them" : change < -4 ? "Loudness: quieter than usual for them" : "Loudness: about their usual")
+        } else if let b, f.speechDB == nil {
             let change = f.rmsDB - b.rmsDB
             lines.append(change > 4 ? "Loudness: louder than usual for them" : change < -4 ? "Loudness: quieter than usual for them" : "Loudness: about their usual")
+        }
+        if let variation = f.loudnessVariation, let base = b?.loudnessVariation, base > 0 {
+            if variation / base < 0.75 { lines.append("Loudness was more even, less expressive than usual for them") }
+            else if variation / base > 1.3 { lines.append("Loudness rose and fell more than usual for them") }
         }
 
         if let pitch = f.pitchHz {
             var line = "Pitch: around \(Int(pitch.rounded())) Hz"
-            if let b, let usual = b.pitchHz {
+            if let usual = b?.pitchHz {
                 let semitones = 12 * log2(pitch / usual)
                 line += semitones > 1.5 ? " (higher than usual for them)" : semitones < -1.5 ? " (lower than usual for them)" : " (about their usual)"
             }
@@ -162,7 +211,7 @@ enum VoiceSignals {
         }
         if let range = f.pitchRange {
             var line = "Pitch movement: about \(Int(range.rounded())) semitones"
-            if let b, let usual = b.pitchRange, usual > 0 {
+            if let usual = b?.pitchRange, usual > 0 {
                 line += range < usual * 0.75 ? " (flatter, more monotone than usual for them)"
                     : range > usual * 1.3 ? " (more animated, more varied than usual for them)" : " (about their usual)"
             } else {
@@ -170,6 +219,15 @@ enum VoiceSignals {
             }
             lines.append(line)
         }
+        if let clarity = f.clarityDB, let base = b?.clarityDB {
+            let change = clarity - base
+            if change < -2 { lines.append("Voice quality: breathier or rougher than usual for them") }
+            else if change > 2 { lines.append("Voice quality: clearer, steadier than usual for them") }
+        }
+        var arc: [String] = []
+        if let shift = f.pitchShift, abs(shift) >= 1.5 { arc.append("pitch \(shift > 0 ? "rose" : "fell") about \(Int(abs(shift).rounded())) semitones") }
+        if let shift = f.loudnessShift, abs(shift) >= 3 { arc.append(shift > 0 ? "they got louder" : "they got quieter") }
+        if !arc.isEmpty { lines.append("From the start of the note to the end: " + arc.joined(separator: " and ")) }
         return lines
     }
 
@@ -181,7 +239,8 @@ enum VoiceSignals {
 
     /// How to use voice measurements, shared by every model.
     static let guide = """
-        You may also get rough measurements of how the person sounded: pace, pauses, loudness and pitch, often \
+        You may also get rough measurements of how the person sounded: speaking rate, pauses, loudness, pitch, \
+        voice quality and how these changed from the start of the note to the end, often \
         compared with their own usual. Treat these as faint hints only. Microphones, rooms, reading aloud and \
         background noise all change them, so never infer a feeling from the voice alone, never let it override \
         what they actually said, and never speculate about what a measurement means or what it did to them. \

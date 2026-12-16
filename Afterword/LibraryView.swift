@@ -404,7 +404,7 @@ struct HelpView: View {
                             "People, routines, what helps. Edit or turn off in Memory.")
                 }
                 Section("Privacy") {
-                    HelpRow("lock.fill", .gray, "Audio stays on your iPhone", "Recordings and transcription never leave it.")
+                    HelpRow("lock.fill", .gray, "Audio stays on your iPhone", "Transcription happens on it. Recordings leave it only if you turn on Let the AI hear my voice in Memory.")
                     HelpRow("icloud.slash", .gray, "Text goes to the AI only",
                             "On iPhones without Apple Intelligence, transcripts go to Afterword AI. No ads, no tracking.")
                 }

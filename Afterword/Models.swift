@@ -19,6 +19,22 @@ struct VoiceFeatures: Codable {
     var pitchRange: Double? = nil
     /// Pitch has been looked for, even if there was too little voiced speech to measure it.
     var pitchChecked: Bool? = nil
+    /// Which version of `VoiceAnalysis` measured the rest; older notes are measured again once.
+    var analysisVersion: Int? = nil
+    /// Words per minute while actually talking (silence left out).
+    var articulationRate: Double? = nil
+    /// Pauses of 0.3 s or more between words: how often, how long on average, and the longest.
+    var pausesPerMinute: Double? = nil
+    var meanPause: Double? = nil
+    var longestPause: Double? = nil
+    /// Loudness of speech alone (dBFS), and how much it rose and fell (standard deviation, dB).
+    var speechDB: Double? = nil
+    var loudnessVariation: Double? = nil
+    /// Harmonics-to-noise estimate in dB: lower is breathier or rougher.
+    var clarityDB: Double? = nil
+    /// Change from the first third of the speech to the last: pitch in semitones, loudness in dB.
+    var pitchShift: Double? = nil
+    var loudnessShift: Double? = nil
     var description: String {
         let pace = wordsPerMinute < 110 ? "Slower speech" : wordsPerMinute > 170 ? "Faster speech" : "Moderate pace"
         return "\(pace) · \(Int(pauseFraction * 100))% quiet audio"

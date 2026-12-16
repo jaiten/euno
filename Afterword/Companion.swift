@@ -22,10 +22,19 @@ struct NoteInsight: Codable, Equatable {
     var learned: [String]? = nil
     /// Circumstances true right now that will change ("Is travelling in Japan"), remembered with a date.
     var situations: [String]? = nil
+    /// How the person sounded, from the AI listening to the recording itself (only with Hear My Voice on).
+    var heard: String? = nil
     /// People the note talks about. Nil when it hasn't been looked for yet.
     var people: [PersonMention]? = nil
 
     var isDeep: Bool { source != .basic }
+}
+
+/// A note's recording, made small to send to the AI.
+struct AudioClipInput {
+    var wav: Data
+    var seconds: Double
+    var partial: Bool
 }
 
 /// Someone a note mentions: a name ("Maya") or, without one, a role ("Mom", "Manager").
@@ -108,7 +117,7 @@ enum Companion {
     /// then a simple word-choice suggestion. `context` is what the companion knows about the person.
     static func insight(title: String, transcript: String, sentiment: Double?, recordedAt: Date? = nil,
                         context: CompanionContext = .init(), cloud: CloudAI.Configuration?? = .none,
-                        session: URLSession = .shared) async -> NoteInsight {
+                        session: URLSession = .shared, audio: AudioClipInput? = nil) async -> NoteInsight {
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         let crisis = mentionsCrisis(text)
         let cloud: CloudAI.Configuration? = cloud ?? CloudAI.Configuration.current()
@@ -116,7 +125,8 @@ enum Companion {
         guard !text.isEmpty else { return basicInsight(transcript: text, sentiment: sentiment) }
 
         #if canImport(FoundationModels)
-        if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, cloud?.preferOverApple != true {
+        // With a recording to listen to, the cloud model goes first: Apple's model can't hear audio.
+        if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, cloud?.preferOverApple != true, audio == nil || cloud == nil {
             if var insight = try? await aiInsight(title: title, transcript: text, recordedAt: recordedAt, context: context) {
                 insight.needsSupport = insight.needsSupport || crisis
                 return insight
@@ -125,8 +135,15 @@ enum Companion {
         #endif
         if let cloud {
             do {
-                var insight = try await cloudInsight(title: title, transcript: text, recordedAt: recordedAt, context: context,
-                                                     client: CloudAI(configuration: cloud, session: session))
+                let client = CloudAI(configuration: cloud, session: session)
+                var insight: NoteInsight
+                do {
+                    insight = try await cloudInsight(title: title, transcript: text, recordedAt: recordedAt, context: context,
+                                                     client: client, audio: audio)
+                } catch where audio != nil && !(error is CancellationError) {
+                    // If the recording can't be sent or heard, reflect on the words alone.
+                    insight = try await cloudInsight(title: title, transcript: text, recordedAt: recordedAt, context: context, client: client)
+                }
                 insight.needsSupport = insight.needsSupport || crisis
                 return insight
             } catch is CancellationError {
@@ -204,9 +221,14 @@ enum Companion {
 
     /// Asks the cloud model for the same reflection Apple's model writes, as JSON, and validates every field.
     static func cloudInsight(title: String, transcript: String, recordedAt: Date?, context: CompanionContext,
-                             client: CloudAI) async throws -> NoteInsight {
-        let prompt = notePrompt(title: title, transcript: transcript, recordedAt: recordedAt, context: context, limit: 24_000)
-        let reply = try await client.chat(system: instructions + "\n\n" + cloudFormat, user: prompt, json: true)
+                             client: CloudAI, audio: AudioClipInput? = nil) async throws -> NoteInsight {
+        var prompt = notePrompt(title: title, transcript: transcript, recordedAt: recordedAt, context: context, limit: 24_000)
+        var system = instructions + "\n\n" + cloudFormat
+        if let audio {
+            prompt += "\nThe recording itself is attached" + (audio.partial ? " (the first \(Int(audio.seconds / 60)) minutes or so)." : ".")
+            system += "\n\n" + listenGuide
+        }
+        let reply = try await client.chat(system: system, user: prompt, json: true, maxTokens: 2_500, audio: audio?.wav)
         guard let object = CloudAI.jsonObject(in: reply) else { throw CloudAIError.unreadable }
         return try parseCloudInsight(object, model: client.configuration.displayName)
     }
@@ -236,7 +258,9 @@ enum Companion {
                            observation: text("observation"),
                            question: text("question"),
                            needsSupport: support, source: .cloudAI, model: model,
-                           learned: Array(remember.prefix(3)), situations: Array(situations.prefix(2)), people: people)
+                           learned: Array(remember.prefix(3)), situations: Array(situations.prefix(2)),
+                           heard: (object["heard"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 },
+                           people: people)
     }
 
     /// People from a cloud reply: [{"name", "relation"}] or ["Maya (sister)"]. Missing means none.
@@ -297,6 +321,18 @@ enum Companion {
         prompt += VoiceSignals.prompt(context.voice)
         return prompt
     }
+
+    /// How to use the recording when the model can hear it.
+    static let listenGuide = """
+        You can also hear the recording. Listen to how they sound, not just what they say: tone, energy, \
+        warmth or flatness, tension, sighs, laughter, crying, a shaky or tight voice, hesitations, rushing, \
+        sarcasm. Let what you hear inform the feelings and mood alongside their words, but their words come first \
+        and a voice can mislead (tiredness, a cold, a noisy room). Add one more key to the JSON, "heard": one or two \
+        short, tentative sentences on how they sounded, to "you", e.g. "Your voice sounded tired but warmer when you \
+        talked about your sister." Describe only what is clearly audible; if nothing stands out, say so simply. \
+        The rough on-device measurements may disagree with what you hear; trust your ears for tone and the \
+        measurements only as a comparison with their usual.
+        """
 
     /// What's worth remembering, shared by both models.
     static let rememberGuide = """
