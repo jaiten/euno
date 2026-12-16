@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Afterword's visual vocabulary, taken from the app icon: deep oxblood and a burnt-orange corner.
-/// Light mode is clean white with soft warm-grey cards; dark mode is a warm near-black so the colours still glow.
+/// Light mode is crisp white cards on a soft warm-grey page, the way Apple's own apps layer; dark mode is a warm near-black so the colours still glow.
 enum Theme {
     private static func dynamic(light: UInt32, dark: UInt32) -> Color {
         Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
@@ -16,13 +16,16 @@ enum Theme {
     /// The AI's voice, and nothing else: the sparkle, the "THIS WEEK"/"AFTERWORD" eyebrows, the live waveform head.
     static let ember = dynamic(light: 0xB24A23, dark: 0xF0A06A)
     /// The page behind everything.
-    static let canvas = dynamic(light: 0xFFFFFF, dark: 0x0E0C0B)
+    static let canvas = dynamic(light: 0xF4F2EF, dark: 0x0E0C0B)
     /// Cards and list rows.
-    static let card = dynamic(light: 0xF6F4F1, dark: 0x1D1918)
+    static let card = dynamic(light: 0xFFFFFF, dark: 0x1D1918)
     /// Fills inside cards: chips, pills, tracks.
-    static let well = dynamic(light: 0xEDEAE6, dark: 0x2A2320)
+    static let well = dynamic(light: 0xF1EEEA, dark: 0x2A2320)
     /// Hairlines and the player track.
-    static let line = dynamic(light: 0xE4E0DB, dark: 0x3A302B)
+    static let line = dynamic(light: 0xE8E3DD, dark: 0x3A302B)
+    /// The week card's wash: white warming into a blush of ember, so the AI's card leads the page.
+    static let heroTop = dynamic(light: 0xFFFFFF, dark: 0x221C1A)
+    static let heroBottom = dynamic(light: 0xFBEBE3, dark: 0x2A1E1A)
     /// Text: warm ink instead of pure black, and two warm greys that stay readable on cream.
     static let ink = dynamic(light: 0x2A1F1C, dark: 0xF3E9DC)
     static let ink2 = dynamic(light: 0x6B5F57, dark: 0xA89C93)
@@ -84,7 +87,7 @@ enum Theme {
         bar.titleTextAttributes = [.font: serif(17, .semibold), .foregroundColor: ink]
         let seg = UISegmentedControl.appearance()
         seg.selectedSegmentTintColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x3A302B) : UIColor(hex: 0xFFFFFF) }
-        seg.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x1D1918) : UIColor(hex: 0xEEEBE7) }
+        seg.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x1D1918) : UIColor(hex: 0xE8E5E1) }
         seg.setTitleTextAttributes([.foregroundColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xA89C93) : UIColor(hex: 0x6B5F57) }], for: .normal)
         seg.setTitleTextAttributes([.foregroundColor: ink, .font: UIFont.systemFont(ofSize: 14, weight: .semibold)], for: .selected)
     }

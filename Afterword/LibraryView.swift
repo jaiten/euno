@@ -29,8 +29,13 @@ struct LibraryView: View {
     private var queued: Int { library.notes.filter { $0.status == .queued }.count }
     private var busy: Bool { library.importing || library.processing || library.overviewLoading || !library.reflecting.isEmpty || !library.detailing.isEmpty }
 
+    /// Notes on screen, for the date scrubber. Only the scrubber reads it, so scrolling doesn't redraw Home.
+    @State private var onScreen = OnScreen()
+    private var scrubbable: Bool { query.isEmpty && filtered.count >= 12 }
+
     var body: some View {
         NavigationStack {
+          ScrollViewReader { proxy in
             CardList {
                 statusSection
                 if query.isEmpty && moodFilter == nil {
@@ -49,6 +54,9 @@ struct LibraryView: View {
                         Section {
                             ForEach(group.notes) { note in
                                 NavigationLink(value: note.id) { NoteRow(note: note) }
+                                    .id(note.id)
+                                    .onAppear { onScreen.ids.insert(note.id) }
+                                    .onDisappear { onScreen.ids.remove(note.id) }
                                     .swipeActions(edge: .trailing) {
                                         Button(role: .destructive) { pendingDelete = note } label: { Label("Delete", systemImage: "trash") }
                                     }
@@ -61,6 +69,16 @@ struct LibraryView: View {
             .listSectionSpacing(Theme.Space.section - 8)
             .contentMargins(.top, 0, for: .scrollContent)
             .edgeFades()
+            .overlay(alignment: .trailing) {
+                if scrubbable {
+                    DateScrubber(notes: filtered, onScreen: onScreen) { id in
+                        proxy.scrollTo(id, anchor: .top)
+                    }
+                    .padding(.top, 8).padding(.bottom, 64).padding(.trailing, 10)
+                }
+            }
+            .scrollIndicators(scrubbable ? .hidden : .automatic)
+          }
             .animation(.default, value: library.notes.map(\.id))
             .navigationTitle(moodFilter.map { "\($0.plainName) notes" } ?? (query.isEmpty ? "" : "Afterword"))
             .navigationBarTitleDisplayMode(moodFilter == nil ? .inline : .large)
@@ -218,6 +236,8 @@ struct LibraryView: View {
             CheckInCard(today: today, streak: CheckIns.streak(library.checkIns)) {
                 if let today { editingCheckIn = today } else { checkingIn = true }
             }
+            // Today's feeling tints its card, so the page carries some of your colour.
+            .listRowBackground(ZStack { Theme.card; (today?.area?.color ?? .clear).opacity(0.1) })
         }
     }
 

@@ -189,6 +189,7 @@ struct WeekCarousel: View {
             .indexViewStyle(.page(backgroundDisplayMode: .never))
             .frame(height: weeks.count > 1 ? 222 : 196)
             .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
             .onAppear { UIPageControl.appearance().currentPageIndicatorTintColor = UIColor(Theme.accent); UIPageControl.appearance().pageIndicatorTintColor = UIColor(Theme.line) }
         }
     }
@@ -234,7 +235,11 @@ struct WeekCard: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+            shape.fill(LinearGradient(colors: [Theme.heroTop, Theme.heroBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(shape.strokeBorder(Theme.ember.opacity(0.14), lineWidth: 1))
+        }
         .padding(.horizontal, 1)
         .contentShape(Rectangle())
         .onTapGesture { if overview != nil { open() } }
