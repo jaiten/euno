@@ -419,6 +419,7 @@ final class LibraryStore: ObservableObject {
         notes[index].insight?.takeaway = details.takeaway.isEmpty ? nil : details.takeaway
         notes[index].insight?.keyPoints = details.keyPoints
         notes[index].insight?.quotes = details.quotes
+        notes[index].insight?.intentions = details.intentions.isEmpty ? nil : details.intentions
         save()
     }
 

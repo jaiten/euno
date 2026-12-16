@@ -111,7 +111,7 @@ struct CompanionContext: Equatable {
             text += "(\"\(parent.title)\", \(ago)):\n"
             text += "- What I said then: \(insight.isDeep ? insight.summary : String(parent.transcript.prefix(600)))\n"
             if !insight.observation.isEmpty { text += "- What you reflected back: \(insight.observation)\n" }
-            text += "- What you asked: \(note.prompt ?? insight.question)\n"
+            if let asked = note.prompt ?? (insight.question.isEmpty ? nil : insight.question) { text += "- What you asked: \(asked)\n" }
             text += "Reply to my answer as the next turn of that conversation: respond to what I just said, briefly. "
             text += "Don't repeat your earlier reflection. Your question can go one step deeper, or gently close the thread."
             return text

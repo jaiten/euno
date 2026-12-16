@@ -6,6 +6,10 @@ struct LibraryView: View {
     @State private var query = ""
     /// Search results, worked out once you pause typing rather than on every key and every redraw.
     @State private var hits: [NoteSearch.Hit] = []
+    /// A question in the search field: the notes that answer it and Afterword AI's short recap.
+    @State private var smart: SmartSearch.Result?
+    @State private var recap: String?
+    @State private var recapping = false
     @State private var searchedFor = ""
     @State private var moodFilter: FeelingArea?
     @State private var importer = false
@@ -96,9 +100,23 @@ struct LibraryView: View {
                 if !searchedFor.isEmpty { try? await Task.sleep(for: .milliseconds(180)) }
                 guard !Task.isCancelled else { return }
                 let pool = library.notes.filter { moodFilter == nil || FeelingArea.of($0) == moodFilter }
-                let found = await Task.detached(priority: .userInitiated) { NoteSearch.search(text, in: pool) }.value
-                guard !Task.isCancelled else { return }
-                hits = found; searchedFor = text
+                if SmartSearch.isQuestion(text) {
+                    let result = await Task.detached(priority: .userInitiated) { SmartSearch.find(text, in: pool) }.value
+                    guard !Task.isCancelled else { return }
+                    if smart?.notes.map(\.id) != result.notes.map(\.id) { recap = nil }
+                    smart = result; hits = []; searchedFor = text
+                    // The recap waits until you've stopped typing for a moment.
+                    try? await Task.sleep(for: .milliseconds(900))
+                    guard !Task.isCancelled, !result.notes.isEmpty, recap == nil else { return }
+                    recapping = true
+                    let answer = await SmartSearch.recap(text, result: result)
+                    guard !Task.isCancelled else { return }
+                    recap = answer; recapping = false
+                } else {
+                    let found = await Task.detached(priority: .userInitiated) { NoteSearch.search(text, in: pool) }.value
+                    guard !Task.isCancelled else { return }
+                    smart = nil; recap = nil; hits = found; searchedFor = text
+                }
             }
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
             .navigationDestination(for: NoteRoute.self) { NoteDetailView(id: $0.id, match: $0.match) }
@@ -216,8 +234,11 @@ struct LibraryView: View {
     /// Search results with the matching words in context, best first.
     @ViewBuilder private var searchResults: some View {
         let byID = Dictionary(library.notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        if searchedFor != query.trimmingCharacters(in: .whitespaces) {
+        // While you type, the last results stay up rather than blinking to a spinner.
+        if searchedFor != query.trimmingCharacters(in: .whitespaces) && smart == nil && hits.isEmpty {
             HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
+        } else if let smart {
+            smartResults(smart)
         } else if hits.isEmpty {
             ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
         } else {
@@ -230,6 +251,44 @@ struct LibraryView: View {
             } header: {
                 SectionLabel("\(hits.count) \(hits.count == 1 ? "note" : "notes")")
             }
+        }
+    }
+
+    /// A question's answer: what was found and how it felt, Afterword AI's recap, then the notes themselves.
+    @ViewBuilder private func smartResults(_ result: SmartSearch.Result) -> some View {
+        let count = result.notes.count
+        let about = result.question.topics.map(\.[0]).joined(separator: " and ")
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(count == 0 ? "No notes found" : "\(count) \(count == 1 ? "note" : "notes")"
+                     + (about.isEmpty ? "" : " about \(about)")
+                     + (result.question.rangeLabel.map { " from \($0)" } ?? ""))
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink2)
+                if !result.mix.isEmpty {
+                    FeelingStrip(mix: result.mix).frame(height: 8)
+                    FeelingWords(mix: result.mix, separator: "  ·  ", showPercent: true)
+                        .font(.system(size: 17, design: .serif)).italic()
+                }
+                if let recap {
+                    Text(recap).font(.system(size: 18, design: .serif))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if recapping {
+                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Looking back…").foregroundStyle(.secondary) }
+                } else if count == 0 {
+                    Text(result.question.rangeLabel == nil && about.isEmpty
+                         ? "Try naming a time or a topic, like \u{201C}how was I feeling about work in October\u{201D}."
+                         : "Nothing you recorded matches that. Try a wider time or a different word.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 6)
+        } header: { SectionLabel("Afterword AI", ai: true) }
+        if count > 0 {
+            Section {
+                ForEach(result.notes.reversed()) { note in
+                    NavigationLink(value: note.id) { NoteRow(note: note) }
+                }
+            } header: { SectionLabel("The notes") }
         }
     }
 

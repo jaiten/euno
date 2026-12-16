@@ -368,7 +368,7 @@ final class AfterwordTests: XCTestCase {
         print("AI insight:", insight)
         XCTAssertEqual(insight.source, .onDeviceAI)
         XCTAssertFalse(insight.summary.isEmpty)
-        XCTAssertFalse(insight.question.isEmpty)
+        XCTAssertFalse(insight.observation.isEmpty)
         XCTAssertNotNil(insight.suggestedMood)
         XCTAssertFalse(insight.needsSupport)
     }

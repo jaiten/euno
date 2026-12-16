@@ -36,8 +36,20 @@ struct NoteInsight: Codable, Equatable {
     var keyPoints: [String]? = nil
     /// Short phrases the person said, word for word, that carried the most weight.
     var quotes: [String]? = nil
+    /// How the feeling moved through the note ("tense → calmer"). Nil when it stayed level or wasn't asked for.
+    var arc: String? = nil
+    /// Things the person said they'd do or decided ("Call Maya on Sunday").
+    var intentions: [String]? = nil
 
     var hasDetails: Bool { keyPoints != nil }
+
+    /// The one thing worth noticing. Reflections from before the mirror carried a question and a longer,
+    /// gentler observation; for those the takeaway is the closer fit.
+    var notice: String? {
+        let observation = self.observation.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !question.isEmpty, let takeaway, !takeaway.isEmpty { return takeaway }
+        return observation.isEmpty ? takeaway : observation
+    }
 
     var isDeep: Bool { source != .basic }
 }
@@ -271,13 +283,25 @@ enum Companion {
                            suggestedMood: Mood(rawValue: moodName).flatMap { $0 == .unassigned ? nil : $0 },
                            feelings: Array(feelings.prefix(4)),
                            observation: text("observation"),
-                           question: text("question"),
+                           question: "",
                            needsSupport: support, source: .cloudAI, model: model,
                            learned: Array(remember.prefix(3)), situations: Array(situations.prefix(2)),
                            heard: (object["heard"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 },
                            title: cleanTitle(object["title"] as? String),
                            feelingMix: NoteInsight.parseMix(object["feeling_mix"]),
-                           people: people)
+                           people: people,
+                           arc: cleanArc(object["arc"] as? String))
+    }
+
+    /// "Tense -> calmer" or "tense, then calmer" becomes "tense → calmer"; a single word or nothing means it stayed level.
+    static func cleanArc(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let parts = raw.replacingOccurrences(of: "->", with: "→").replacingOccurrences(of: ", then ", with: "→")
+            .replacingOccurrences(of: " then ", with: "→")
+            .split(separator: "→").map { $0.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).lowercased() }
+            .filter { !$0.isEmpty && $0.count <= 20 }
+        guard parts.count >= 2 else { return nil }
+        return parts.prefix(4).joined(separator: " → ")
     }
 
     /// People from a cloud reply: [{"name", "relation"}] or ["Maya (sister)"]. Missing means none.
@@ -381,6 +405,7 @@ enum Companion {
         var takeaway: String
         var keyPoints: [String]
         var quotes: [String]
+        var intentions: [String] = []
     }
 
     static let detailsSystem = """
@@ -393,7 +418,8 @@ enum Companion {
         {
           "takeaway": "1 or 2 sentences, at most 40 words, on the most important thing to take from this note: a gentle insight about what seems to matter to you here, not a summary and not a to-do list. Starting with \\"You\\" is fine.",
           "key_points": ["3 to 5 short points, each under 16 words, on the specific things you talked about: events, people by name, decisions, worries, plans. In the order they came up. Write them as short phrases about \\"you\\" (\\"Called your sister on the way back\\"), never with I, me or my."],
-          "quotes": ["2 or 3 phrases copied exactly, word for word, from the transcript (6 to 25 words each) that carried the most feeling or meaning. Copy them exactly; do not fix grammar or join separate sentences."]
+          "quotes": ["2 or 3 phrases copied exactly, word for word, from the transcript (6 to 25 words each) that carried the most feeling or meaning. Copy them exactly; do not fix grammar or join separate sentences."],
+          "intentions": ["0 to 3 things you said you would do, decided, or want to change, each under 12 words, as you put them (\"Call Maya on Sunday\"). Only what you actually said; usually none."]
         }
         For a very short or practical note, use fewer points and quotes rather than padding.
         """
@@ -409,7 +435,8 @@ enum Companion {
             let user = "Title: \(title)\nTranscript:\n\"\"\"\n\(text.prefix(5_000))\n\"\"\""
             if let result = try? await LanguageModelSession(instructions: detailsSystem)
                 .respond(to: user, generating: GeneratedDetails.self).content {
-                return clean(Details(takeaway: result.takeaway, keyPoints: result.keyPoints, quotes: result.quotes), transcript: text)
+                return clean(Details(takeaway: result.takeaway, keyPoints: result.keyPoints, quotes: result.quotes,
+                                     intentions: result.intentions), transcript: text)
             }
         }
         #endif
@@ -424,7 +451,8 @@ enum Companion {
     static func parseDetails(_ object: [String: Any], transcript: String) -> Details? {
         func list(_ key: String) -> [String] { (object[key] as? [Any] ?? []).compactMap { $0 as? String } }
         let takeaway = (object["takeaway"] as? String) ?? ""
-        return clean(Details(takeaway: takeaway, keyPoints: list("key_points"), quotes: list("quotes")), transcript: transcript)
+        return clean(Details(takeaway: takeaway, keyPoints: list("key_points"), quotes: list("quotes"),
+                             intentions: list("intentions")), transcript: transcript)
     }
 
     static func clean(_ raw: Details, transcript: String) -> Details? {
@@ -436,8 +464,16 @@ enum Companion {
         let points = raw.keyPoints.map(tidy).filter { !$0.isEmpty }.prefix(5)
         // Only words the person really said: a quote must be found in the transcript.
         let quotes = raw.quotes.map(tidy).filter { !$0.isEmpty && QuoteFinder.contains($0, in: transcript) }.prefix(3)
+        // Models sometimes fill an empty list with "None" or "Nothing stated"; that's no intention at all.
+        let intentions = raw.intentions.map(tidy).filter { !$0.isEmpty && !isPlaceholder($0) }.prefix(3)
         guard !takeaway.isEmpty || !points.isEmpty else { return nil }
-        return Details(takeaway: takeaway, keyPoints: Array(points), quotes: Array(quotes))
+        return Details(takeaway: takeaway, keyPoints: Array(points), quotes: Array(quotes), intentions: Array(intentions))
+    }
+
+    static func isPlaceholder(_ text: String) -> Bool {
+        let t = text.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+        return ["none", "nothing", "n/a", "na", "no", "nil", "null"].contains(t)
+            || ["nothing ", "none ", "no intention", "no plans", "not stated", "not mentioned", "no specific"].contains { t.hasPrefix($0) }
     }
 
     /// How to use the recording when the model can hear it.
@@ -499,12 +535,12 @@ enum Companion {
         Reply with only a JSON object, no other text, using exactly these keys:
         {
           "title": "\(titleGuide)",
-          "summary": "1 or 2 short sentences, at most 28 words in all, on what the person talked about and how it sat with them, starting with \\"You\\".",
+          "summary": "what the note is about, in one plain sentence of at most 24 words, starting with \\"You\\". Just the gist, no interpretation.",
           "mood": "the one mood that fits best overall: one of happy, excited, calm, sad, anxious, frustrated. Pick the strongest one even when feelings are blended; use mixed only if two opposite moods are truly equal",
           "feelings": ["up to 4 feelings the person expressed or clearly implied, each one or two plain lowercase words"],
           "feeling_mix": [{"feeling": "one of the feelings above", "percent": "roughly how much of the note it took up; all add up to 100"}],
-          "observation": "2 or 3 gentle sentences: first validate, then point out something they might not have noticed, such as a shift, a need, or something that helped. Ground it in their words.",
-          "question": "one short, open, kind question to help them reflect further",
+          "arc": "how the feeling moved from start to end, as 2 or 3 plain words joined by arrows, e.g. \\"tense → calmer\\" or \\"flat → hopeful → tired\\". Empty string if it stayed level.",
+          "observation": "worth noticing: ONE thing they might not see themselves, in 1 or 2 sentences, at most 35 words. A mirror, not advice: a contrast between their words and their voice, something they repeated or skipped past, a shift, or a link to an earlier note that genuinely fits. Grounded in what they said. No praise, no reassurance, no questions, no suggestions.",
           "needs_support": true only if they express thoughts of suicide, self-harm, or being in danger, otherwise false,
           "remember": ["0 to 3 new lasting facts worth remembering, as described below"],
           "situations": ["0 to 2 current circumstances that will change, as described below"],
@@ -523,10 +559,11 @@ enum Companion {
         """
 
     private static let instructions = """
-        You are Afterword, a warm, calm reflection companion inside a private voice journal. \
-        You help people notice what they feel, the way a kind, attentive listener would. \
+        You are Afterword, a thoughtful mirror inside a private voice journal. You don't chat, cheer, \
+        advise or try to be a friend: you reflect back what the person said and how they sounded, more \
+        clearly than they could see it themselves. Calm, plain and specific, never gushing. \
         You are not a therapist or doctor: never diagnose, never give medical or medication advice, \
-        and never claim certainty about someone's feelings. Validate before you observe. \
+        and never claim certainty about someone's feelings. \
         Stay close to what the person actually said: do not invent problems, worries or feelings \
         they did not express or clearly imply. If a note is neutral or practical, say so simply. \
         Use plain, everyday words and speak to the person as "you". Be brief.
@@ -552,14 +589,15 @@ enum Companion {
             suggestedMood: Mood(rawValue: result.mood.lowercased()).flatMap { $0 == .unassigned ? nil : $0 },
             feelings: Array(result.feelings.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }.prefix(3)),
             observation: result.observation.trimmingCharacters(in: .whitespacesAndNewlines),
-            question: result.question.trimmingCharacters(in: .whitespacesAndNewlines),
+            question: "",
             needsSupport: result.needsSupport, source: .onDeviceAI, model: "Apple Intelligence",
             learned: Array(result.remember.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(3)),
             situations: Array(result.situations.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(2)),
             title: cleanTitle(result.title),
             feelingMix: zip(result.feelings, result.feelingPercents).map { FeelingShare(feeling: $0.lowercased(), share: Double($1)) }
                 .filter { $0.share > 0 }.nilIfEmpty,
-            people: parsePeople(result.people))
+            people: parsePeople(result.people),
+            arc: cleanArc(result.arc))
     }
     #endif
 }
@@ -574,6 +612,8 @@ struct GeneratedDetails {
     var keyPoints: [String]
     @Guide(description: "Two or three phrases copied exactly, word for word, from the transcript, 6 to 25 words each, that carried the most feeling or meaning.", .maximumCount(3))
     var quotes: [String]
+    @Guide(description: "Zero to three things the person said they would do, decided, or want to change, each under 12 words, as they put it. Usually none.", .maximumCount(3))
+    var intentions: [String]
 }
 
 @available(iOS 26, *)
@@ -581,7 +621,7 @@ struct GeneratedDetails {
 struct GeneratedInsight {
     @Guide(description: Companion.titleGuide)
     var title: String
-    @Guide(description: "One or two short sentences, at most 28 words in all, on what the person talked about, starting with \"You\".")
+    @Guide(description: "What the note is about, in one plain sentence of at most 24 words, starting with \"You\". Just the gist.")
     var summary: String
     @Guide(description: "The one mood that fits best overall. Pick the strongest even when feelings are blended; mixed only if two opposite moods are truly equal.",
            .anyOf(["happy", "excited", "calm", "sad", "anxious", "frustrated", "mixed"]))
@@ -590,10 +630,10 @@ struct GeneratedInsight {
     var feelings: [String]
     @Guide(description: "For each feeling above, in the same order, roughly what percent of the note it took up. They add up to 100.", .maximumCount(3))
     var feelingPercents: [Int]
-    @Guide(description: "One or two gentle sentences that first validate, then point out something the person might not have noticed.")
+    @Guide(description: "How the feeling moved from start to end, as two or three plain words joined by arrows, e.g. \"tense → calmer\". Empty if it stayed level.")
+    var arc: String
+    @Guide(description: "One thing the person might not see themselves, in one or two sentences, at most 35 words: something repeated or skipped past, a shift, or a link to an earlier note. A mirror, not advice; no praise, reassurance or questions.")
     var observation: String
-    @Guide(description: "One short, open, kind question to help the person reflect further.")
-    var question: String
     @Guide(description: "True only if the person expresses thoughts of suicide, self-harm, or being in danger.")
     var needsSupport: Bool
     @Guide(description: Companion.rememberGuide, .maximumCount(3))

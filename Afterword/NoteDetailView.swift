@@ -94,8 +94,12 @@ struct NoteDetailView: View {
                     answeringSection(note)
                     if note.insight?.needsSupport == true || Companion.mentionsCrisis(note.transcript) { supportSection }
                     if note.status == .failed { failureSection(note) }
-                    if note.isQuiet && note.reflection.isEmpty { quietSection(note) } else { reflectionSection(note); yourWordsSection(note) }
-                    detailSections(note)
+                    if note.isQuiet && note.reflection.isEmpty { quietSection(note) } else {
+                        reflectionSection(note)
+                        detailSections(note)
+                        noticeSection(note)
+                        yourWordsSection(note)
+                    }
                     followUpSection(note)
                     transcriptSection(note)
                     detailsSection(note)
@@ -132,7 +136,7 @@ struct NoteDetailView: View {
                 }
                 .task(id: note.insight?.generatedAt) { await library.addDetails(id) }
                 .fullScreenCover(isPresented: $replying) {
-                    RecorderView(prompt: note.insight?.question, replyTo: note.id)
+                    RecorderView(prompt: note.insight?.notice, replyTo: note.id)
                 }
                 .sheet(isPresented: $typing) { TranscriptEditor(id: id, initial: note.transcript) }
                 .sheet(isPresented: $editingFeelings) {
@@ -237,6 +241,15 @@ struct NoteDetailView: View {
                         }
                         // The same mix as the bar on the home screen, laid flat.
                         if !feelings.isEmpty, let mix = note.insight?.mix { FeelingStrip(mix: mix).padding(.top, 2) }
+                        if let arc = note.insight?.arc {
+                            Text(arc).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink2)
+                                .accessibilityLabel("How it moved: \(arc.replacingOccurrences(of: "→", with: "then"))")
+                        }
+                        if let heard = note.insight?.heard {
+                            Label { Text(heard).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                                icon: { Image(systemName: "waveform").font(.footnote).foregroundStyle(Theme.ember) }
+                                .accessibilityLabel("How you sounded: \(heard)")
+                        }
                     }
                     .multilineTextAlignment(.leading)
                     .contentShape(Rectangle())
@@ -345,62 +358,9 @@ struct NoteDetailView: View {
             if isReflecting {
                 HStack(spacing: 10) { ProgressView(); Text("Reflecting…").foregroundStyle(.secondary) }
             } else if let insight = note.insight {
-                VStack(alignment: .leading, spacing: 14) {
-                    // The one line worth keeping leads; the retelling of what you said folds away under it.
-                    if let takeaway = insight.takeaway {
-                        Text(takeaway).font(.system(size: 21, design: .serif).weight(.medium))
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.leading, 14)
-                            .overlay(alignment: .leading) { Capsule().fill(Theme.ember).frame(width: 3) }
-                    } else {
-                        Text(insight.summary).font(.system(size: 20, design: .serif))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if !insight.question.isEmpty {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text(insight.question.prefix(1).uppercased() + insight.question.dropFirst())
-                                .font(Theme.Fonts.question)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if insight.isDeep, !library.processing {
-                                Button { player.stop(); replying = true } label: {
-                                    Label("Answer out loud", systemImage: "mic.fill").font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(Theme.onFill)
-                                        .padding(.horizontal, 16).padding(.vertical, 10)
-                                        .background(Theme.accentFill, in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                        .background(Theme.well, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    }
-                    if insight.takeaway != nil || !insight.observation.isEmpty || insight.heard != nil {
-                        DisclosureGroup(isExpanded: $showRetelling) {
-                            VStack(alignment: .leading, spacing: 12) {
-                                if insight.takeaway != nil {
-                                    Text(insight.summary).font(.system(size: 17, design: .serif))
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                if !insight.observation.isEmpty {
-                                    Text(insight.observation.prefix(1).uppercased() + insight.observation.dropFirst())
-                                        .font(.system(size: 17, design: .serif)).italic().foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                if let heard = insight.heard {
-                                    Label { Text(heard).font(.subheadline).foregroundStyle(.secondary) } icon: { Image(systemName: "waveform").foregroundStyle(Theme.ember) }
-                                        .accessibilityLabel("How you sounded: \(heard)")
-                                }
-                            }
-                            .padding(.top, 8)
-                        } label: {
-                            Text(insight.takeaway != nil ? "What you said, and how it sounded" : "What Afterword AI noticed")
-                                .font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink2)
-                        }
-                        .tint(Theme.ink3)
-                    }
-                }
-                .padding(.vertical, 8)
+                Text(insight.summary).font(.system(size: 20, design: .serif))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 6)
                 if let learned = insight.learned, !learned.isEmpty, library.learningEnabled {
                     DisclosureGroup {
                         ForEach(learned, id: \.self) { Text($0).font(.subheadline).foregroundStyle(.secondary) }
@@ -419,7 +379,7 @@ struct NoteDetailView: View {
             }
         } header: {
             HStack {
-                SectionLabel("Afterword AI", ai: true)
+                SectionLabel("What it's about", ai: true)
                 Spacer()
                 if let reason = note.insight?.fallbackReason, !isReflecting {
                     Button { aiProblem = reason } label: {
@@ -488,7 +448,8 @@ struct NoteDetailView: View {
     @ViewBuilder private func detailSections(_ note: VoiceNote) -> some View {
         if let insight = note.insight, insight.isDeep, !library.reflecting.contains(id) {
             if insight.hasDetails {
-                if let points = insight.keyPoints, !points.isEmpty {
+                let points = insight.keyPoints ?? [], intentions = insight.intentions ?? []
+                if !points.isEmpty || !intentions.isEmpty {
                     Section {
                         VStack(alignment: .leading, spacing: 10) {
                             ForEach(points, id: \.self) { point in
@@ -497,9 +458,18 @@ struct NoteDetailView: View {
                                     Text(point).fixedSize(horizontal: false, vertical: true)
                                 }
                             }
+                            // Things you said you'd do, set apart so they're easy to find again.
+                            ForEach(intentions, id: \.self) { intention in
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: "arrow.turn.down.right").font(.footnote.weight(.semibold))
+                                        .foregroundStyle(Theme.accent).padding(.top, 3)
+                                    Text(intention).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                                }
+                                .accessibilityLabel("You said you'd: \(intention)")
+                            }
                         }
                         .padding(.vertical, 6)
-                    } header: { SectionLabel("What you talked about") }
+                    } header: { SectionLabel("What you said") }
                 }
                 if let quotes = insight.quotes, !quotes.isEmpty {
                     Section {
@@ -534,6 +504,30 @@ struct NoteDetailView: View {
                     HStack(spacing: 10) { ProgressView(); Text("Pulling out the details…").foregroundStyle(.secondary) }
                 }
             }
+        }
+    }
+
+    /// One thing worth noticing: a mirror, not advice. Older reflections, written with a question, lead with their takeaway.
+    @ViewBuilder private func noticeSection(_ note: VoiceNote) -> some View {
+        if let insight = note.insight, insight.isDeep, !library.reflecting.contains(id),
+           let notice = insight.notice {
+            Section {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(notice)
+                        .font(.system(size: 19, design: .serif).weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 14)
+                        .overlay(alignment: .leading) { Capsule().fill(Theme.ember).frame(width: 3) }
+                    if !library.processing {
+                        Button { player.stop(); replying = true } label: {
+                            Label("Answer out loud", systemImage: "mic.fill").font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.accent)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 8)
+            } header: { SectionLabel("Worth noticing", ai: true) }
         }
     }
 
