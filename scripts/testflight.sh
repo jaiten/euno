@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 UPLOAD=1
-[[ "${*}" == *--no-upload* ]] && UPLOAD=0
+[[ "${*:-}" == *--no-upload* ]] && UPLOAD=0
 
 if ! grep -qsE '^DEVELOPMENT_TEAM *= *[A-Z0-9]{10}' Signing.local.xcconfig; then
   echo "Set DEVELOPMENT_TEAM (and your own bundle ID / App Group) in Signing.local.xcconfig first — see docs/TESTFLIGHT.md." >&2
@@ -23,7 +23,7 @@ BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
 
 # Every upload also gets the next version number (1.0 → 1.0.1 → 1.0.2 …), kept in Signing.xcconfig so
 # it's committed with the change. Pass --keep-version to upload again under the same number.
-if [[ "${*}" != *--keep-version* ]]; then
+if [[ "${*:-}" != *--keep-version* ]]; then
   CURRENT=$(sed -nE 's/^MARKETING_VERSION *= *([0-9.]+).*/\1/p' Signing.xcconfig)
   IFS=. read -r MAJOR MINOR PATCH <<< "$CURRENT"
   NEXT="${MAJOR:-1}.${MINOR:-0}.$(( ${PATCH:-0} + 1 ))"
