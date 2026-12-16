@@ -20,9 +20,11 @@ struct LibraryView: View {
     @State private var showAIProblem = false
     @State private var openWeek: Period?
     @State private var showActivity = false
+    @State private var showProgress = false
     @ObservedObject private var reminder = CheckInReminder.shared
 
-    private var filtered: [VoiceNote] {
+    private var filtered: [VoiceNote] { visibleNotes }
+    private var visibleNotes: [VoiceNote] {
         library.notes.filter { $0.matches(query) && (moodFilter == nil || FeelingArea.of($0) == moodFilter) }
             .sorted { $0.recordedAt > $1.recordedAt }
     }
@@ -34,6 +36,9 @@ struct LibraryView: View {
     private var scrubbable: Bool { query.isEmpty && filtered.count >= 12 }
 
     var body: some View {
+        // Sorted and grouped once per redraw; with hundreds of notes this used to happen several times over.
+        let filtered = self.filtered
+        let scrubbable = query.isEmpty && filtered.count >= 12
         NavigationStack {
           ScrollViewReader { proxy in
             CardList {
@@ -54,7 +59,6 @@ struct LibraryView: View {
                         Section {
                             ForEach(group.notes) { note in
                                 NavigationLink(value: note.id) { NoteRow(note: note) }
-                                    .id(note.id)
                                     .onAppear { onScreen.ids.insert(note.id) }
                                     .onDisappear { onScreen.ids.remove(note.id) }
                                     .swipeActions(edge: .trailing) {
@@ -72,7 +76,8 @@ struct LibraryView: View {
             .overlay(alignment: .trailing) {
                 if scrubbable {
                     DateScrubber(notes: filtered, onScreen: onScreen) { id in
-                        proxy.scrollTo(id, anchor: .top)
+                        var instant = Transaction(); instant.disablesAnimations = true
+                        withTransaction(instant) { proxy.scrollTo(id, anchor: .top) }
                     }
                     .padding(.top, 8).padding(.bottom, 64).padding(.trailing, 10)
                 }
@@ -112,8 +117,9 @@ struct LibraryView: View {
             .sheet(isPresented: $showAI) { AISettingsView() }
             .sheet(isPresented: $showPeople) { PeopleView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
+            .sheet(isPresented: $showProgress) { ProgressDetailView() }
             .fullScreenCover(isPresented: $recording, onDismiss: { recordingPrompt = nil }) { RecorderView(prompt: recordingPrompt) }
-            .task(id: "\(library.weekFingerprint)|\(library.processing)") { library.purge(); await library.refreshWeekOverview(); await library.nameNotesIfNeeded(); await library.addDetailsIfNeeded(); await library.compactAudioIfNeeded() }
+            .task(id: "\(library.weekFingerprint)|\(library.processing)") { library.purge(); await library.refreshWeekOverview(); await library.deepenIfNeeded(); await library.nameNotesIfNeeded(); await library.addDetailsIfNeeded(); await library.compactAudioIfNeeded() }
             .sheet(isPresented: $checkingIn) { CheckInView() }
             .sheet(item: $editingCheckIn) { CheckInView(editing: $0) }
             .onChange(of: reminder.recordRequested, initial: true) { _, requested in
@@ -145,6 +151,7 @@ struct LibraryView: View {
                 Button { showInsights = true } label: { Label("Patterns", systemImage: "chart.bar.xaxis") }
                 Button { showAI = true } label: { Label("Memory", systemImage: "brain") }
                 Divider()
+                Button { showProgress = true } label: { Label("Analysis progress", systemImage: "chart.bar.doc.horizontal") }
                 Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                 Button { help = true } label: { Label("Help & privacy", systemImage: "questionmark.circle") }
             } label: { Image(systemName: "ellipsis") }
@@ -158,7 +165,8 @@ struct LibraryView: View {
                 }
                 .accessibilityLabel(busy ? "Working: show what's in progress" : "\(queued) waiting to be analyzed")
                 .popover(isPresented: $showActivity) {
-                    ActivityView().presentationCompactAdaptation(.popover)
+                    ActivityView { showActivity = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showProgress = true } }
+                        .presentationCompactAdaptation(.popover)
                 }
             }
             if library.aiProblem != nil {
@@ -236,6 +244,9 @@ struct LibraryView: View {
             CheckInCard(today: today, streak: CheckIns.streak(library.checkIns)) {
                 if let today { editingCheckIn = today } else { checkingIn = true }
             }
+            // The last of Home's top cards: while it's on screen, the date scrubber stays out of the way.
+            .onAppear { onScreen.header = true }
+            .onDisappear { onScreen.header = false }
         }
     }
 
@@ -516,6 +527,7 @@ private struct HelpRow: View {
 /// What Afterword is doing right now, behind the spinner in the top bar.
 struct ActivityView: View {
     @EnvironmentObject private var library: LibraryStore
+    var onMore: () -> Void = {}
     private var queued: Int { library.notes.filter { $0.status == .queued }.count }
     private func title(_ id: UUID) -> String { library.notes.first { $0.id == id }?.title ?? "A note" }
 
@@ -543,6 +555,8 @@ struct ActivityView: View {
                 } else if queued > 0, !library.importing {
                     Button("Analyze now") { library.pausedByYou = false; Task { await library.processQueue() } }.fontWeight(.semibold)
                 }
+                Spacer()
+                Button { onMore() } label: { Label("More info", systemImage: "info.circle") }
             }
             .font(.subheadline)
         }
@@ -552,7 +566,7 @@ struct ActivityView: View {
     }
 
     private func row(_ text: String, symbol: String, spinning: Bool = true) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             Image(systemName: symbol).foregroundStyle(Theme.ink3).frame(width: 18)
             Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)

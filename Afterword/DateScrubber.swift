@@ -74,6 +74,8 @@ struct ScrubberLayout: Equatable {
 /// Which notes are on screen. Observed only by the scrubber.
 @Observable final class OnScreen {
     var ids: Set<UUID> = []
+    /// The greeting, week and check-in cards at the top of Home. The scrubber waits until they've scrolled away.
+    var header = false
 }
 
 /// Photos-style scrubbing for Home: while the list moves, a date handle appears on the right edge;
@@ -89,38 +91,57 @@ struct DateScrubber: View {
     @State private var dragY: CGFloat?
     @State private var lastIndex: Int?
     @State private var monthID = ""
+    // Worked out once per change to the notes or the screen, never per frame.
+    @State private var layout = ScrubberLayout(months: [], height: 0)
+    @State private var trackHeight: CGFloat = 0
+    // Jumps are coalesced: at most one list jump per frame, always to the latest spot under the finger.
+    @State private var pending: UUID?
+    @State private var lastJump = Date.distantPast
+    @State private var trailing: Task<Void, Never>?
 
     private let thumbHeight: CGFloat = 40
-    private var visible: Bool { shown || dragY != nil }
-    /// The note at the top of the screen right now.
-    private var current: UUID? { notes.first { onScreen.ids.contains($0.id) }?.id }
+    /// Only once nothing but voice notes is in view, or while you're holding it.
+    private var visible: Bool { ((shown || Self.stayUp) && !onScreen.header) || dragY != nil }
+    /// Debug builds only: `-ScrubberStaysUp YES` keeps the handle up, so UI tests can grab it.
+    #if DEBUG
+    private static let stayUp = UserDefaults.standard.bool(forKey: "ScrubberStaysUp")
+    #else
+    private static let stayUp = false
+    #endif
+    private var notesKey: String { "\(notes.count)|\(notes.first?.id.uuidString ?? "")|\(notes.last?.id.uuidString ?? "")" }
+
+    /// The note at the top of the screen. Only read while not dragging, so the rows flying past
+    /// during a scrub don't make the handle redraw.
+    private var currentIndex: Int {
+        notes.firstIndex { onScreen.ids.contains($0.id) } ?? 0
+    }
 
     var body: some View {
         GeometryReader { geo in
-            let track = max(1, geo.size.height - thumbHeight)
-            let layout = ScrubberLayout.make(notes, height: track)
-            let currentIndex = current.flatMap { id in notes.firstIndex { $0.id == id } } ?? 0
-            let y = dragY ?? layout.position(of: currentIndex)
             let index = dragY.flatMap { layout.index(at: $0) } ?? currentIndex
+            let y = dragY ?? layout.position(of: index)
             let note = notes.indices.contains(index) ? notes[index] : nil
 
             ZStack(alignment: .topTrailing) {
-                if dragY != nil { ticks(layout) }
+                if dragY != nil { ticks }
                 thumb(note: note, dragging: dragY != nil)
                     .offset(y: y)
-                    .gesture(drag(layout))
+                    .gesture(drag)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             .coordinateSpace(name: "scrubber")
             .opacity(visible ? 1 : 0)
             .allowsHitTesting(visible)
             .animation(.easeOut(duration: 0.2), value: shown)
-            .animation(.snappy(duration: 0.18), value: dragY == nil)
+            .onChange(of: geo.size.height, initial: true) { _, height in trackHeight = max(1, height - thumbHeight) }
+        }
+        .onChange(of: "\(notesKey)|\(trackHeight)", initial: true) { _, _ in
+            layout = ScrubberLayout.make(notes, height: trackHeight)
         }
         .sensoryFeedback(.selection, trigger: monthID)
         // Shows while the list moves (not on first appearance) and fades a moment after it stops.
-        .onChange(of: current) { old, _ in
-            guard old != nil else { return }
+        .onChange(of: dragY == nil ? currentIndex : -1) { old, new in
+            guard new >= 0, old != new else { return }
             shown = true
             hide?.cancel()
             hide = Task {
@@ -138,6 +159,7 @@ struct DateScrubber: View {
                               : note.recordedAt.formatted(.dateTime.month(.wide).year()))
                     .font(.subheadline.weight(.semibold)).monospacedDigit()
                     .foregroundStyle(Theme.ink)
+                    .contentTransition(.identity)
             }
             Image(systemName: "chevron.up.chevron.down")
                 .font(.caption2.weight(.bold)).foregroundStyle(Theme.accent)
@@ -148,11 +170,12 @@ struct DateScrubber: View {
         .overlay(Capsule().strokeBorder(Theme.line.opacity(0.8), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
         .scaleEffect(dragging ? 1.06 : 1, anchor: .trailing)
+        .animation(.snappy(duration: 0.18), value: dragging)
         .contentShape(Rectangle().inset(by: -12))
     }
 
     /// While dragging: every month's start along the track, with its name where there's room.
-    private func ticks(_ layout: ScrubberLayout) -> some View {
+    private var ticks: some View {
         let showNames = layout.months.count <= 1 || (layout.height / CGFloat(layout.months.count)) >= 22
         return ZStack(alignment: .topTrailing) {
             ForEach(Array(layout.months.enumerated()), id: \.element.id) { offset, month in
@@ -169,10 +192,11 @@ struct DateScrubber: View {
             }
         }
         .padding(.trailing, 6)
+        .drawingGroup()
         .transition(.opacity)
     }
 
-    private func drag(_ layout: ScrubberLayout) -> some Gesture {
+    private var drag: some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("scrubber"))
             .onChanged { value in
                 // The finger holds the middle of the handle.
@@ -181,8 +205,31 @@ struct DateScrubber: View {
                 guard let index = layout.index(at: target), index != lastIndex, notes.indices.contains(index) else { return }
                 lastIndex = index
                 if let month = layout.month(at: target), month.id != monthID { monthID = month.id }
-                scrollTo(notes[index].id)
+                jump(to: notes[index].id)
             }
-            .onEnded { _ in dragY = nil; lastIndex = nil }
+            .onEnded { _ in
+                if let pending { scrollTo(pending); self.pending = nil }
+                trailing?.cancel(); trailing = nil
+                dragY = nil; lastIndex = nil
+            }
+    }
+
+    /// Moves the list at most once per frame; a fast drag lands on wherever the finger is now.
+    private func jump(to id: UUID) {
+        let frame: TimeInterval = 1.0 / 60
+        let since = Date().timeIntervalSince(lastJump)
+        if since >= frame {
+            pending = nil
+            lastJump = Date()
+            scrollTo(id)
+        } else {
+            pending = id
+            guard trailing == nil else { return }
+            trailing = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(frame - since))
+                trailing = nil
+                if let id = pending, !Task.isCancelled { pending = nil; lastJump = Date(); scrollTo(id) }
+            }
+        }
     }
 }

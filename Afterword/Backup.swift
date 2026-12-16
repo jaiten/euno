@@ -58,6 +58,7 @@ enum Backup {
 extension LibraryStore {
     /// The backup folder, ready to save to Files.
     func backupWrapper(includeAudio: Bool) -> FileWrapper {
+        LibraryStore.flushSaves()
         var children: [String: FileWrapper] = [:]
         children["Afterword.md"] = FileWrapper(regularFileWithContents: Data(Backup.markdown(notes: notes, checkIns: checkIns).utf8))
         children["check-ins.csv"] = FileWrapper(regularFileWithContents: Data(Backup.csv(checkIns).utf8))

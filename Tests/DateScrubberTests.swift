@@ -36,3 +36,29 @@ final class DateScrubberTests: XCTestCase {
         for i in 0..<30 { XCTAssertEqual(layout.index(at: layout.position(of: i)), i) }
     }
 }
+
+@MainActor
+final class WeekAndQueueTests: XCTestCase {
+    func testWeeksRunMondayToSunday() {
+        var utc = Calendar.weeks; utc.timeZone = TimeZone(identifier: "America/Toronto")!
+        // Sunday Dec 20 2026 belongs to the week that started Monday Dec 14.
+        let sunday = utc.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 21))!
+        let week = Period.all(.week, from: sunday, now: sunday, calendar: utc).last!
+        XCTAssertEqual(utc.component(.weekday, from: week.start), 2)
+        XCTAssertEqual(utc.component(.day, from: week.start), 14)
+        XCTAssertTrue(week.contains(sunday))
+    }
+
+    func testThisWeekFirstThenOldestUp() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = LibraryStore(root: directory, inboxes: [], autoProcess: false)
+        func note(_ title: String, daysAgo: Double) -> VoiceNote {
+            VoiceNote(title: title, filename: "\(title).m4a", digest: title, recordedAt: Date().addingTimeInterval(-daysAgo * 86_400), duration: 5)
+        }
+        store.notes = [note("old", daysAgo: 400), note("older", daysAgo: 800), note("today", daysAgo: 0)]
+        XCTAssertEqual(store.nextInQueue()?.title, "today")
+        store.notes.removeAll { $0.title == "today" }
+        XCTAssertEqual(store.nextInQueue()?.title, "older")
+    }
+}

@@ -86,6 +86,9 @@ final class LibraryStore: ObservableObject {
          checkIns.filter { period.contains($0.date) }.sorted { $0.date < $1.date })
     }
 
+    private(set) var overviewFailedAt: [String: Date] = [:]
+    static let overviewRetryAfter: TimeInterval = 10 * 60
+
     /// Writes (or rewrites, when its notes changed) the overview for a past or current week or month.
     func refreshOverview(for period: Period, force: Bool = false) async {
         // One look-back at a time: scrolling History shouldn't fire a request per card at once.
@@ -96,12 +99,19 @@ final class LibraryStore: ObservableObject {
         let fingerprint = WeekOverview.fingerprint(notes: notes, checkIns: found.checkIns)
         if !force, let existing = periodOverviews[period.id], existing.fingerprint == fingerprint,
            !period.isCurrent || Date().timeIntervalSince(existing.generatedAt) < WeekOverview.freshFor { return }
+        // A look-back that just failed (AI busy or offline) waits before trying again. Without this, every
+        // card on screen retried the moment the last one gave up: a tight loop of requests and redraws.
+        if !force, let failed = overviewFailedAt[period.id], Date().timeIntervalSince(failed) < Self.overviewRetryAfter { return }
         periodsLoading.insert(period.id)
         defer { periodsLoading.remove(period.id) }
         guard var overview = await WeekOverview.generate(notes: notes, checkIns: found.checkIns,
                                                          memories: MemoryBook.promptLines(memories, at: period.end),
                                                          period: period.promptName, cloud: companionCloud,
-                                                         session: companionSession, now: min(Date(), period.end)) else { return }
+                                                         session: companionSession, now: min(Date(), period.end)) else {
+            overviewFailedAt[period.id] = Date()
+            return
+        }
+        overviewFailedAt[period.id] = nil
         overview.fingerprint = fingerprint
         periodOverviews[period.id] = overview
         if canSave {
@@ -125,6 +135,7 @@ final class LibraryStore: ObservableObject {
         self.autoProcess = autoProcess ?? (root == nil)
         self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Afterword")
         audioDirectory = self.root.appendingPathComponent("Audio")
+        Self.flushSaves()
         do {
             try FileManager.default.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
             let index = self.root.appendingPathComponent("library.json")
@@ -159,13 +170,24 @@ final class LibraryStore: ObservableObject {
             }
         } catch { canSave = false; message = "Library could not be opened: \(error.localizedDescription). Existing data has been preserved." }
     }
+    /// Saves the library without holding up the screen. With hundreds of notes, encoding the whole
+    /// library takes long enough to freeze scrolling, and background work saves after every note.
+    /// So `save()` hands a copy to a background queue, and a burst of saves becomes one write of the newest copy.
     @discardableResult func save() -> Bool {
         guard canSave else { return false }
-        do {
-            try JSONEncoder().encode(notes).write(to: root.appendingPathComponent("library.json"), options: .atomic)
-            return true
-        } catch { message = "Could not save: \(error.localizedDescription)"; return false }
+        let url = root.appendingPathComponent("library.json")
+        Self.latest.put(notes, for: url)
+        Self.saver.async { [weak self] in
+            guard let snapshot = Self.latest.take(for: url) else { return }   // a newer save already wrote it
+            do { try JSONEncoder().encode(snapshot).write(to: url, options: .atomic) }
+            catch { DispatchQueue.main.async { self?.message = "Could not save: \(error.localizedDescription)" } }
+        }
+        return true
     }
+    nonisolated private static let saver = DispatchQueue(label: "afterword.library.save", qos: .userInitiated)
+    nonisolated private static let latest = LatestSnapshot()
+    /// Waits for any save still on its way to disk. Called before anything reads library.json.
+    nonisolated static func flushSaves() { saver.sync {} }
     func audioURL(_ note: VoiceNote) -> URL { audioDirectory.appendingPathComponent(note.filename) }
 
     // MARK: Check-ins
@@ -406,14 +428,19 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Re-reflects every note that only has a simple suggestion, oldest first so memories build up in order.
-    func deepenReflections() async {
+    func deepenReflections(quietly: Bool = false) async {
         guard !processing, deepReflectionAvailable else { return }
         processing = true; paused = false
         defer { processing = false; progress = "" }
-        let targets = notesWithSimpleReflections.sorted { $0.recordedAt < $1.recordedAt }.map(\.id)
+        let week = currentWeek
+        let simple = notesWithSimpleReflections
+        let targets = (simple.filter { week.contains($0.recordedAt) }.sorted { $0.recordedAt > $1.recordedAt }
+                       + simple.filter { !week.contains($0.recordedAt) }.sorted { $0.recordedAt < $1.recordedAt }).map(\.id)
         var done = 0, failed = 0
         for (number, id) in targets.enumerated() {
             if paused { break }
+            // New recordings come first: step aside and let the queue have them.
+            if quietly, notes.contains(where: { $0.status == .queued }) { break }
             progress = "Reflecting on note \(number + 1) of \(targets.count)"
             reflecting.insert(id)
             let insight = await generateInsight(for: id)
@@ -423,9 +450,10 @@ final class LibraryStore: ObservableObject {
             // Stop early rather than burn through a free tier's daily limit on failures.
             if failed >= 3, done == 0 { break }
         }
+        if failed > 0 { lastDeepenFailure = Date() }
         if failed == 0 {
-            message = "Reflected on \(done) \(done == 1 ? "note" : "notes")."
-        } else {
+            if !quietly { message = "Reflected on \(done) \(done == 1 ? "note" : "notes")." }
+        } else if !quietly {
             aiProblem = "Reflected on \(done) of \(targets.count) notes. " + (aiProblem.map { "Last problem: \($0)" } ?? "")
         }
     }
@@ -616,11 +644,31 @@ final class LibraryStore: ObservableObject {
         change(&notes[i])
     }
 
+    /// The order notes are analysed in: this week's first, newest first, so the week card fills in quickly;
+    /// then everything older from the oldest up, so memories build in the order you lived them.
+    func nextInQueue(now: Date = Date()) -> VoiceNote? {
+        let queued = notes.filter { $0.status == .queued }
+        let week = currentWeek
+        if let recent = queued.filter({ week.contains($0.recordedAt) }).max(by: { $0.recordedAt < $1.recordedAt }) { return recent }
+        return queued.min { $0.recordedAt < $1.recordedAt }
+    }
+
+    /// When Afterword AI last gave up on deepening simple reflections; it waits a while before trying again.
+    private(set) var lastDeepenFailure: Date?
+    static let deepenRetryAfter: TimeInterval = 15 * 60
+    /// Notes that only got a simple word-based reading (the AI was busy or offline) get another go on their own.
+    func deepenIfNeeded() async {
+        guard autoProcess, !processing, deepReflectionAvailable, !notesWithSimpleReflections.isEmpty else { return }
+        if let failed = lastDeepenFailure, Date().timeIntervalSince(failed) < Self.deepenRetryAfter { return }
+        await deepenReflections(quietly: true)
+        await resumeIfNeeded()   // new recordings that arrived meanwhile
+    }
+
     func processQueue() async {
         guard !processing, canSave else { return }
         processing = true; paused = false
         defer { processing = false; progress = "" }
-        while !paused, let note = notes.first(where: { $0.status == .queued }) {
+        while !paused, let note = nextInQueue() {
             let id = note.id
             // A note that arrived with a transcript (e.g. from Voice Memos) only needs analysis;
             // speech permission, if the older recognizer needs it, is asked for only when transcribing.
@@ -797,4 +845,12 @@ final class LibraryStore: ObservableObject {
         do { try JSONEncoder().encode(trash).write(to: root.appendingPathComponent("trash.json"), options: [.atomic, .completeFileProtection]); return true }
         catch { message = "Could not save: \(error.localizedDescription)"; return false }
     }
+}
+
+/// The newest copy of the library waiting to be written, per file.
+final class LatestSnapshot: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [URL: [VoiceNote]] = [:]
+    func put(_ notes: [VoiceNote], for url: URL) { lock.lock(); waiting[url] = notes; lock.unlock() }
+    func take(for url: URL) -> [VoiceNote]? { lock.lock(); defer { lock.unlock() }; return waiting.removeValue(forKey: url) }
 }

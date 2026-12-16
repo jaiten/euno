@@ -21,12 +21,12 @@ enum History {
     struct WeekMood: Identifiable { let week: Date; let mood: Mood; let count: Int; var id: String { "\(week.timeIntervalSince1970)-\(mood.rawValue)" } }
 
     /// How many notes carry each mood label, per week, for the `weeks` weeks ending with `now`'s week.
-    static func weeklyMoods(_ notes: [VoiceNote], weeks: Int = 12, now: Date = Date(), calendar: Calendar = .current) -> [WeekMood] {
+    static func weeklyMoods(_ notes: [VoiceNote], weeks: Int = 12, now: Date = Date(), calendar: Calendar = .weeks) -> [WeekMood] {
         weeklyMoods(notes.map { ($0.recordedAt, $0.mood) }, weeks: weeks, now: now, calendar: calendar)
     }
 
     /// Same, for any dated moods (notes and check-ins together).
-    static func weeklyMoods(_ entries: [(date: Date, mood: Mood)], weeks: Int = 12, now: Date = Date(), calendar: Calendar = .current) -> [WeekMood] {
+    static func weeklyMoods(_ entries: [(date: Date, mood: Mood)], weeks: Int = 12, now: Date = Date(), calendar: Calendar = .weeks) -> [WeekMood] {
         guard let thisWeek = calendar.dateInterval(of: .weekOfYear, for: now)?.start,
               let firstWeek = calendar.date(byAdding: .weekOfYear, value: -(weeks - 1), to: thisWeek) else { return [] }
         var counts: [Date: [Mood: Int]] = [:]
@@ -49,7 +49,7 @@ enum History {
     struct Day: Identifiable { let date: Date; let notes: [VoiceNote]; var id: Date { date } }
 
     /// Notes grouped by the day they were recorded, newest day and newest note first.
-    static func timeline(_ notes: [VoiceNote], limit: Int = 60, calendar: Calendar = .current) -> [Day] {
+    static func timeline(_ notes: [VoiceNote], limit: Int = 60, calendar: Calendar = .weeks) -> [Day] {
         let recent = notes.filter { $0.status != .failed }.sorted { $0.recordedAt > $1.recordedAt }.prefix(limit)
         let days = Dictionary(grouping: recent) { calendar.startOfDay(for: $0.recordedAt) }
         return days.keys.sorted(by: >).map { Day(date: $0, notes: days[$0]!.sorted { $0.recordedAt > $1.recordedAt }) }
@@ -96,7 +96,7 @@ struct Period: Hashable, Identifiable {
     }
 
     /// Every period from the one holding `earliest` up to the one holding `now`, oldest first.
-    static func all(_ scope: Scope, from earliest: Date, now: Date = Date(), calendar: Calendar = .current, limit: Int = 104) -> [Period] {
+    static func all(_ scope: Scope, from earliest: Date, now: Date = Date(), calendar: Calendar = .weeks, limit: Int = 104) -> [Period] {
         let component: Calendar.Component = scope == .week ? .weekOfYear : .month
         guard var interval = calendar.dateInterval(of: component, for: now) else { return [] }
         var result: [Period] = []
@@ -195,5 +195,15 @@ struct PeriodCard: View {
         }
         .padding(.vertical, 6)
         .task(id: "\(period.id)|\(library.periodsLoading.isEmpty)|\(library.processing)") { if !library.processing { await library.refreshOverview(for: period) } }
+    }
+}
+
+extension Calendar {
+    /// Afterword's weeks run Monday to Sunday, wherever the phone's region would start them.
+    static var weeks: Calendar {
+        var calendar = Calendar.current
+        calendar.firstWeekday = 2
+        calendar.minimumDaysInFirstWeek = 4
+        return calendar
     }
 }
