@@ -45,6 +45,7 @@ struct NoteDetailView: View {
     @State private var topics = ""
     @State private var deleting = false
     @State private var showAI = false
+    @State private var aiProblem: String?
     @FocusState private var editing: Bool
 
     var body: some View {
@@ -206,6 +207,12 @@ struct NoteDetailView: View {
             HStack {
                 Label("Reflection", systemImage: "sparkles")
                 Spacer()
+                if let reason = note.insight?.fallbackReason, !isReflecting {
+                    Button { aiProblem = reason } label: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                    .accessibilityLabel("AI reflection didn't work")
+                }
                 if note.insight != nil, !note.transcript.isEmpty, !isReflecting, !library.processing {
                     Button { Task { await library.reflect(id) } } label: { Image(systemName: "arrow.clockwise") }
                         .accessibilityLabel("Reflect again")
@@ -221,7 +228,6 @@ struct NoteDetailView: View {
                     case .onDeviceAI: Text("Written on this iPhone by Apple Intelligence. \(Companion.disclaimer)")
                     case .cloudAI: Text("Written by \(insight.model ?? "your AI model"). \(Companion.disclaimer)")
                     case .basic:
-                        if let reason = insight.fallbackReason { Text("\(reason) Tap ↻ to try again.") }
                         Text("Based on word choice only.")
                         if !Companion.aiAvailable {
                             Button("Set Up a Free AI Model for Deeper Reflections") { showAI = true }.font(.footnote.weight(.semibold))
@@ -231,6 +237,10 @@ struct NoteDetailView: View {
             }
         }
         .sheet(isPresented: $showAI) { AISettingsView() }
+        .alert("AI Reflection Didn't Work", isPresented: Binding(get: { aiProblem != nil }, set: { if !$0 { aiProblem = nil } })) {
+            Button("Try Again") { Task { await library.reflect(id) } }
+            Button("OK", role: .cancel) {}
+        } message: { Text(aiProblem ?? "") }
     }
 
     private func moodSection(_ note: VoiceNote) -> some View {
@@ -286,6 +296,8 @@ struct NoteDetailView: View {
                     LabeledContent("Speaking pace", value: "\(Int(features.wordsPerMinute)) wpm")
                     LabeledContent("Quiet audio", value: "\(Int(features.pauseFraction * 100))%")
                     LabeledContent("Average level", value: String(format: "%.1f dBFS", features.rmsDB))
+                    if let pitch = features.pitchHz { LabeledContent("Pitch", value: "\(Int(pitch.rounded())) Hz") }
+                    if let range = features.pitchRange { LabeledContent("Pitch movement", value: String(format: "%.1f semitones", range)) }
                 }
                 LabeledContent("Length", value: note.duration.clock)
                 LabeledContent("Status", value: note.status.rawValue.capitalized)

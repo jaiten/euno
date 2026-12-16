@@ -6,6 +6,8 @@ import SwiftUI
 final class LibraryStore: ObservableObject {
     @Published var notes: [VoiceNote] = []
     @Published var message: String?
+    /// Why the AI couldn't write the last reflection. Shown as a small warning icon, not a banner.
+    @Published var aiProblem: String?
     @Published var importing = false
     @Published var processing = false
     @Published var progress = ""
@@ -19,7 +21,7 @@ final class LibraryStore: ObservableObject {
     /// The cloud model to use; `.none` reads Settings. Tests inject one along with a mock session.
     var companionCloud: CloudAI.Configuration?? = .none
     var companionSession: URLSession = .shared
-    private var deepReflectionAvailable: Bool {
+    var deepReflectionAvailable: Bool {
         Companion.appleAvailable || (companionCloud ?? CloudAI.Configuration.current()) != nil
     }
     let root: URL
@@ -103,11 +105,27 @@ final class LibraryStore: ObservableObject {
 
     /// Everything the companion should know when reflecting on `note`.
     func context(for note: VoiceNote) -> CompanionContext {
-        CompanionContext.make(for: note, in: notes, memories: memories, checkIns: checkIns)
+        var context = CompanionContext.make(for: note, in: notes, memories: memories, checkIns: checkIns)
+        if let features = note.features {
+            context.voice = VoiceSignals.lines(features, baseline: VoiceSignals.baseline(excluding: note.id, in: notes))
+        }
+        return context
+    }
+
+    /// Notes analysed before pitch was measured get it measured once, the first time they're reflected on.
+    private func measurePitchIfNeeded(_ id: UUID) async {
+        guard let note = notes.first(where: { $0.id == id }), note.features != nil, note.features?.pitchChecked != true else { return }
+        let url = audioURL(note)
+        let pitch = await Task.detached(priority: .utility) { try? PitchTracker.measure(url) }.value
+        guard let index = notes.firstIndex(where: { $0.id == id }) else { return }
+        notes[index].features?.pitchHz = pitch?.median
+        notes[index].features?.pitchRange = pitch?.rangeSemitones
+        notes[index].features?.pitchChecked = true
     }
 
     /// Reflects on one note with full context, stores the result, and learns from it.
     @discardableResult private func generateInsight(for id: UUID) async -> NoteInsight? {
+        await measurePitchIfNeeded(id)
         guard let note = notes.first(where: { $0.id == id }), !note.transcript.isEmpty else { return nil }
         let insight = await Companion.insight(title: note.title, transcript: note.transcript, sentiment: note.sentiment,
                                               recordedAt: note.recordedAt, context: context(for: note),
@@ -123,7 +141,8 @@ final class LibraryStore: ObservableObject {
             saveMemories()
             await consolidateMemoriesIfNeeded()
         }
-        if let reason = insight.fallbackReason { message = "Used a simple suggestion for \(note.title). \(reason)" }
+        if let reason = insight.fallbackReason { aiProblem = "\(note.title) got a simple suggestion instead. \(reason)" }
+        else if insight.isDeep { aiProblem = nil }
         return insight
     }
 
@@ -163,8 +182,11 @@ final class LibraryStore: ObservableObject {
             // Stop early rather than burn through a free tier's daily limit on failures.
             if failed >= 3, done == 0 { break }
         }
-        message = failed == 0 ? "Reflected on \(done) \(done == 1 ? "note" : "notes")."
-            : "Reflected on \(done) of \(targets.count) notes. \(message ?? "")"
+        if failed == 0 {
+            message = "Reflected on \(done) \(done == 1 ? "note" : "notes")."
+        } else {
+            aiProblem = "Reflected on \(done) of \(targets.count) notes. " + (aiProblem.map { "Last problem: \($0)" } ?? "")
+        }
     }
     /// Imports audio files and returns the ones whose audio is now in the library
     /// (newly added or already present), so callers can safely discard staged copies.
@@ -360,7 +382,8 @@ final class LibraryStore: ObservableObject {
                 if notes[index].topics.isEmpty { notes[index].topics = TextAnalysis.topics(text) }
                 notes[index].sentiment = TextAnalysis.sentiment(text)
                 notes[index].features = VoiceFeatures(rmsDB: prepared.rmsDB, pauseFraction: prepared.pauseFraction,
-                    wordsPerMinute: Double(text.split(whereSeparator: \.isWhitespace).count) / max(notes[index].duration / 60, 0.01))
+                    wordsPerMinute: Double(text.split(whereSeparator: \.isWhitespace).count) / max(notes[index].duration / 60, 0.01),
+                    pitchHz: prepared.pitch?.median, pitchRange: prepared.pitch?.rangeSemitones, pitchChecked: true)
                 notes[index].status = .ready
                 // The companion's reflection; a suggestion only, so it never touches `mood`.
                 progress = "Reflecting on \(notes[index].title)"

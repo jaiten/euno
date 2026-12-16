@@ -205,6 +205,7 @@ enum Companion {
             prompt += "Recorded: \(recordedAt.formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()))\n"
         }
         prompt += "Transcript:\n\"\"\"\n\(transcript.prefix(limit))\n\"\"\"\n"
+        prompt += VoiceSignals.prompt(context.voice)
         return prompt
     }
 
@@ -269,6 +270,8 @@ enum Companion {
         Stay close to what the person actually said: do not invent problems, worries or feelings \
         they did not express or clearly imply. If a note is neutral or practical, say so simply. \
         Use plain, everyday words and speak to the person as "you". Be brief.
+
+        \(VoiceSignals.guide)
         """
 
     #if canImport(FoundationModels)

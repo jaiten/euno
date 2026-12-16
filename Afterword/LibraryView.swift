@@ -14,6 +14,7 @@ struct LibraryView: View {
     @State private var pendingDelete: VoiceNote?
     @State private var checkingIn = false
     @State private var editingCheckIn: CheckIn?
+    @State private var showAIProblem = false
     @ObservedObject private var reminder = CheckInReminder.shared
 
     private var filtered: [VoiceNote] {
@@ -58,6 +59,7 @@ struct LibraryView: View {
                 get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
                 Button("Delete Recording", role: .destructive) { if let note = pendingDelete { library.delete(note.id) } }
             } message: { Text("The audio, transcript and reflection are removed from Afterword.") }
+            .modifier(AIProblemAlert(isPresented: $showAIProblem))
             .sheet(isPresented: $help) { HelpView() }
             .sheet(isPresented: $showInsights) { InsightsView() }
             .sheet(isPresented: $showHistory) { HistoryView() }
@@ -86,6 +88,12 @@ struct LibraryView: View {
             .accessibilityLabel("More")
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
+            if library.aiProblem != nil {
+                Button { showAIProblem = true } label: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                .accessibilityLabel("AI reflection didn't work")
+            }
             Menu {
                 Picker("Mood", selection: $moodFilter) {
                     Label("All Notes", systemImage: "tray.full").tag(Mood?.none)
@@ -271,12 +279,50 @@ struct NoteRow: View {
                 else if let suggestion = note.insight?.suggestedMood { MoodBadge(mood: suggestion, suggested: true) }
                 if note.status == .processing { ProgressView().controlSize(.mini) }
                 Spacer(minLength: 0)
+                AIStatusIcon(note: note)
                 Text(note.duration.clock).font(.footnote.monospacedDigit()).foregroundStyle(.tertiary)
             }
             .padding(.top, 2)
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Explains why the AI couldn't reflect, behind the small warning icon in the toolbar.
+struct AIProblemAlert: ViewModifier {
+    @EnvironmentObject private var library: LibraryStore
+    @Binding var isPresented: Bool
+    func body(content: Content) -> some View {
+        content.alert("AI Reflection Didn't Work", isPresented: $isPresented) {
+            if library.deepReflectionAvailable {
+                Button("Try Again") { library.aiProblem = nil; Task { await library.deepenReflections() } }
+            }
+            Button("OK", role: .cancel) { library.aiProblem = nil }
+        } message: { Text(library.aiProblem ?? "") }
+    }
+}
+
+/// Whether the AI has reflected on a note: lit sparkles when it has, an orange warning when it tried and
+/// failed, and faint sparkles when the note only has a simple word-choice suggestion so far.
+struct AIStatusIcon: View {
+    let note: VoiceNote
+    var body: some View {
+        if let insight = note.insight {
+            if insight.isDeep {
+                Image(systemName: "sparkles").foregroundStyle(.tint)
+                    .accessibilityLabel("Reflected on by AI")
+            } else if insight.fallbackReason != nil {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    .accessibilityLabel("AI reflection didn't work")
+            } else {
+                Image(systemName: "sparkles").foregroundStyle(.quaternary)
+                    .accessibilityLabel("Not yet reflected on by AI")
+            }
+        } else if note.status == .ready, !note.transcript.isEmpty {
+            Image(systemName: "sparkles").foregroundStyle(.quaternary)
+                .accessibilityLabel("Not yet reflected on by AI")
+        }
     }
 }
 
@@ -307,7 +353,7 @@ struct HelpView: View {
                     Text("English (US) transcription is currently supported. Playback, manual transcripts, and mood labels work even if on-device speech support is unavailable.")
                 }
                 Section("Understanding the signals") {
-                    Text("Topics are frequent nouns from the transcript. Sentiment describes wording, not your mental state. Pace, volume, and quiet audio are rough acoustic measurements affected by your microphone and surroundings. Afterword does not infer emotional tone from voice. Mood labels are yours to choose.")
+                    Text("Topics are frequent nouns from the transcript. Sentiment describes wording, not your mental state. Pace, volume, and quiet audio are rough acoustic measurements affected by your microphone and surroundings. Pitch is measured on your iPhone from the recording's audio. The AI sees these measurements, compared with your usual, only as faint hints, and never reads emotion from your voice alone. The sparkles on a note mean the AI has reflected on it; faint sparkles mean it has only a simple suggestion so far, and an orange warning means the AI couldn't be reached. Mood labels are yours to choose.")
                     Text("The date initially comes from the imported file, which may be the export date. You can correct it in the note.")
                 }
             }.navigationTitle("About Afterword").toolbar { Button("Done") { dismiss() } }

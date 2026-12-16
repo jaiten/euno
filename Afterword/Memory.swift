@@ -67,6 +67,8 @@ struct CompanionContext: Equatable {
     var related: [String] = []
     /// Check-ins from the week before this note, oldest first.
     var checkIns: [String] = []
+    /// How this note sounded, compared with the person's usual (see `VoiceSignals`). Goes with the note, not the background.
+    var voice: [String] = []
     var isEmpty: Bool { memories.isEmpty && recent.isEmpty && related.isEmpty && checkIns.isEmpty }
 
     /// Builds the context for `note` from the rest of the library.

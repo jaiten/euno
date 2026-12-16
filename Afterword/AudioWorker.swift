@@ -7,7 +7,10 @@ struct ImportedAudio {
     /// The transcript Voice Memos embedded in the file, if any.
     var transcript: [TranscriptSegment]? = nil
 }
-struct PreparedAudio { let chunks: [URL]; let rmsDB: Double; let pauseFraction: Double }
+struct PreparedAudio {
+    let chunks: [URL]; let rmsDB: Double; let pauseFraction: Double
+    var pitch: (median: Double, rangeSemitones: Double)? = nil
+}
 
 actor AudioWorker {
     static let shared = AudioWorker()
@@ -54,6 +57,7 @@ actor AudioWorker {
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else { throw CocoaError(.fileReadCorruptFile) }
         try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
         var chunks: [URL] = []
+        var pitch = PitchTracker(sampleRate: format.sampleRate)
         var squares = 0.0, samples = 0.0, quietFrames = 0.0, totalFrames = 0.0
         let chunkLength = AVAudioFramePosition(format.sampleRate * 45)
         while file.framePosition < file.length {
@@ -66,6 +70,7 @@ actor AudioWorker {
                     try file.read(into: buffer, frameCount: AVAudioFrameCount(min(8192, end - file.framePosition)))
                     guard buffer.frameLength > 0, let channels = buffer.floatChannelData else { throw CocoaError(.fileReadCorruptFile) }
                     try output.write(from: buffer)
+                    pitch.add(buffer)
                     var energy = 0.0
                     for c in 0..<Int(format.channelCount) {
                         for i in 0..<Int(buffer.frameLength) { let v = Double(channels[c][i]); energy += v * v }
@@ -79,7 +84,7 @@ actor AudioWorker {
             chunks.append(target)
         }
         return PreparedAudio(chunks: chunks, rmsDB: 20 * log10(max(sqrt(squares / max(samples, 1)), 0.000001)),
-                             pauseFraction: quietFrames / max(totalFrames, 1))
+                             pauseFraction: quietFrames / max(totalFrames, 1), pitch: pitch.summary)
     }
 }
 

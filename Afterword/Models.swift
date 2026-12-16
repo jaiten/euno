@@ -14,6 +14,11 @@ struct VoiceFeatures: Codable {
     var rmsDB: Double
     var pauseFraction: Double
     var wordsPerMinute: Double
+    /// Median speaking pitch in Hz, and how much it moved (10th–90th percentile, semitones).
+    var pitchHz: Double? = nil
+    var pitchRange: Double? = nil
+    /// Pitch has been looked for, even if there was too little voiced speech to measure it.
+    var pitchChecked: Bool? = nil
     var description: String {
         let pace = wordsPerMinute < 110 ? "Slower speech" : wordsPerMinute > 170 ? "Faster speech" : "Moderate pace"
         return "\(pace) · \(Int(pauseFraction * 100))% quiet audio"
