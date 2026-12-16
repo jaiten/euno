@@ -72,7 +72,7 @@ struct PeopleView: View {
                     HStack(spacing: 10) { ProgressView(); Text("Looking for people in older notes…").foregroundStyle(.secondary) }
                 }
                 if people.isEmpty, !library.findingPeople {
-                    ContentUnavailableView("No People Yet", systemImage: "person.2",
+                    ContentUnavailableView("No people yet", systemImage: "person.2",
                                            description: Text("As Afterword reflects on your notes, the people you talk about show up here."))
                 } else {
                     Section {
@@ -80,10 +80,11 @@ struct PeopleView: View {
                             NavigationLink(value: person.id) { PersonRow(person: person) }
                         }
                     } footer: {
-                        Text("Found by the AI in your notes. How you felt comes from each note's mood.")
+                        Text("Found by the AI in your notes.").foregroundStyle(.secondary)
                     }
                 }
             }
+            .edgeFades(top: false)
             .navigationTitle("People")
             .navigationDestination(for: String.self) { id in PersonView(id: id) }
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
@@ -93,19 +94,17 @@ struct PeopleView: View {
     }
 }
 
+/// A person's initial on a warm neutral circle. People aren't feelings, so they never get a mood colour.
 struct PersonAvatar: View {
     let name: String
     var size: CGFloat = 40
-    private var color: Color {
-        let palette = Theme.Palette.all
-        return palette[Int(name.unicodeScalars.reduce(0) { $0 &+ $1.value } % UInt32(palette.count))]
-    }
     var body: some View {
         Text(String(name.prefix(1)).uppercased())
-            .font(.system(size: size * 0.42, weight: .semibold, design: .rounded))
-            .foregroundStyle(.white)
+            .font(.system(size: size * 0.42, weight: .semibold, design: .serif))
+            .foregroundStyle(Theme.chipText)
             .frame(width: size, height: size)
-            .background(color.gradient, in: Circle())
+            .background(Theme.well, in: Circle())
+            .overlay(Circle().strokeBorder(Theme.line, lineWidth: 1))
             .accessibilityHidden(true)
     }
 }
@@ -113,25 +112,23 @@ struct PersonAvatar: View {
 struct PersonRow: View {
     let person: Person
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             PersonAvatar(name: person.name)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(person.name).font(.body.weight(.medium))
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(person.name).font(Theme.Fonts.rowTitle)
                     if let relation = person.relation { Text(relation).font(.subheadline).foregroundStyle(.secondary) }
                 }
-                Text("\(person.notes.count) \(person.notes.count == 1 ? "note" : "notes") · \(person.last.formatted(.relative(presentation: .named)))")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            HStack(spacing: 3) {
-                ForEach(person.moodShares.prefix(3), id: \.mood) { item in
-                    Image(systemName: item.mood.symbol).foregroundStyle(item.mood.color).imageScale(.small)
+                let count = Text("\(person.notes.count) \(person.notes.count == 1 ? "note" : "notes") · \(person.last.formatted(.relative(presentation: .named)))").foregroundColor(Theme.ink3)
+                if person.feelings.isEmpty {
+                    count.font(.footnote)
+                } else {
+                    (FeelingWords.text(person.feelings.prefix(2).map { FeelingShare(feeling: $0, share: 0.5) }) + Text("  ·  ").foregroundColor(Theme.ink3) + count)
+                        .font(.footnote.weight(.medium)).lineLimit(1)
                 }
             }
-            .accessibilityHidden(true)
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 4)
     }
 }
 
@@ -141,72 +138,60 @@ struct PersonView: View {
 
     var body: some View {
         if let person = library.people.first(where: { $0.id == id }) {
+            let mix = feelingMix(for: person)
             CardList {
                 Section {
                     VStack(spacing: 8) {
                         PersonAvatar(name: person.name, size: 72)
-                        Text(person.name).font(.title2.weight(.semibold))
+                        Text(person.name).font(Theme.Fonts.title)
                         if let relation = person.relation { Text(relation.localizedCapitalized).foregroundStyle(.secondary) }
                         Text("In \(person.notes.count) \(person.notes.count == 1 ? "note" : "notes") since \(person.first.formatted(.dateTime.month(.abbreviated).day()))")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
+                    .padding(.top, 8)
                     .listRowBackground(Color.clear)
                 }
-                if !person.moodShares.isEmpty {
-                    Section("How you tend to feel") {
-                        MoodShareBar(shares: person.moodShares)
-                        ForEach(person.moodShares.prefix(3), id: \.mood) { item in
-                            HStack {
-                                MoodBadge(mood: item.mood)
-                                Spacer()
-                                Text(item.share.formatted(.percent.precision(.fractionLength(0)))).foregroundStyle(.secondary).monospacedDigit()
-                            }
+                if !mix.isEmpty {
+                    Section {
+                        VStack(alignment: .leading, spacing: 10) {
+                            FeelingStrip(mix: mix)
+                            FeelingWords(mix: Array(mix.prefix(4)), showPercent: true).font(.subheadline.weight(.medium))
                         }
-                        if !person.feelings.isEmpty {
-                            Text("Often " + person.feelings.prefix(4).formatted(.list(type: .and)))
-                                .font(.subheadline).foregroundStyle(.tint)
-                        }
-                    }
+                        .padding(.vertical, 6)
+                    } header: { SectionLabel("How you feel in these notes") }
                 }
                 let known = person.memories(in: library.memories)
                 if !known.isEmpty {
-                    Section("What Afterword knows") {
+                    Section {
                         ForEach(known) { Text($0.text) }
-                    }
+                    } header: { SectionLabel("What Afterword knows") }
                 }
-                Section("Notes") {
+                Section {
                     ForEach(person.notes, id: \.self) { noteID in
                         if let note = library.notes.first(where: { $0.id == noteID }) {
                             NavigationLink(value: note.id) { NoteRow(note: note) }
                         }
                     }
-                }
+                } header: { SectionLabel("Notes") }
             }
+            .edgeFades()
+            .toolbar { ToolbarItem(placement: .principal) { Text("") } }
             .navigationTitle(person.name)
             .navigationBarTitleDisplayMode(.inline)
         } else {
-            ContentUnavailableView("Not Found", systemImage: "person")
+            ContentUnavailableView("Not found", systemImage: "person")
         }
     }
-}
 
-/// One capsule split by mood.
-struct MoodShareBar: View {
-    let shares: [(mood: Mood, share: Double)]
-    var body: some View {
-        GeometryReader { proxy in
-            HStack(spacing: 2) {
-                ForEach(shares, id: \.mood) { item in
-                    Rectangle().fill(item.mood.color.gradient)
-                        .frame(width: max(4, (proxy.size.width - CGFloat(shares.count - 1) * 2) * item.share))
-                }
-            }
-            .clipShape(Capsule())
+    /// The feelings of every note that mentions them, added up.
+    private func feelingMix(for person: Person) -> [FeelingShare] {
+        var totals: [String: Double] = [:]
+        for id in person.notes {
+            for part in library.notes.first(where: { $0.id == id })?.insight?.mix ?? [] { totals[part.feeling.lowercased(), default: 0] += part.share }
         }
-        .frame(height: 12)
-        .padding(.vertical, 6)
-        .accessibilityElement()
-        .accessibilityLabel(shares.map { "\($0.mood.label) \(Int($0.share * 100)) percent" }.joined(separator: ", "))
+        let sum = totals.values.reduce(0, +)
+        guard sum > 0 else { return [] }
+        return totals.map { FeelingShare(feeling: $0.key, share: $0.value / sum) }.sorted { $0.share > $1.share }
     }
 }

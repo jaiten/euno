@@ -117,7 +117,7 @@ struct RecorderView: View {
             VStack(spacing: 0) {
                 if let prompt {
                     Text(prompt)
-                        .font(.title3.weight(.medium)).multilineTextAlignment(.center)
+                        .font(Theme.Fonts.question).multilineTextAlignment(.center)
                         .padding(.horizontal, 28).padding(.top, 24)
                 }
                 Spacer()
@@ -132,23 +132,27 @@ struct RecorderView: View {
                     .accessibilityLabel("Recorded \(Int(recorder.elapsed)) seconds")
                 Text(statusText).font(.subheadline).foregroundStyle(.secondary).padding(.top, 4)
                 if let error = recorder.error {
-                    Text(error).font(.footnote).foregroundStyle(.red).multilineTextAlignment(.center).padding(.horizontal).padding(.top, 12)
+                    Text(error).font(.footnote).foregroundStyle(Theme.warning).multilineTextAlignment(.center).padding(.horizontal).padding(.top, 12)
                 }
                 Spacer()
                 controls
                 Text("Recordings stay on this iPhone and are transcribed on-device after you save.")
-                    .font(.footnote).foregroundStyle(.tertiary).multilineTextAlignment(.center)
+                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .padding(.horizontal, 32).padding(.top, 28).padding(.bottom, 8)
             }
             .frame(maxWidth: .infinity)
-            .background { Backdrop(tint: Theme.oxblood) }
-            .navigationTitle(active ? "" : "New Recording").navigationBarTitleDisplayMode(.inline)
+            .afterwordStyle()
+            .background { Backdrop(tint: Theme.accent) }
+            .navigationTitle(active ? "" : "New recording").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { recorder.state == .idle ? dismiss() : (confirmDiscard = true) }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    if active { Button("Save") { save() }.fontWeight(.semibold) }
+                    if active {
+                        Button("Save") { save() }.fontWeight(.semibold)
+                            .foregroundStyle(Theme.onFill).tint(Theme.accentFill).buttonStyle(.borderedProminent)
+                    }
                 }
             }
             .confirmationDialog("Discard this recording?", isPresented: $confirmDiscard, titleVisibility: .visible) {
@@ -169,7 +173,8 @@ struct RecorderView: View {
             Button { recorder.togglePause() } label: {
                 Image(systemName: recorder.state == .paused ? "play.fill" : "pause.fill")
                     .font(.title3).frame(width: 52, height: 52)
-                    .background(Color(.tertiarySystemFill), in: Circle())
+                    .foregroundStyle(Theme.ink)
+                    .background(Theme.well, in: Circle())
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.plain)
@@ -177,9 +182,9 @@ struct RecorderView: View {
             .accessibilityLabel(recorder.state == .paused ? "Resume recording" : "Pause recording")
             Button(action: primaryAction) {
                 ZStack {
-                    Circle().strokeBorder(Color.secondary.opacity(0.35), lineWidth: 4).frame(width: 84, height: 84)
+                    Circle().strokeBorder(Theme.line, lineWidth: 4).frame(width: 84, height: 84)
                     RoundedRectangle(cornerRadius: active ? 8 : 34, style: .continuous)
-                        .fill(Theme.oxblood.gradient)
+                        .fill(Theme.accentFill)
                         .frame(width: active ? 34 : 68, height: active ? 34 : 68)
                         .opacity(recorder.state == .starting ? 0.5 : 1)
                 }
@@ -187,7 +192,15 @@ struct RecorderView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(active ? "Stop and save" : "Start recording")
-            Color.clear.frame(width: 52, height: 52)
+            Button { confirmDiscard = true } label: {
+                Image(systemName: "trash")
+                    .font(.title3).frame(width: 52, height: 52)
+                    .foregroundStyle(Theme.ink2)
+                    .background(Theme.well, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .opacity(active ? 1 : 0).disabled(!active)
+            .accessibilityLabel("Discard recording")
         }
     }
 
@@ -227,7 +240,7 @@ private struct Waveform: View {
             HStack(alignment: .center, spacing: spacing) {
                 ForEach(Array(levels.enumerated()), id: \.offset) { index, level in
                     Capsule()
-                        .fill(index > count - 4 && live ? Theme.ember : Color.primary.opacity(0.75))
+                        .fill(index > count - 4 && live ? Theme.ember : Theme.ink.opacity(0.8))
                         .frame(width: width, height: max(3, CGFloat(level) * proxy.size.height))
                 }
             }

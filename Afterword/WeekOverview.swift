@@ -162,7 +162,6 @@ struct GeneratedWeek {
 struct WeekOverviewCard: View {
     let overview: WeekOverview?
     let loading: Bool
-    var tint: Color = .accentColor
     var onQuestion: (String) -> Void
     var onRefresh: () -> Void
     @State private var showQuestions = false
@@ -171,24 +170,21 @@ struct WeekOverviewCard: View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Label("THIS WEEK", systemImage: "sparkles")
-                        .font(.caption.weight(.semibold)).tracking(0.8).foregroundStyle(tint)
+                    SectionLabel("This week", ai: true)
                     Spacer()
                     if loading { ProgressView().controlSize(.small) }
                     else if overview != nil {
-                        Button(action: onRefresh) { Image(systemName: "arrow.clockwise").font(.footnote.weight(.semibold)) }
-                            .buttonStyle(.borderless).tint(.secondary)
+                        Button(action: onRefresh) { Image(systemName: "arrow.clockwise").font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent) }
+                            .buttonStyle(.borderless).tint(Theme.accent)
                             .accessibilityLabel("Refresh week overview")
                     }
                 }
                 if let overview {
                     Text(WeekOverview.fit(overview.feeling))
-                        .font(.system(.title3, design: .serif))
+                        .font(Theme.Fonts.reflection)
                         .fixedSize(horizontal: false, vertical: true)
-                    if !overview.helped.isEmpty || !overview.weighing.isEmpty {
-                        FlowChips(items: overview.helped.map { ($0, "leaf.fill", Theme.ember) }
-                                  + overview.weighing.map { ($0, "cloud.fill", Theme.Palette.dusk) })
-                    }
+                    if !overview.helped.isEmpty { TopicGroup(title: "Helped", symbol: "plus", items: overview.helped) }
+                    if !overview.weighing.isEmpty { TopicGroup(title: "Weighed on you", symbol: "minus", items: overview.weighing) }
                     if !overview.questions.isEmpty {
                         Divider().padding(.top, 2)
                         Button { withAnimation(.snappy) { showQuestions.toggle() } } label: {
@@ -199,7 +195,7 @@ struct WeekOverviewCard: View {
                                 Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
                                     .rotationEffect(.degrees(showQuestions ? 180 : 0))
                             }
-                            .foregroundStyle(tint)
+                            .foregroundStyle(Theme.accent)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -208,11 +204,11 @@ struct WeekOverviewCard: View {
                             ForEach(overview.questions, id: \.self) { question in
                                 Button { onQuestion(question) } label: {
                                     HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                        Text(question).font(.system(.body, design: .serif)).italic()
+                                        Text(question).font(Theme.Fonts.question)
                                             .foregroundStyle(.primary).multilineTextAlignment(.leading)
                                         Spacer(minLength: 4)
-                                        Image(systemName: "mic.fill").font(.caption).foregroundStyle(tint)
-                                            .padding(7).background(tint.opacity(0.14), in: Circle())
+                                        Image(systemName: "mic.fill").font(.caption).foregroundStyle(Theme.onFill)
+                                            .padding(8).background(Theme.accentFill, in: Circle())
                                     }
                                     .contentShape(Rectangle())
                                 }
@@ -223,32 +219,26 @@ struct WeekOverviewCard: View {
                         }
                     }
                 } else if loading {
-                    Text("Looking back over your week…").font(.system(.title3, design: .serif)).foregroundStyle(.secondary)
+                    Text("Looking back over your week…").font(Theme.Fonts.reflection).foregroundStyle(.secondary)
                 }
             }
-            .padding(.vertical, 8)
-            .listRowBackground(
-                LinearGradient(colors: [tint.opacity(0.22), Theme.card, Theme.card],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-            )
+            .padding(.vertical, 10)
         }
     }
 }
 
-/// What helped (leaf) and what weighed on you (cloud), as small chips that wrap onto new lines.
-private struct FlowChips: View {
-    let items: [(String, String, Color)]
+/// What helped, or what weighed on you: a small label and neutral chips. Topics aren't feelings, so no mood colours.
+struct TopicGroup: View {
+    let title: String
+    let symbol: String
+    let items: [String]
     var body: some View {
-        WrapLayout(spacing: 6) {
-            ForEach(items, id: \.0) { text, symbol, color in
-                HStack(spacing: 4) {
-                    Image(systemName: symbol).imageScale(.small)
-                    Text(text.prefix(1).uppercased() + text.dropFirst()).lineLimit(1)
+        VStack(alignment: .leading, spacing: 6) {
+            Eyebrow(title)
+            WrapLayout(spacing: 8) {
+                ForEach(items, id: \.self) { text in
+                    NeutralChip(text: text.prefix(1).uppercased() + text.dropFirst(), symbol: symbol).fixedSize()
                 }
-                .font(.caption.weight(.medium)).foregroundStyle(color)
-                .fixedSize()
-                    .padding(.horizontal, 9).padding(.vertical, 5)
-                    .background(color.opacity(0.12), in: Capsule())
             }
         }
     }

@@ -14,16 +14,15 @@ struct GreetingHeader: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(now.formatted(.dateTime.weekday(.wide).month(.wide).day()).uppercased())
-                .font(.caption.weight(.semibold)).tracking(0.8).foregroundStyle(.secondary)
-            Text(greeting).font(.system(.largeTitle, design: .serif, weight: .semibold))
+            Eyebrow(now.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+            Text(greeting).font(Theme.Fonts.display)
             Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .listRowBackground(Color.clear)
         // Clear of the row's rounded corner, which would otherwise clip the date's first letter.
-        .padding(.top, 18)
-        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 6, trailing: 4))
+        .padding(.top, 22).padding(.bottom, 12).padding(.leading, 2)
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
         .accessibilityElement(children: .combine)
     }
 }
@@ -37,11 +36,11 @@ struct CheckInCard: View {
     var body: some View {
         Button(action: open) {
             if let today, let words = today.feelingText {
-                let color = today.area?.color ?? today.mood.color
+                let color = today.area?.textColor ?? today.mood.textColor
                 HStack(alignment: .center, spacing: 14) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("TODAY YOU FELT").font(.caption2.weight(.semibold)).tracking(0.8).foregroundStyle(.secondary)
-                        Text(words).font(.system(.title2, design: .serif, weight: .semibold)).foregroundStyle(color.gradient)
+                        Eyebrow("Today's check-in")
+                        Text(words.lowercased()).font(.system(size: 22, weight: .semibold, design: .serif)).foregroundStyle(color)
                             .multilineTextAlignment(.leading)
                         let context = ((today.doing ?? []) + (today.with ?? [])).joined(separator: " · ")
                         if !context.isEmpty { Text(context).font(.footnote).foregroundStyle(.secondary) }
@@ -54,7 +53,7 @@ struct CheckInCard: View {
                 HStack(spacing: 16) {
                     MiniMoodGrid().frame(width: 52, height: 52)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("How are you feeling?").font(.system(.title3, design: .serif, weight: .semibold)).foregroundStyle(.primary)
+                        Text("How are you feeling?").font(.system(size: 20, weight: .semibold, design: .serif)).foregroundStyle(.primary)
                         Text(streak > 0 ? "Keep your \(streak)-day streak going." : "Thirty seconds. No recording needed.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -86,7 +85,7 @@ struct MiniMoodGrid: View {
 
 struct StreakBadge: View {
     let days: Int
-    var color: Color = .orange
+    var color: Color = Theme.accent
     var body: some View {
         VStack(spacing: 0) {
             Text("\(days)").font(.system(.title3, design: .rounded, weight: .bold)).foregroundStyle(color)

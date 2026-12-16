@@ -6,32 +6,144 @@ enum Theme {
     private static func dynamic(light: UInt32, dark: UInt32) -> Color {
         Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
     }
-    /// Buttons, links and highlights. Also the asset catalog's AccentColor.
+    // Roles: oxblood (accent) for everything you can tap; ember only for the AI's voice;
+    // feeling families only for feelings; neutrals for topics, people and filters.
+
+    /// Every tappable thing: toolbar icons, links, toggles, Done/Save. Also the asset catalog's AccentColor.
     static let accent = dynamic(light: 0x8E1B2A, dark: 0xEE8A7A)
-    /// The icon's folded corner: a warm second colour for small touches.
-    static let ember = dynamic(light: 0xC4552B, dark: 0xF0A06A)
+    /// Filled primary buttons (record, play, Next): oxblood, lifted in dark mode so it doesn't vanish.
+    static let accentFill = dynamic(light: 0x7A1220, dark: 0xB3374A)
+    /// The AI's voice, and nothing else: the sparkle, the "THIS WEEK"/"AFTERWORD" eyebrows, the live waveform head.
+    static let ember = dynamic(light: 0xB24A23, dark: 0xF0A06A)
     /// The page behind everything.
     static let canvas = dynamic(light: 0xF8F1E4, dark: 0x0E0C0B)
     /// Cards and list rows.
     static let card = dynamic(light: 0xFFFCF7, dark: 0x1D1918)
     /// Fills inside cards: chips, pills, tracks.
-    static let well = dynamic(light: 0xF1E7D6, dark: 0x2B2523)
-    /// The oxblood of the icon, for the record button in both modes.
+    static let well = dynamic(light: 0xF1E7D8, dark: 0x2A2320)
+    /// Hairlines and the player track.
+    static let line = dynamic(light: 0xE9DFD2, dark: 0x3A302B)
+    /// Text: warm ink instead of pure black, and two warm greys that stay readable on cream.
+    static let ink = dynamic(light: 0x2A1F1C, dark: 0xF3E9DC)
+    static let ink2 = dynamic(light: 0x6B5F57, dark: 0xA89C93)
+    static let ink3 = dynamic(light: 0x857870, dark: 0x8A7F78)
+    /// Neutral chips: topics, activities, people.
+    static let chipText = dynamic(light: 0x3A2E28, dark: 0xE6DAD0)
+    /// Something went wrong (a note couldn't be heard): a muted rust, never the AI's ember.
+    static let warning = dynamic(light: 0xA2401F, dark: 0xF3A27F)
+    static let warningFill = dynamic(light: 0xFBE9DF, dark: 0x3A2219)
+    /// Delete and forget.
+    static let destructive = dynamic(light: 0xB3261E, dark: 0xFF8A80)
+    /// The oxblood of the icon and the cream paper it sits on: text on filled buttons.
     static let oxblood = Color(UIColor(hex: 0x7A1220))
     static let cream = Color(UIColor(hex: 0xF7E6C4))
+    static let onFill = dynamic(light: 0xF7E6C4, dark: 0xFFF3E6)
 
-    /// An earthy palette that sits with cream and oxblood, in place of iOS's bright stock colours.
-    /// Each has a lighter version for dark mode.
+    /// One colour per kind of feeling. `base` fills bars, tiles and chips; `text` is the readable shade for words.
     enum Palette {
-        static let gold = dynamic(light: 0xC9932C, dark: 0xF0C26A)
-        static let apricot = dynamic(light: 0xD9733D, dark: 0xF3A271)
-        static let sage = dynamic(light: 0x4F8E86, dark: 0x86C3BA)
-        static let dusk = dynamic(light: 0x5A7BA3, dark: 0x93B1D8)
-        static let plum = dynamic(light: 0x86639E, dark: 0xBBA0D2)
-        static let brick = dynamic(light: 0xB4483A, dark: 0xE9806F)
-        static let taupe = dynamic(light: 0x96806F, dark: 0xC7B2A1)
-        static let rose = dynamic(light: 0xB85A72, dark: 0xE79AAD)
-        static let all = [sage, apricot, dusk, rose, gold, plum, brick, taupe]
+        static let gold = dynamic(light: 0xD9A03A, dark: 0xC8922F)
+        static let sage = dynamic(light: 0x5E9C8C, dark: 0x4F8C7D)
+        static let dusk = dynamic(light: 0x5F7FAA, dark: 0x56749E)
+        static let brick = dynamic(light: 0xB4483A, dark: 0xB5523F)
+        static let plum = dynamic(light: 0x86639E, dark: 0x7E6196)
+        static let taupe = dynamic(light: 0x96806F, dark: 0x8A7666)
+        static let goldText = dynamic(light: 0x8E6414, dark: 0xE8BD6A)
+        static let sageText = dynamic(light: 0x3F7668, dark: 0x8CC4B5)
+        static let duskText = dynamic(light: 0x4A6690, dark: 0x9DB4D8)
+        static let brickText = dynamic(light: 0x9A3A2E, dark: 0xE58A7B)
+        static let plumText = dynamic(light: 0x6E4E86, dark: 0xBBA0D2)
+        static let taupeText = dynamic(light: 0x6E5C4F, dark: 0xC7B2A1)
+    }
+
+    /// The type scale. New York for headings and the AI's words; SF for the interface.
+    enum Fonts {
+        static let display = Font.system(size: 34, weight: .bold, design: .serif)
+        static let title = Font.system(size: 28, weight: .bold, design: .serif)
+        static let reflection = Font.system(size: 22, weight: .regular, design: .serif)
+        static let question = Font.system(size: 21, weight: .regular, design: .serif).italic()
+        static let rowTitle = Font.system(size: 17, weight: .semibold, design: .serif)
+        static let eyebrow = Font.system(size: 13, weight: .semibold)
+    }
+
+    /// The spacing scale, in points.
+    enum Space {
+        static let margin: CGFloat = 20
+        static let section: CGFloat = 32
+    }
+
+    /// Serif navigation titles everywhere, warm ink, and a segmented control that matches the cards.
+    static func applyAppearance() {
+        func serif(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
+            let base = UIFont.systemFont(ofSize: size, weight: weight)
+            return UIFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: size)
+        }
+        let ink = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xF3E9DC) : UIColor(hex: 0x2A1F1C) }
+        let bar = UINavigationBar.appearance()
+        bar.tintColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xEE8A7A) : UIColor(hex: 0x8E1B2A) }
+        bar.largeTitleTextAttributes = [.font: serif(34, .bold), .foregroundColor: ink]
+        bar.titleTextAttributes = [.font: serif(17, .semibold), .foregroundColor: ink]
+        let seg = UISegmentedControl.appearance()
+        seg.selectedSegmentTintColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x3A302B) : UIColor(hex: 0xFFFCF7) }
+        seg.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x1D1918) : UIColor(hex: 0xEDE3D6) }
+        seg.setTitleTextAttributes([.foregroundColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xA89C93) : UIColor(hex: 0x6B5F57) }], for: .normal)
+        seg.setTitleTextAttributes([.foregroundColor: ink, .font: UIFont.systemFont(ofSize: 14, weight: .semibold)], for: .selected)
+    }
+}
+
+/// A small uppercase label: "THIS WEEK", "TODAY", "TRANSCRIPT". Ember when it's the AI speaking, grey otherwise.
+struct Eyebrow: View {
+    let text: String
+    var ai = false
+    init(_ text: String, ai: Bool = false) { self.text = text; self.ai = ai }
+    var body: some View {
+        Text(text.uppercased())
+            .font(Theme.Fonts.eyebrow).tracking(0.8)
+            .foregroundStyle(ai ? Theme.ember : Theme.ink2)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The same eyebrow as a List section header, without iOS's own styling.
+struct SectionLabel: View {
+    let text: String
+    var ai = false
+    init(_ text: String, ai: Bool = false) { self.text = text; self.ai = ai }
+    var body: some View {
+        HStack(spacing: 6) {
+            if ai { Image(systemName: "sparkle").font(.caption.weight(.semibold)).foregroundStyle(Theme.ember) }
+            Eyebrow(text, ai: ai)
+        }
+        .textCase(nil)
+    }
+}
+
+/// A neutral chip for topics, activities and people. An optional leading glyph says what kind it is.
+struct NeutralChip: View {
+    let text: String
+    var symbol: String?
+    var selected = false
+    var body: some View {
+        HStack(spacing: 5) {
+            if let symbol { Image(systemName: symbol).font(.caption.weight(.bold)).foregroundStyle(selected ? Theme.onFill : Theme.ink2) }
+            Text(text)
+        }
+        .font(.subheadline.weight(selected ? .semibold : .regular))
+        .foregroundStyle(selected ? Theme.onFill : Theme.chipText)
+        .padding(.horizontal, 14).frame(minHeight: 34)
+        .background(selected ? AnyShapeStyle(Theme.accentFill) : AnyShapeStyle(Theme.well), in: Capsule())
+    }
+}
+
+/// The filled primary action: oxblood with cream text, full width.
+struct PrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(enabled ? Theme.onFill : Theme.ink3)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(enabled ? AnyShapeStyle(Theme.accentFill) : AnyShapeStyle(Theme.well), in: Capsule())
+            .opacity(configuration.isPressed ? 0.85 : 1)
     }
 }
 
@@ -42,25 +154,29 @@ extension UIColor {
     }
 }
 
-/// Every screen's backdrop: warm paper with a soft glow of colour at the top, so pages feel lit rather than flat.
+/// Every screen's backdrop: warm paper. A tint, when given, washes softly over the top 220 points only.
 struct Backdrop: View {
-    var tint: Color = Theme.ember
+    var tint: Color?
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         ZStack(alignment: .top) {
             Theme.canvas
-            RadialGradient(colors: [tint.opacity(scheme == .dark ? 0.22 : 0.20), .clear],
-                           center: .init(x: 0.15, y: 0), startRadius: 0, endRadius: 420)
-            RadialGradient(colors: [Theme.accent.opacity(scheme == .dark ? 0.16 : 0.10), .clear],
-                           center: .init(x: 0.95, y: 0.05), startRadius: 0, endRadius: 360)
+            if let tint {
+                LinearGradient(colors: [tint.opacity(scheme == .dark ? 0.22 : 0.14), tint.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 280)
+            }
         }
         .ignoresSafeArea()
     }
 }
 
 extension View {
+    /// Warm ink for primary, secondary and tertiary text, and oxblood for anything tappable.
+    func afterwordStyle() -> some View {
+        foregroundStyle(Theme.ink, Theme.ink2, Theme.ink3).tint(Theme.accent)
+    }
     /// Warm canvas behind a List, with warm cards for its rows.
-    func afterwordList(tint: Color = Theme.ember) -> some View {
+    func afterwordList(tint: Color? = nil) -> some View {
         scrollContentBackground(.hidden)
             .background { Backdrop(tint: tint) }
     }
@@ -167,12 +283,42 @@ extension TimeInterval {
     }
 }
 
+/// Content scrolling under the floating toolbar and search bar fades into the canvas instead of showing through.
+struct EdgeFades: ViewModifier {
+    /// Off on screens with a large title, which sits where the top fade would.
+    var top = true
+    func body(content: Content) -> some View {
+        content.overlay {
+            GeometryReader { geo in
+                VStack(spacing: 0) {
+                    LinearGradient(stops: [.init(color: Theme.canvas, location: 0), .init(color: Theme.canvas.opacity(0.92), location: 0.6),
+                                           .init(color: Theme.canvas.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: top ? geo.safeAreaInsets.top + 10 : 0)
+                    Spacer(minLength: 0)
+                    LinearGradient(stops: [.init(color: Theme.canvas.opacity(0), location: 0), .init(color: Theme.canvas.opacity(0.92), location: 0.45),
+                                           .init(color: Theme.canvas, location: 1)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: geo.safeAreaInsets.bottom + 30)
+                }
+                .ignoresSafeArea()
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+extension View {
+    func edgeFades(top: Bool = true) -> some View { modifier(EdgeFades(top: top)) }
+}
+
 /// A List on Afterword's warm canvas, with every row on a warm card unless the row sets its own background.
 struct CardList<Content: View>: View {
-    var tint: Color = Theme.ember
+    var tint: Color?
     @ViewBuilder var content: Content
     var body: some View {
+        // Ink is set on the list itself, so toolbar buttons attached outside it keep the oxblood tint.
         List { Group { content }.listRowBackground(Theme.card) }
+            .afterwordStyle()
             .afterwordList(tint: tint)
     }
 }

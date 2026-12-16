@@ -4,7 +4,10 @@ import SwiftUI
 struct AfterwordApp: App {
     @StateObject private var library = LibraryStore()
     @Environment(\.scenePhase) private var phase
-    init() { CheckInReminder.shared.activate() }
+    init() {
+        Theme.applyAppearance()
+        CheckInReminder.shared.activate()
+    }
     var body: some Scene {
         WindowGroup {
             LibraryView().environmentObject(library)

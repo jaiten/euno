@@ -32,7 +32,7 @@ struct LibraryView: View {
                 if query.isEmpty && moodFilter == nil {
                     Section { GreetingHeader(subtitle: headerLine) }
                     if library.weekOverview != nil || library.overviewLoading {
-                        WeekOverviewCard(overview: library.weekOverview, loading: library.overviewLoading, tint: Theme.ember,
+                        WeekOverviewCard(overview: library.weekOverview, loading: library.overviewLoading,
                                          onQuestion: { recordingPrompt = $0; recording = true },
                                          onRefresh: { Task { await library.refreshWeekOverview(force: true) } })
                     }
@@ -44,18 +44,21 @@ struct LibraryView: View {
                     emptyState.listRowBackground(Color.clear)
                 } else {
                     ForEach(LibraryGroup.make(filtered)) { group in
-                        Section(group.title) {
+                        Section {
                             ForEach(group.notes) { note in
                                 NavigationLink(value: note.id) { NoteRow(note: note) }
                                     .swipeActions(edge: .trailing) {
                                         Button(role: .destructive) { pendingDelete = note } label: { Label("Delete", systemImage: "trash") }
                                     }
                             }
-                        }
+                        } header: { SectionLabel(group.title) }
                     }
                 }
             }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(Theme.Space.section - 8)
+            .contentMargins(.top, 0, for: .scrollContent)
+            .edgeFades()
             .animation(.default, value: library.notes.map(\.id))
             .navigationTitle(moodFilter.map { "\($0.label) notes" } ?? (query.isEmpty ? "" : "Afterword"))
             .navigationBarTitleDisplayMode(moodFilter == nil ? .inline : .large)
@@ -71,7 +74,7 @@ struct LibraryView: View {
             }
             .confirmationDialog("Delete \(pendingDelete?.title ?? "this note")?", isPresented: Binding(
                 get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
-                Button("Delete Recording", role: .destructive) { if let note = pendingDelete { library.delete(note.id) } }
+                Button("Delete recording", role: .destructive) { if let note = pendingDelete { library.delete(note.id) } }
             } message: { Text("The audio, transcript and reflection are removed from Afterword.") }
             .modifier(AIProblemAlert(isPresented: $showAIProblem))
             .sheet(isPresented: $help) { HelpView() }
@@ -101,26 +104,26 @@ struct LibraryView: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Menu {
-                Button { checkingIn = true } label: { Label("Check In", systemImage: "checkmark.circle") }
+                Button { checkingIn = true } label: { Label("Check in", systemImage: "checkmark.circle") }
                 Button { showHistory = true } label: { Label("History", systemImage: "calendar") }
                 Button { showPeople = true } label: { Label("People", systemImage: "person.2") }
                 Button { showInsights = true } label: { Label("Patterns", systemImage: "chart.bar.xaxis") }
-                Button { showAI = true } label: { Label("Memory", systemImage: "brain.head.profile") }
+                Button { showAI = true } label: { Label("Memory", systemImage: "brain") }
                 Divider()
-                Button { help = true } label: { Label("Help & Privacy", systemImage: "questionmark.circle") }
+                Button { help = true } label: { Label("Help & privacy", systemImage: "questionmark.circle") }
             } label: { Image(systemName: "ellipsis") }
             .accessibilityLabel("More")
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
             if library.aiProblem != nil {
                 Button { showAIProblem = true } label: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
                 }
                 .accessibilityLabel("AI reflection didn't work")
             }
             Menu {
                 Picker("Mood", selection: $moodFilter) {
-                    Label("All Notes", systemImage: "tray.full").tag(Mood?.none)
+                    Label("All notes", systemImage: "tray.full").tag(Mood?.none)
                     ForEach(Mood.labeled) { mood in Label(mood.label, systemImage: mood.symbol).tag(Mood?.some(mood)) }
                 }
             } label: {
@@ -155,7 +158,7 @@ struct LibraryView: View {
                     }
                 }
             } header: {
-                Text("\(hits.count) \(hits.count == 1 ? "note" : "notes")")
+                SectionLabel("\(hits.count) \(hits.count == 1 ? "note" : "notes")")
             }
         }
     }
@@ -177,9 +180,9 @@ struct LibraryView: View {
                 } else if queued > 0 {
                     Button { Task { await library.processQueue() } } label: {
                         HStack {
-                            Label("\(queued) waiting to be analysed", systemImage: "waveform.badge.magnifyingglass")
+                            Label("\(queued) waiting to be analyzed", systemImage: "waveform.badge.magnifyingglass")
                             Spacer()
-                            Text("Analyse").fontWeight(.semibold)
+                            Text("Analyze").fontWeight(.semibold)
                         }
                     }
                 }
@@ -221,7 +224,7 @@ struct LibraryView: View {
         Group {
             if library.notes.isEmpty {
                 ContentUnavailableView {
-                    Label("No Recordings", systemImage: "waveform")
+                    Label("No recordings yet", systemImage: "waveform")
                 } description: {
                     Text("Record a thought, or share recordings from Voice Memos to Afterword.")
                 } actions: {
@@ -230,7 +233,7 @@ struct LibraryView: View {
             } else if !query.isEmpty {
                 ContentUnavailableView.search(text: query)
             } else {
-                ContentUnavailableView("No \(moodFilter?.label ?? "") Notes", systemImage: moodFilter?.symbol ?? "waveform",
+                ContentUnavailableView("No \(moodFilter?.label.lowercased() ?? "") notes", systemImage: moodFilter?.symbol ?? "waveform",
                                        description: Text("Notes you mark with this mood appear here."))
             }
         }
@@ -239,10 +242,10 @@ struct LibraryView: View {
 
     private var recordButton: some View {
         Button { recording = true } label: {
-            Image(systemName: "mic.fill").font(.body.weight(.semibold)).foregroundStyle(Theme.cream)
+            Image(systemName: "mic.fill").font(.body.weight(.semibold)).foregroundStyle(Theme.onFill)
         }
         .prominentGlass()
-        .tint(Theme.oxblood)
+        .tint(Theme.accentFill)
         .accessibilityLabel("Record a voice note")
     }
 }
@@ -282,59 +285,93 @@ struct NoteRow: View {
         if let insight = note.insight, insight.isDeep, !insight.summary.isEmpty { return insight.summary }
         if !note.transcript.isEmpty { return note.transcript }
         switch note.status {
-        case .queued: return "Waiting to be analysed"
+        case .queued: return "Waiting to be analyzed"
         case .processing: return "Transcribing…"
-        case .failed: return "Couldn't hear this one yet. Tap to try again."
+        case .failed: return NoteRow.failedText
         case .ready: return "No speech found"
         }
     }
-    private var dateText: String {
+    static let failedText = "Couldn't hear this one yet. Tap to try again."
+    private var timeText: String {
         Calendar.current.isDateInToday(note.recordedAt) || Calendar.current.isDateInYesterday(note.recordedAt)
             ? note.recordedAt.formatted(date: .omitted, time: .shortened)
             : note.recordedAt.formatted(.dateTime.month(.abbreviated).day())
     }
-    /// What the note felt like, in the AI's own words ("tired · nervous · relieved") rather than a mood bucket,
-    /// unless the person picked a mood themselves.
-    private var feelingLine: String? {
-        if note.mood != .unassigned, note.mood != .mixed { return note.mood.label }
-        if let feelings = note.insight?.feelings, !feelings.isEmpty { return feelings.prefix(3).joined(separator: " · ") }
-        if let mood = note.insight?.suggestedMood, mood != .mixed { return mood.label }
-        return nil
+    /// The feelings in their colours, then time and length: "tired · nervous · relieved  ·  1:15 AM  ·  0:16".
+    private var meta: Text {
+        let tail = Text("\(timeText) · \(note.duration.clock)").foregroundColor(Theme.ink3)
+        if let mix = note.insight?.mix, !mix.isEmpty, note.mood == .unassigned || note.mood == .mixed {
+            return FeelingWords.text(Array(mix.prefix(3))) + Text("  ·  ").foregroundColor(Theme.ink3) + tail
+        }
+        if note.mood != .unassigned, note.mood != .mixed {
+            return Text(note.mood.label.lowercased()).foregroundColor(note.mood.textColor) + Text("  ·  ").foregroundColor(Theme.ink3) + tail
+        }
+        return tail
     }
     var body: some View {
         let mood = note.mood != .unassigned ? note.mood : (note.insight?.suggestedMood ?? .unassigned)
-        HStack(alignment: .top, spacing: 12) {
-            FeelingBar(mix: note.insight?.mix ?? [], fallback: mood == .unassigned ? Color(.tertiarySystemFill) : mood.color)
-                .padding(.vertical, 2)
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(alignment: .top, spacing: 14) {
+            FeelingBar(mix: note.insight?.mix ?? [], fallback: mood == .unassigned || mood == .mixed ? Theme.line : mood.color)
+                .padding(.vertical, 3)
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if note.replyTo != nil {
-                        Image(systemName: "arrow.turn.down.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Image(systemName: "arrow.turn.down.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.ink3)
                     }
-                    Text(note.title).font(.system(.body, design: .serif, weight: .semibold)).lineLimit(1)
-                        .contentTransition(.opacity)
-                    Spacer(minLength: 8)
-                    Text(dateText).font(.footnote).foregroundStyle(.secondary)
+                    NoteTitle(note: note).lineLimit(1).contentTransition(.opacity)
                 }
-                Text(preview)
-                    .font(.subheadline)
-                    .foregroundStyle(note.status == .failed ? AnyShapeStyle(Theme.ember) : AnyShapeStyle(.secondary))
-                    .lineLimit(2)
-                HStack(spacing: 6) {
-                    if let mix = note.insight?.mix, !mix.isEmpty, note.mood == .unassigned || note.mood == .mixed {
-                        FeelingWords(mix: Array(mix.prefix(3))).font(.footnote.weight(.medium)).lineLimit(1)
-                    } else if let feelingLine {
-                        Text(feelingLine).font(.footnote.weight(.medium))
-                            .foregroundStyle(mood == .unassigned || mood == .mixed ? AnyShapeStyle(.primary) : AnyShapeStyle(mood.color))
-                            .lineLimit(1)
-                    }
+                if note.status == .failed {
+                    WarningLine(text: NoteRow.failedText)
+                } else {
+                    Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    meta.font(.footnote.weight(.medium)).lineLimit(1)
                     Spacer(minLength: 0)
-                    AIStatusIcon(note: note).font(.caption2)
-                    Text(note.duration.clock).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                    AIStatusIcon(note: note).font(.caption)
                 }
             }
         }
+        .padding(.vertical, 4)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A note's title in the row serif. Untitled recordings read as such, quietly, instead of "Recording Dec 16 at 1.13 AM".
+struct NoteTitle: View {
+    let note: VoiceNote
+    var font: Font = Theme.Fonts.rowTitle
+    var body: some View {
+        if note.hasDefaultTitle {
+            Text("Untitled recording").font(font).italic().foregroundStyle(.secondary)
+        } else {
+            Text(note.title).font(font)
+        }
+    }
+}
+
+/// Something went wrong, in the warning colour on its own soft strip, so it never looks like a highlight.
+struct WarningLine: View {
+    let text: String
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.circle.fill")
+            .font(.subheadline)
+            .foregroundStyle(Theme.warning)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Theme.warningFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+extension Mood {
+    /// The readable shade of the mood's family, for words.
+    var textColor: Color {
+        switch self {
+        case .unassigned, .mixed: Theme.ink2
+        case .happy, .excited: Theme.Palette.goldText
+        case .calm: Theme.Palette.sageText
+        case .sad: Theme.Palette.duskText
+        case .anxious, .frustrated: Theme.Palette.brickText
+        }
     }
 }
 
@@ -343,9 +380,9 @@ struct AIProblemAlert: ViewModifier {
     @EnvironmentObject private var library: LibraryStore
     @Binding var isPresented: Bool
     func body(content: Content) -> some View {
-        content.alert("AI Reflection Didn't Work", isPresented: $isPresented) {
+        content.alert("AI reflection didn’t work", isPresented: $isPresented) {
             if library.deepReflectionAvailable {
-                Button("Try Again") { library.aiProblem = nil; Task { await library.deepenReflections() } }
+                Button("Try again") { library.aiProblem = nil; Task { await library.deepenReflections() } }
             }
             Button("OK", role: .cancel) { library.aiProblem = nil }
         } message: { Text(library.aiProblem ?? "") }
@@ -362,17 +399,17 @@ struct AIStatusIcon: View {
             ProgressView().controlSize(.mini).accessibilityLabel("Working on this note")
         } else if let insight = note.insight {
             if insight.isDeep {
-                Image(systemName: "sparkles").foregroundStyle(.tint)
+                Image(systemName: "sparkles").foregroundStyle(Theme.ember)
                     .accessibilityLabel("Reflected on by AI")
             } else if insight.fallbackReason != nil {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
                     .accessibilityLabel("AI reflection didn't work")
             } else {
-                Image(systemName: "sparkles").foregroundStyle(.quaternary)
+                Image(systemName: "sparkles").foregroundStyle(Theme.line)
                     .accessibilityLabel("Not yet reflected on by AI")
             }
         } else if note.status == .ready, !note.transcript.isEmpty {
-            Image(systemName: "sparkles").foregroundStyle(.quaternary)
+            Image(systemName: "sparkles").foregroundStyle(Theme.line)
                 .accessibilityLabel("Not yet reflected on by AI")
         }
     }
@@ -387,39 +424,40 @@ struct HelpView: View {
     var body: some View {
         NavigationStack {
             CardList {
-                Section("Getting started") {
-                    HelpRow("mic.fill", Theme.Palette.brick, "Record", "Tap the red button. It starts listening right away.")
-                    HelpRow("square.and.arrow.down", Theme.Palette.dusk, "Import from Voice Memos",
+                Section {
+                    HelpRow("mic.fill", Theme.accent, "Record", "Tap the record button. It starts listening right away.")
+                    HelpRow("square.and.arrow.down", Theme.accent, "Import from Voice Memos",
                             "Share recordings to Afterword. Names, dates and transcripts come along.")
-                    HelpRow("checkmark.circle.fill", Theme.Palette.sage, "Check in", "A 30-second mood and energy check. Reminders are in History.")
-                }
-                Section("Icons on your notes") {
-                    HelpRow("sparkles", .accentColor, "Reflected on", "The AI has read this note.")
-                    HelpRow("sparkles", .secondary, "Not yet", "Only a simple word-based guess so far.")
-                    HelpRow("progress", .secondary, "Working", "Being transcribed or reflected on now.")
-                    HelpRow("exclamationmark.triangle.fill", Theme.Palette.apricot, "Couldn't reach the AI", "Tap the warning to try again.")
-                }
-                Section("How the AI works") {
-                    HelpRow("text.bubble", Theme.Palette.plum, "Reads your words", "It suggests a mood, names feelings and asks a question.")
-                    HelpRow("waveform", Theme.Palette.sage, "Hears your pace and pitch",
+                    HelpRow("checkmark.circle", Theme.accent, "Check in", "A 30-second mood and energy check. Reminders are in History.")
+                } header: { SectionLabel("Getting started") }
+                Section {
+                    HelpRow("sparkles", Theme.ember, "Reflected on", "The AI has read this note.")
+                    HelpRow("sparkles", Theme.ink3, "Not yet", "Only a simple word-based guess so far.")
+                    HelpRow("progress", Theme.ink3, "Working", "Being transcribed or reflected on now.")
+                    HelpRow("exclamationmark.triangle.fill", Theme.warning, "Couldn't reach the AI", "Tap the warning to try again.")
+                } header: { SectionLabel("Icons on your notes") }
+                Section {
+                    HelpRow("text.bubble", Theme.accent, "Reads your words", "It names feelings and asks a question.")
+                    HelpRow("waveform", Theme.accent, "Hears your pace and pitch",
                             "Measured on your iPhone and compared with your usual. Only ever a faint hint.")
-                    HelpRow("brain.head.profile", Theme.Palette.rose, "Remembers what matters",
+                    HelpRow("brain", Theme.accent, "Remembers what matters",
                             "People, routines, what helps. Edit or turn off in Memory.")
-                }
-                Section("Privacy") {
-                    HelpRow("lock.fill", Theme.Palette.taupe, "Audio stays on your iPhone", "Transcription happens on it. Recordings leave it only if you turn on Let the AI hear my voice in Memory.")
-                    HelpRow("icloud.slash", Theme.Palette.taupe, "Text goes to the AI only",
+                } header: { SectionLabel("How the AI works") }
+                Section {
+                    HelpRow("lock", Theme.accent, "Audio stays on your iPhone", "Transcription happens on it. Recordings leave it only if you turn on Let the AI hear my voice in Memory.")
+                    HelpRow("icloud.slash", Theme.accent, "Text goes to the AI only",
                             "On iPhones without Apple Intelligence, transcripts go to Afterword AI. No ads, no tracking.")
-                }
+                } header: { SectionLabel("Privacy") }
                 Section {
                     Text(Companion.disclaimer).font(.footnote).foregroundStyle(.secondary)
-                    Link(destination: URL(string: "tel:988")!) { Label("Struggling? Call or text 988", systemImage: "heart.fill") }
+                    Link(destination: URL(string: "tel:988")!) { Label("Struggling? Call or text 988", systemImage: "heart") }
                 }
                 Section {
                     LabeledContent("Version", value: Self.version)
                 }
             }
-            .navigationTitle("About Afterword")
+            .edgeFades(top: false)
+            .navigationTitle("Help & privacy")
             .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
         }
     }
@@ -439,7 +477,7 @@ private struct HelpRow: View {
             }
             .frame(width: 26).padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.medium))
+                Text(title).font(.body.weight(.semibold))
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
             }
         }

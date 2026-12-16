@@ -10,15 +10,7 @@ struct FeelingShare: Codable, Equatable, Hashable {
 /// (tense: brick to apricot, heavy: dusk to plum, settled: sage, bright: gold), and each word gets
 /// its own shade within the family so two feelings in one note never share a colour.
 enum FeelingColor {
-    /// Base hue (0–1), saturation and brightness for each family, in light and dark mode.
-    private struct Family { let hue: Double; let spread: Double; let sat: Double; let light: Double; let dark: Double }
-    private static let families: [FeelingArea: Family] = [
-        .highUnpleasant: Family(hue: 0.03, spread: 0.06, sat: 0.62, light: 0.74, dark: 0.92),
-        .highPleasant: Family(hue: 0.11, spread: 0.04, sat: 0.70, light: 0.82, dark: 0.95),
-        .lowUnpleasant: Family(hue: 0.65, spread: 0.10, sat: 0.38, light: 0.64, dark: 0.86),
-        .lowPleasant: Family(hue: 0.45, spread: 0.06, sat: 0.40, light: 0.58, dark: 0.80),
-    ]
-
+    /// Each family is one hue. Words within it vary only in lightness, so colour keeps meaning the same thing.
     /// Extra words people and models use, beyond the check-in grid.
     private static let extra: [String: FeelingArea] = [
         "worried": .highUnpleasant, "uneasy": .highUnpleasant, "on edge": .highUnpleasant, "rushed": .highUnpleasant,
@@ -42,20 +34,38 @@ enum FeelingColor {
         return nil
     }
 
-    static func color(for feeling: String) -> Color {
-        let word = feeling.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func seed(_ word: String) -> UInt32 {
         // A stable number per word (Swift's hashValue changes between launches).
-        let seed = word.unicodeScalars.reduce(UInt32(2166136261)) { ($0 ^ $1.value) &* 16777619 }
-        let step = Double(seed % 7) / 6 - 0.5   // -0.5 … 0.5
-        guard let area = area(of: word), let family = families[area] else {
-            return Theme.Palette.all[Int(seed % UInt32(Theme.Palette.all.count))]
-        }
-        let hue = (family.hue + family.spread * step + 1).truncatingRemainder(dividingBy: 1)
-        let sat = family.sat + 0.12 * Double((seed >> 3) % 3) / 2 - 0.06
+        word.unicodeScalars.reduce(UInt32(2166136261)) { ($0 ^ $1.value) &* 16777619 }
+    }
+
+    /// A shade of `base` a little lighter or darker (up to 8%), fixed for each word.
+    private static func shade(_ base: Color, word: String, darkenOnly: Bool) -> Color {
+        let step = Double(seed(word) % 5) / 4          // 0 … 1
+        let delta = darkenOnly ? -0.08 * step : 0.16 * step - 0.08
+        let ui = UIColor(base)
         return Color(UIColor { traits in
-            let brightness = (traits.userInterfaceStyle == .dark ? family.dark : family.light) - 0.05 * Double((seed >> 5) % 3)
-            return UIColor(hue: hue, saturation: sat, brightness: brightness, alpha: 1)
+            var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            ui.resolvedColor(with: traits).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+            let dark = traits.userInterfaceStyle == .dark
+            // In dark mode text gets lighter rather than darker, so it stays readable.
+            let d = darkenOnly && dark ? -delta : delta
+            return UIColor(hue: h, saturation: s, brightness: min(1, max(0, b + d)), alpha: a)
         })
+    }
+
+    private static func normal(_ feeling: String) -> String { feeling.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The fill colour for bars, strips and chips.
+    static func color(for feeling: String) -> Color {
+        let word = normal(feeling)
+        return shade(area(of: word)?.color ?? Theme.Palette.taupe, word: word, darkenOnly: false)
+    }
+
+    /// The readable colour for the word itself.
+    static func textColor(for feeling: String) -> Color {
+        let word = normal(feeling)
+        return shade(area(of: word)?.textColor ?? Theme.Palette.taupeText, word: word, darkenOnly: true)
     }
 
     /// Two feelings that would land on the same shade get nudged apart.
@@ -94,22 +104,22 @@ extension NoteInsight {
 /// A note's colour bar: one segment per feeling, as tall as its share of the recording.
 struct FeelingBar: View {
     let mix: [FeelingShare]
-    var fallback: Color = Color(.tertiarySystemFill)
+    var fallback: Color = Theme.line
     var body: some View {
         GeometryReader { geo in
-            VStack(spacing: 1.5) {
+            VStack(spacing: 2) {
                 if mix.isEmpty {
                     fallback
                 } else {
                     ForEach(mix, id: \.feeling) { part in
                         FeelingColor.color(for: part.feeling)
-                            .frame(height: max(3, (geo.size.height - 1.5 * Double(mix.count - 1)) * part.share))
+                            .frame(height: max(3, (geo.size.height - 2 * Double(mix.count - 1)) * part.share))
                     }
                 }
             }
         }
-        .frame(width: 4)
-        .clipShape(Capsule())
+        .frame(width: 6)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
         .accessibilityHidden(true)
     }
 }
@@ -120,13 +130,16 @@ struct FeelingWords: View {
     var separator = " · "
     var showPercent = false
     var body: some View {
+        FeelingWords.text(mix, separator: separator, showPercent: showPercent)
+            .accessibilityLabel(mix.map { "\($0.feeling) \(Int(($0.share * 100).rounded())) percent" }.joined(separator: ", "))
+    }
+    static func text(_ mix: [FeelingShare], separator: String = " · ", showPercent: Bool = false) -> Text {
         mix.enumerated().reduce(Text("")) { text, item in
             let (index, part) = item
-            var word = Text(part.feeling).foregroundColor(FeelingColor.color(for: part.feeling))
-            if showPercent { word = word + Text(" \(Int((part.share * 100).rounded()))%").foregroundColor(.secondary) }
-            return index == 0 ? word : text + Text(separator).foregroundColor(.secondary) + word
+            var word = Text(part.feeling).foregroundColor(FeelingColor.textColor(for: part.feeling))
+            if showPercent { word = word + Text(" \(Int((part.share * 100).rounded()))%").foregroundColor(Theme.ink2) }
+            return index == 0 ? word : text + Text(separator).foregroundColor(Theme.ink3) + word
         }
-        .accessibilityLabel(mix.map { "\($0.feeling) \(Int(($0.share * 100).rounded())) percent" }.joined(separator: ", "))
     }
 }
 
@@ -147,7 +160,7 @@ struct FeelingStrip: View {
             }
         }
         .frame(height: 6)
-        .clipShape(Capsule())
+        .clipShape(RoundedRectangle(cornerRadius: 3))
         .accessibilityHidden(true)
     }
 }

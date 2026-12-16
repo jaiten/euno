@@ -5,13 +5,11 @@ extension Mood {
     var label: String { self == .unassigned ? "No mood" : rawValue.capitalized }
     var color: Color {
         switch self {
-        case .unassigned: .gray
-        case .happy: Theme.Palette.gold
-        case .excited: Theme.Palette.apricot
+        case .unassigned: Theme.ink3
+        case .happy, .excited: Theme.Palette.gold
         case .calm: Theme.Palette.sage
         case .sad: Theme.Palette.dusk
-        case .anxious: Theme.Palette.plum
-        case .frustrated: Theme.Palette.brick
+        case .anxious, .frustrated: Theme.Palette.brick
         case .mixed: Theme.Palette.taupe
         }
     }
@@ -136,9 +134,12 @@ struct HistoryView: View {
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
-                    PeriodStrip(periods: periods, selected: current, mix: mix(in:)) { selected = $0 }
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+                    // One bar says nothing; the strip appears once there's something to compare.
+                    if periods.count > 1 {
+                        PeriodStrip(periods: periods, selected: current, mix: mix(in:)) { selected = $0 }
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
+                    }
                 }
                 if let period = current {
                     PeriodSummary(period: period, mix: mix(in: period))
@@ -146,6 +147,8 @@ struct HistoryView: View {
                 }
                 CheckInsSection()
             }
+            .edgeFades()
+            .contentMargins(.top, 8, for: .scrollContent)
             .navigationTitle("History")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
@@ -156,17 +159,20 @@ struct HistoryView: View {
         }
     }
 
-    /// Moods in a period from notes (own label, else perceived) and check-ins, most common first.
-    private func mix(in period: Period) -> [(mood: Mood, share: Double)] {
-        var counts: [Mood: Int] = [:]
+    /// Feelings in a period from notes' reflections and check-ins' words, added up, biggest first.
+    private func mix(in period: Period) -> [FeelingShare] {
+        var totals: [String: Double] = [:]
         for note in library.notes where period.contains(note.recordedAt) {
-            if let mood = History.mood(of: note)?.mood { counts[mood, default: 0] += 1 }
+            for part in note.insight?.mix ?? [] { totals[part.feeling.lowercased(), default: 0] += part.share }
         }
-        for checkIn in library.checkIns where period.contains(checkIn.date) && checkIn.mood != .unassigned { counts[checkIn.mood, default: 0] += 1 }
-        let total = Double(counts.values.reduce(0, +))
-        guard total > 0 else { return [] }
-        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key.rawValue < $1.key.rawValue }
-            .map { ($0.key, Double($0.value) / total) }
+        for checkIn in library.checkIns where period.contains(checkIn.date) {
+            let words = checkIn.emotions ?? []
+            for word in words { totals[word.lowercased(), default: 0] += 1 / Double(words.count) }
+        }
+        let sum = totals.values.reduce(0, +)
+        guard sum > 0 else { return [] }
+        return totals.map { FeelingShare(feeling: $0.key, share: $0.value / sum) }
+            .sorted { $0.share != $1.share ? $0.share > $1.share : $0.feeling < $1.feeling }
     }
 
     @ViewBuilder private func daySections(_ period: Period) -> some View {
@@ -174,14 +180,14 @@ struct HistoryView: View {
         let calendar = Calendar.current
         let days = Set(found.notes.map { calendar.startOfDay(for: $0.recordedAt) } + found.checkIns.map { calendar.startOfDay(for: $0.date) })
         ForEach(days.sorted(by: >), id: \.self) { day in
-            Section(day.formatted(.dateTime.weekday(.wide).month(.wide).day())) {
+            Section {
                 ForEach(found.checkIns.filter { calendar.isDate($0.date, inSameDayAs: day) }.reversed()) { checkIn in
-                    Button { editing = checkIn } label: { CheckInSummary(checkIn: checkIn) }.buttonStyle(.plain)
+                    Button { editing = checkIn } label: { CheckInSummary(checkIn: checkIn, showDate: false) }.buttonStyle(.plain)
                 }
                 ForEach(found.notes.filter { calendar.isDate($0.recordedAt, inSameDayAs: day) }.reversed()) { note in
-                    NavigationLink(value: note.id) { TimelineRow(note: note) }
+                    NavigationLink(value: note.id) { NoteRow(note: note) }
                 }
-            }
+            } header: { SectionLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day())) }
         }
     }
 }
@@ -190,7 +196,7 @@ struct HistoryView: View {
 struct PeriodStrip: View {
     let periods: [Period]
     let selected: Period?
-    let mix: (Period) -> [(mood: Mood, share: Double)]
+    let mix: (Period) -> [FeelingShare]
     let choose: (Period) -> Void
     @EnvironmentObject private var library: LibraryStore
 
@@ -225,17 +231,17 @@ struct PeriodStrip: View {
         .frame(height: 124)
     }
 
-    private func bar(_ shares: [(mood: Mood, share: Double)], height: CGFloat) -> some View {
+    private func bar(_ shares: [FeelingShare], height: CGFloat) -> some View {
         VStack(spacing: 0) {
             if shares.isEmpty {
-                Rectangle().fill(Color(.tertiarySystemFill))
+                Rectangle().fill(Theme.line)
             } else {
-                ForEach(shares, id: \.mood) { item in
-                    Rectangle().fill(item.mood.color.gradient).frame(height: max(3, height * item.share))
+                ForEach(shares, id: \.feeling) { item in
+                    Rectangle().fill(FeelingColor.color(for: item.feeling)).frame(height: max(3, height * item.share))
                 }
             }
         }
-        .frame(width: 26, height: height, alignment: .bottom)
+        .frame(width: 22, height: height, alignment: .bottom)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
@@ -243,7 +249,7 @@ struct PeriodStrip: View {
 /// The selected week or month: its dates, what was recorded, the mood mix, and an AI overview of what was going on.
 struct PeriodSummary: View {
     let period: Period
-    let mix: [(mood: Mood, share: Double)]
+    let mix: [FeelingShare]
     @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
@@ -253,36 +259,20 @@ struct PeriodSummary: View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(period.isCurrent ? (period.scope == .week ? "THIS WEEK" : "THIS MONTH") : (period.scope == .week ? "WEEK OF" : "MONTH"))
-                        .font(.caption.weight(.semibold)).tracking(0.8).foregroundStyle(.secondary)
-                    Text(period.title).font(.system(.title, design: .serif, weight: .semibold))
+                    Eyebrow(period.isCurrent ? (period.scope == .week ? "This week" : "This month") : (period.scope == .week ? "Week of" : "Month"))
+                    Text(period.title).font(Theme.Fonts.title)
                     Text(counts(found)).font(.subheadline).foregroundStyle(.secondary)
                 }
                 if !mix.isEmpty {
-                    MoodShareBar(shares: mix)
-                    HStack(spacing: 12) {
-                        ForEach(mix.prefix(3), id: \.mood) { item in
-                            HStack(spacing: 4) {
-                                MoodBadge(mood: item.mood)
-                                Text(item.share.formatted(.percent.precision(.fractionLength(0)))).font(.footnote).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
+                    FeelingStrip(mix: mix)
+                    FeelingWords(mix: Array(mix.prefix(4)), showPercent: true).font(.subheadline.weight(.medium))
                 }
                 if let overview {
-                    Divider()
-                    Text(overview.feeling).font(.system(.body, design: .serif))
-                    if !overview.helped.isEmpty || !overview.weighing.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if !overview.helped.isEmpty {
-                                Label(overview.helped.joined(separator: ", "), systemImage: "leaf.fill").foregroundStyle(Theme.ember)
-                            }
-                            if !overview.weighing.isEmpty {
-                                Label(overview.weighing.joined(separator: ", "), systemImage: "cloud.fill").foregroundStyle(Theme.Palette.dusk)
-                            }
-                        }
-                        .font(.subheadline.weight(.medium))
-                    }
+                    Divider().overlay(Theme.line)
+                    SectionLabel("Afterword", ai: true)
+                    Text(overview.feeling).font(.system(size: 19, design: .serif))
+                    if !overview.helped.isEmpty { TopicGroup(title: "Helped", symbol: "plus", items: overview.helped) }
+                    if !overview.weighing.isEmpty { TopicGroup(title: "Weighed on you", symbol: "minus", items: overview.weighing) }
                 } else if loading {
                     Divider()
                     HStack(spacing: 10) { ProgressView(); Text("Looking back…").foregroundStyle(.secondary) }
@@ -294,11 +284,13 @@ struct PeriodSummary: View {
             .padding(.vertical, 6)
         } footer: {
             if overview != nil {
-                HStack {
-                    Text("Written by \(overview?.model ?? "AI") from your notes and check-ins.")
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Written by \(overview?.model ?? "AI") from your notes and check-ins.").foregroundStyle(.secondary)
                     Spacer()
-                    Button("Rewrite") { Task { await library.refreshOverview(for: period, force: true) } }
-                        .font(.footnote.weight(.semibold)).disabled(loading)
+                    Button { Task { await library.refreshOverview(for: period, force: true) } } label: {
+                        Label("Rewrite", systemImage: "arrow.clockwise").font(.subheadline.weight(.medium)).foregroundStyle(Theme.accent)
+                    }
+                    .disabled(loading)
                 }
             }
         }
@@ -310,33 +302,5 @@ struct PeriodSummary: View {
         if !found.notes.isEmpty { parts.append("\(found.notes.count) \(found.notes.count == 1 ? "voice note" : "voice notes")") }
         if !found.checkIns.isEmpty { parts.append("\(found.checkIns.count) \(found.checkIns.count == 1 ? "check-in" : "check-ins")") }
         return parts.isEmpty ? "No entries" : parts.joined(separator: " · ")
-    }
-}
-
-/// One note in the History timeline: when it was recorded, its mood and the feelings the AI heard.
-struct TimelineRow: View {
-    let note: VoiceNote
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(note.recordedAt.formatted(date: .omitted, time: .shortened))
-                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                .frame(minWidth: 64, alignment: .leading)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(note.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                HStack(spacing: 8) {
-                    if let shown = History.mood(of: note) { MoodBadge(mood: shown.mood, suggested: shown.perceived) }
-                    if let feelings = note.insight?.feelings, !feelings.isEmpty {
-                        Text(feelings.joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                if History.mood(of: note) == nil && note.insight == nil {
-                    Text(note.status == .ready ? "Not reflected on yet" : "Waiting to be analysed")
-                        .font(.footnote).foregroundStyle(.tertiary)
-                }
-            }
-            Spacer(minLength: 0)
-            AIStatusIcon(note: note)
-        }
-        .accessibilityElement(children: .combine)
     }
 }

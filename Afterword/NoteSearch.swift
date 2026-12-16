@@ -147,7 +147,7 @@ struct HighlightedText: View {
         for range in highlights {
             if let r = Range(range, in: attributed) {
                 attributed[r].font = .subheadline.weight(.semibold)
-                attributed[r].foregroundColor = .accentColor
+                attributed[r].foregroundColor = Theme.accent
             }
         }
         return Text(attributed)
@@ -161,7 +161,7 @@ struct SearchResultRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
-                Text(note.title).font(.body.weight(.semibold)).lineLimit(1)
+                NoteTitle(note: note).lineLimit(1)
                 Spacer(minLength: 8)
                 Text(note.recordedAt.formatted(.dateTime.month(.abbreviated).day())).font(.subheadline).foregroundStyle(.secondary)
             }
