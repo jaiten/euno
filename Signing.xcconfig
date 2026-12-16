@@ -10,7 +10,7 @@ AFTERWORD_APP_GROUP = group.com.afterword.app
 DEVELOPMENT_TEAM =
 
 // The version people see in TestFlight, and the build number (scripts/testflight.sh sets a fresh one per upload).
-MARKETING_VERSION = 1.0.5
+MARKETING_VERSION = 1.0.6
 CURRENT_PROJECT_VERSION = 1
 
 // Afterword AI, the hosted model in server/ (see server/README.md). Set both in Signing.local.xcconfig:
