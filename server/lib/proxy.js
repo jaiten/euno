@@ -6,10 +6,12 @@ import { timingSafeEqual } from "node:crypto";
 const DEFAULTS = {
   upstream: "https://generativelanguage.googleapis.com/v1beta/openai",
   model: "gemini-flash-lite-latest",
-  perInstallHourly: 40,
-  perInstallDaily: 300,
-  perIPHourly: 120,
-  globalDaily: 2000,
+  // Generous while there's a single user working through a backlog; Gemini's own free-tier limits
+  // (requests per minute and per day) are the real ceiling, and the app backs off when it says so.
+  perInstallHourly: 1000,
+  perInstallDaily: 5000,
+  perIPHourly: 1500,
+  globalDaily: 8000,
 };
 
 const MAX_BODY_BYTES = 120_000;
