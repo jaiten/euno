@@ -236,8 +236,6 @@ struct LibraryView: View {
             CheckInCard(today: today, streak: CheckIns.streak(library.checkIns)) {
                 if let today { editingCheckIn = today } else { checkingIn = true }
             }
-            // Today's feeling tints its card, so the page carries some of your colour.
-            .listRowBackground(ZStack { Theme.card; (today?.area?.color ?? .clear).opacity(0.1) })
         }
     }
 

@@ -238,7 +238,7 @@ struct WeekCard: View {
         .background {
             let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
             shape.fill(LinearGradient(colors: [Theme.heroTop, Theme.heroBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(shape.strokeBorder(Theme.ember.opacity(0.14), lineWidth: 1))
+                .overlay(shape.strokeBorder(Theme.heroEdge, lineWidth: 1))
         }
         .padding(.horizontal, 1)
         .contentShape(Rectangle())
