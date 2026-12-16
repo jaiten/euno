@@ -189,6 +189,47 @@ final class LibraryStore: ObservableObject {
         return context
     }
 
+    @Published private(set) var compacting = false
+    /// Once a note is fully analysed, its audio is re-encoded at voice quality so 800 imports don't take
+    /// gigabytes. Runs on notes analysed before this existed too. Stops whenever the queue has work.
+    func compactAudioIfNeeded() async {
+        guard !compacting, !processing else { return }
+        compacting = true
+        defer { compacting = false }
+        let eligible = notes.filter {
+            $0.status == .ready && $0.compacted != true && ($0.features?.analysisVersion ?? 0) >= VoiceAnalysis.version
+        }.map(\.id)
+        for id in eligible {
+            guard !processing, !Task.isCancelled, let note = notes.first(where: { $0.id == id }) else { break }
+            let source = audioURL(note)
+            let temporary = audioDirectory.appendingPathComponent("\(note.digest).compact.m4a")
+            let target = audioDirectory.appendingPathComponent("\(note.digest).m4a")
+            let done: Bool = await Task.detached(priority: .background) {
+                let fm = FileManager.default
+                guard (try? AudioWorker.compact(source, to: temporary)) != nil else { try? fm.removeItem(at: temporary); return false }
+                let before = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                let after = (try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? .max
+                // Already small (or the encode failed quietly): keep the original.
+                guard after > 0, after < before else { try? fm.removeItem(at: temporary); return true }
+                do {
+                    if fm.fileExists(atPath: target.path) {
+                        _ = try fm.replaceItemAt(target, withItemAt: temporary)
+                    } else {
+                        try fm.moveItem(at: temporary, to: target)
+                    }
+                    if source.standardizedFileURL != target.standardizedFileURL { try? fm.removeItem(at: source) }
+                    return true
+                } catch { try? fm.removeItem(at: temporary); return false }
+            }.value
+            guard let index = notes.firstIndex(where: { $0.id == id }) else { continue }
+            if done {
+                if FileManager.default.fileExists(atPath: target.path) { notes[index].filename = target.lastPathComponent }
+                notes[index].compacted = true
+                save()
+            }
+        }
+    }
+
     /// Notes measured by an older version of the voice analysis are measured again once, before they're reflected on.
     private func measurePitchIfNeeded(_ id: UUID) async {
         guard let note = notes.first(where: { $0.id == id }), note.features != nil,

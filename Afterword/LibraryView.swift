@@ -83,7 +83,7 @@ struct LibraryView: View {
             .sheet(isPresented: $showAI) { AISettingsView() }
             .sheet(isPresented: $showPeople) { PeopleView() }
             .fullScreenCover(isPresented: $recording, onDismiss: { recordingPrompt = nil }) { RecorderView(prompt: recordingPrompt) }
-            .task(id: "\(library.weekFingerprint)|\(library.processing)") { await library.refreshWeekOverview(); await library.nameNotesIfNeeded() }
+            .task(id: "\(library.weekFingerprint)|\(library.processing)") { await library.refreshWeekOverview(); await library.nameNotesIfNeeded(); await library.compactAudioIfNeeded() }
             .sheet(isPresented: $checkingIn) { CheckInView() }
             .sheet(item: $editingCheckIn) { CheckInView(editing: $0) }
             .onChange(of: reminder.recordRequested, initial: true) { _, requested in
@@ -337,16 +337,13 @@ struct NoteRow: View {
     }
 }
 
-/// A note's title in the row serif. Untitled recordings read as such, quietly, instead of "Recording Dec 16 at 1.13 AM".
+/// A note's title in the row serif. Automatic names ("New Recording 12") show as they are, so recordings
+/// stay tellable apart, until the AI gives them a real heading.
 struct NoteTitle: View {
     let note: VoiceNote
     var font: Font = Theme.Fonts.rowTitle
     var body: some View {
-        if note.hasDefaultTitle {
-            Text("Untitled recording").font(font).italic().foregroundStyle(.secondary)
-        } else {
-            Text(note.title).font(font)
-        }
+        Text(note.title).font(font)
     }
 }
 
@@ -444,7 +441,7 @@ struct HelpView: View {
                             "People, routines, what helps. Edit or turn off in Memory.")
                 } header: { SectionLabel("How the AI works") }
                 Section {
-                    HelpRow("lock", Theme.accent, "Audio stays on your iPhone", "Transcription happens on it. Recordings leave it only if you turn on Let the AI hear my voice in Memory.")
+                    HelpRow("lock", Theme.accent, "Audio stays on your iPhone", "Transcription happens on it. Once a note is analysed, Afterword keeps a smaller voice-quality copy to save space. Recordings leave your phone only if you turn on Let the AI hear my voice in Memory.")
                     HelpRow("icloud.slash", Theme.accent, "Text goes to the AI only",
                             "On iPhones without Apple Intelligence, transcripts go to Afterword AI. No ads, no tracking.")
                 } header: { SectionLabel("Privacy") }

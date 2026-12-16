@@ -61,6 +61,8 @@ struct VoiceNote: Codable, Identifiable {
     /// The question this note answers (from a reflection or the week overview), and the note it follows up, if any.
     var prompt: String? = nil
     var replyTo: UUID? = nil
+    /// Whether Afterword has shrunk its copy of the audio to voice quality, after analysis.
+    var compacted: Bool? = nil
     var transcript: String { segments.map(\.text).joined(separator: " ") }
     /// A note title from an imported file name. Drops the `UUID-` prefix older share-extension
     /// builds added, so a Voice Memos recording keeps its own name.

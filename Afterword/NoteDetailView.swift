@@ -176,7 +176,7 @@ struct NoteDetailView: View {
         return Section {
             VStack(alignment: .leading, spacing: 8) {
                 Eyebrow(note.recordedAt.formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()))
-                TextField("Untitled recording", text: Binding(
+                TextField(note.title, text: Binding(
                     get: { let title = draft?.title ?? note.title; return note.hasDefaultTitle && title == note.title ? "" : title },
                     set: { draft?.title = $0.isEmpty ? note.title : $0 }), axis: .vertical)
                     .font(Theme.Fonts.display).focused($editing)

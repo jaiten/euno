@@ -51,6 +51,41 @@ actor AudioWorker {
         return iso.date(from: String(text.prefix(10)))
     }
 
+    /// Re-encodes a recording at voice quality: mono AAC, 24 kHz, about 40 kbps (roughly 18 MB an hour).
+    /// Speech stays clear and the voice measurements keep working; the file is a fraction of the original.
+    nonisolated static func compact(_ source: URL, to destination: URL) throws {
+        let input = try AVAudioFile(forReading: source)
+        guard let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: compactRate, channels: 1, interleaved: false),
+              let converter = AVAudioConverter(from: input.processingFormat, to: mono),
+              let readBuffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 8192) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try? FileManager.default.removeItem(at: destination)
+        let output = try AVAudioFile(forWriting: destination, settings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: compactRate,
+            AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: compactBitRate,
+        ], commonFormat: .pcmFormatFloat32, interleaved: false)
+        let capacity = AVAudioFrameCount(Double(readBuffer.frameCapacity) * compactRate / input.processingFormat.sampleRate) + 1024
+        var finished = false
+        while !finished {
+            guard let out = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: capacity) else { throw CocoaError(.fileReadCorruptFile) }
+            var conversionError: NSError?
+            let status = converter.convert(to: out, error: &conversionError) { _, inputStatus in
+                do {
+                    try input.read(into: readBuffer)
+                } catch { inputStatus.pointee = .endOfStream; return nil }
+                if readBuffer.frameLength == 0 { inputStatus.pointee = .endOfStream; return nil }
+                inputStatus.pointee = .haveData
+                return readBuffer
+            }
+            if let conversionError { throw conversionError }
+            if out.frameLength > 0 { try output.write(from: out) }
+            if status == .endOfStream || status == .error { finished = true }
+        }
+    }
+    static let compactRate = 24_000.0
+    static let compactBitRate = 40_000
+
     func prepare(_ url: URL, temporary: URL) throws -> PreparedAudio {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
