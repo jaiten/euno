@@ -55,32 +55,15 @@ struct ProgressDetailView: View {
                         stat("Trying again soon", retrying, "clock.arrow.circlepath", Theme.ink3,
                              detail: "Afterword AI didn't answer; each waits 10 minutes before another go.")
                     }
-                } header: { SectionLabel("Week summaries") } footer: {
-                    Text("Weeks run \(WeekStart.range) (change it in Settings). This week's summary is rewritten whenever a new note is analysed, until Sunday ends. Past weeks are written as you open them, one at a time.")
-                }
+                } header: { SectionLabel("Week summaries") }
 
-                if let problem = library.aiProblem {
-                    Section {
-                        Text(problem).font(.subheadline)
-                    } header: { SectionLabel("Last problem") }
-                }
-
-                Section {
-                    Text("This week's notes first, newest first, so the week card fills in quickly. Then everything older, from the oldest up, so Afterword AI's memory builds in the order you lived it.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                } header: { SectionLabel("Order") }
-
+                // One button: pause, or carry on once paused.
                 Section {
                     if library.processing {
                         Button(library.paused ? "Pausing…" : "Pause") { library.paused = true; library.pausedByYou = true }
                             .disabled(library.paused)
-                    } else {
-                        if queued > 0 {
-                            Button("Analyze now") { library.pausedByYou = false; Task { await library.processQueue() } }
-                        }
-                        if simple > 0, library.deepReflectionAvailable {
-                            Button("Retry simple readings now") { Task { await library.deepenReflections() } }
-                        }
+                    } else if queued > 0 {
+                        Button("Resume") { library.pausedByYou = false; Task { await library.processQueue() } }
                     }
                 }
             }
