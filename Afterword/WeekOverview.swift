@@ -48,14 +48,14 @@ struct WeekOverview: Codable, Equatable {
     /// Notes with a transcript and check-ins from the 7 days before `now`.
     static func window(notes: [VoiceNote], checkIns: [CheckIn], now: Date = Date()) -> (notes: [VoiceNote], checkIns: [CheckIn]) {
         let start = now.addingTimeInterval(-7 * 86_400)
-        return (notes.filter { $0.recordedAt >= start && $0.recordedAt <= now && !$0.transcript.isEmpty }
+        return (notes.filter { $0.recordedAt >= start && $0.recordedAt <= now && $0.hasWords }
                     .sorted { $0.recordedAt < $1.recordedAt },
                 checkIns.filter { $0.date >= start && $0.date <= now }.sorted { $0.date < $1.date })
     }
 
     /// Changes whenever a note or check-in in the window is added, edited, re-reflected or removed.
     static func fingerprint(notes: [VoiceNote], checkIns: [CheckIn]) -> String {
-        let parts = notes.map { "\($0.id)|\($0.mood.rawValue)|\($0.transcript.count)|\($0.insight?.generatedAt.timeIntervalSince1970 ?? 0)" }
+        let parts = notes.map { "\($0.id)|\($0.mood.rawValue)|\($0.transcriptLength)|\($0.insight?.generatedAt.timeIntervalSince1970 ?? 0)" }
             + checkIns.map { "\($0.id)|\($0.mood.rawValue)|\($0.ratings.count)|\($0.note.count)" }
         return "v3-" + String(parts.joined(separator: ";").hashValue, radix: 36) + "-\(parts.count)"
     }

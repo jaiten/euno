@@ -68,6 +68,10 @@ struct VoiceNote: Codable, Identifiable {
     /// When it was moved to Recently deleted.
     var deletedAt: Date? = nil
     var transcript: String { segments.map(\.text).joined(separator: " ") }
+    /// Whether the note has any words, without building the whole transcript (cheap enough for every redraw).
+    var hasWords: Bool { segments.contains { !$0.text.isEmpty } }
+    /// Roughly how long the transcript is, without building it.
+    var transcriptLength: Int { segments.reduce(0) { $0 + $1.text.count + 1 } }
     /// A note title from an imported file name. Drops the `UUID-` prefix older share-extension
     /// builds added, so a Voice Memos recording keeps its own name.
     /// Whether the title is still the automatic one ("Recording Dec 16 at 1.10 AM", "New Recording 3"),

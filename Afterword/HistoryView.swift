@@ -199,11 +199,27 @@ struct PeriodCard: View {
 }
 
 extension Calendar {
-    /// Afterword's weeks run Monday to Sunday, wherever the phone's region would start them.
+    /// The calendar Afterword's weeks follow: the region's own first day, unless you picked one in Settings.
     static var weeks: Calendar {
         var calendar = Calendar.current
-        calendar.firstWeekday = 2
-        calendar.minimumDaysInFirstWeek = 4
+        if let day = WeekStart.chosen { calendar.firstWeekday = day }
         return calendar
+    }
+}
+
+/// Which day weeks start on. 0 means "as your region does".
+enum WeekStart {
+    static let key = "weekStart"
+    static var chosen: Int? {
+        let day = UserDefaults.standard.integer(forKey: key)
+        return (1...7).contains(day) ? day : nil
+    }
+    /// 1 is Sunday, 2 Monday, ... 7 Saturday (Calendar's numbering).
+    static func dayName(_ weekday: Int) -> String { Calendar.current.weekdaySymbols[(weekday - 1) % 7] }
+    static var regionDay: Int { Calendar.current.firstWeekday }
+    /// "Monday to Sunday".
+    static var range: String {
+        let first = Calendar.weeks.firstWeekday
+        return "\(dayName(first)) to \(dayName((first + 5) % 7 + 1))"
     }
 }

@@ -125,7 +125,7 @@ struct CompanionContext: Equatable {
     /// Builds the context for `note` from the rest of the library.
     static func make(for note: VoiceNote, in notes: [VoiceNote], memories: [Memory], checkIns: [CheckIn] = [],
                      recentCount: Int = 5, relatedCount: Int = 3, checkInCount: Int = 7) -> CompanionContext {
-        let earlier = notes.filter { $0.id != note.id && $0.recordedAt <= note.recordedAt && !$0.transcript.isEmpty }
+        let earlier = notes.filter { $0.id != note.id && $0.recordedAt <= note.recordedAt && $0.hasWords }
             .sorted { $0.recordedAt > $1.recordedAt }
         let recent = Array(earlier.prefix(recentCount))
         let recentIDs = Set(recent.map(\.id))

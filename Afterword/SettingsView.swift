@@ -13,10 +13,21 @@ struct SettingsView: View {
     @State private var restoring = false
     @State private var healthNote: String?
     @State private var sendingPast = false
+    @AppStorage(WeekStart.key) private var weekStart = 0
 
     var body: some View {
         NavigationStack {
             CardList {
+                Section {
+                    Picker(selection: $weekStart) {
+                        Text("Region default (\(WeekStart.dayName(WeekStart.regionDay)))").tag(0)
+                        ForEach([2, 1, 7], id: \.self) { Text(WeekStart.dayName($0)).tag($0) }
+                    } label: { Label("Week starts on", systemImage: "calendar") }
+                    .onChange(of: weekStart) { _, _ in library.objectWillChange.send() }
+                } header: { SectionLabel("Weeks") } footer: {
+                    Text("Weeks run \(WeekStart.range). Week summaries on Home and in History follow this, and are rewritten for the new weeks.").foregroundStyle(.secondary)
+                }
+
                 Section {
                     Picker(selection: $rate) {
                         ForEach(Playback.speeds.sorted(), id: \.self) { Text(Playback.label($0)).tag($0) }

@@ -4,6 +4,9 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     @EnvironmentObject private var library: LibraryStore
     @State private var query = ""
+    /// Search results, worked out once you pause typing rather than on every key and every redraw.
+    @State private var hits: [NoteSearch.Hit] = []
+    @State private var searchedFor = ""
     @State private var moodFilter: FeelingArea?
     @State private var importer = false
     @State private var help = false
@@ -25,7 +28,8 @@ struct LibraryView: View {
 
     private var filtered: [VoiceNote] { visibleNotes }
     private var visibleNotes: [VoiceNote] {
-        library.notes.filter { $0.matches(query) && (moodFilter == nil || FeelingArea.of($0) == moodFilter) }
+        // Search has its own results list, so Home's list only needs the feeling filter.
+        library.notes.filter { moodFilter == nil || FeelingArea.of($0) == moodFilter }
             .sorted { $0.recordedAt > $1.recordedAt }
     }
     private var queued: Int { library.notes.filter { $0.status == .queued }.count }
@@ -88,6 +92,16 @@ struct LibraryView: View {
             .navigationTitle(moodFilter.map { "\($0.plainName) notes" } ?? (query.isEmpty ? "" : "Afterword"))
             .navigationBarTitleDisplayMode(moodFilter == nil ? .inline : .large)
             .searchable(text: $query, prompt: "Search thoughts, topics, feelings")
+            .task(id: "\(query)|\(moodFilter?.rawValue ?? "")|\(library.notes.count)") {
+                let text = query.trimmingCharacters(in: .whitespaces)
+                guard !text.isEmpty else { hits = []; searchedFor = ""; return }
+                if !searchedFor.isEmpty { try? await Task.sleep(for: .milliseconds(180)) }
+                guard !Task.isCancelled else { return }
+                let pool = library.notes.filter { moodFilter == nil || FeelingArea.of($0) == moodFilter }
+                let found = await Task.detached(priority: .userInitiated) { NoteSearch.search(text, in: pool) }.value
+                guard !Task.isCancelled else { return }
+                hits = found; searchedFor = text
+            }
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
             .navigationDestination(for: NoteRoute.self) { NoteDetailView(id: $0.id, match: $0.match) }
             .toolbar { toolbar }
@@ -202,10 +216,10 @@ struct LibraryView: View {
 
     /// Search results with the matching words in context, best first.
     @ViewBuilder private var searchResults: some View {
-        let pool = library.notes.filter { moodFilter == nil || FeelingArea.of($0) == moodFilter }
-        let hits = NoteSearch.search(query, in: pool)
-        let byID = Dictionary(uniqueKeysWithValues: pool.map { ($0.id, $0) })
-        if hits.isEmpty {
+        let byID = Dictionary(library.notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        if searchedFor != query.trimmingCharacters(in: .whitespaces) {
+            HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
+        } else if hits.isEmpty {
             ContentUnavailableView.search(text: query).listRowBackground(Color.clear)
         } else {
             Section {
@@ -302,15 +316,23 @@ struct LibraryGroup: Identifiable {
         let weekAgo = calendar.date(byAdding: .day, value: -7, to: today) ?? today
         var order: [String] = []
         var buckets: [String: [VoiceNote]] = [:]
+        // Month names are formatted once per month, not once per note: Home redraws often.
+        var monthTitles: [Int: String] = [:]
+        let thisYear = calendar.component(.year, from: now)
         for note in notes.sorted(by: { $0.recordedAt > $1.recordedAt }) {
             let title: String
             if note.recordedAt >= today { title = "Today" }
             else if note.recordedAt >= yesterday { title = "Yesterday" }
             else if note.recordedAt >= weekAgo { title = "Previous 7 Days" }
-            else if calendar.isDate(note.recordedAt, equalTo: now, toGranularity: .year) {
-                title = note.recordedAt.formatted(.dateTime.month(.wide))
-            } else {
-                title = note.recordedAt.formatted(.dateTime.month(.wide).year())
+            else {
+                let parts = calendar.dateComponents([.year, .month], from: note.recordedAt)
+                let key = (parts.year ?? 0) * 100 + (parts.month ?? 0)
+                if let known = monthTitles[key] { title = known }
+                else {
+                    title = parts.year == thisYear ? note.recordedAt.formatted(.dateTime.month(.wide))
+                                                   : note.recordedAt.formatted(.dateTime.month(.wide).year())
+                    monthTitles[key] = title
+                }
             }
             if buckets[title] == nil { order.append(title) }
             buckets[title, default: []].append(note)
@@ -323,7 +345,7 @@ struct NoteRow: View {
     let note: VoiceNote
     private var preview: String {
         if let insight = note.insight, insight.isDeep, !insight.summary.isEmpty { return insight.summary }
-        if !note.transcript.isEmpty { return note.transcript }
+        if note.hasWords { return note.transcript }
         switch note.status {
         case .queued: return "Waiting to be analyzed"
         case .processing: return "Transcribing…"
@@ -445,7 +467,7 @@ struct AIStatusIcon: View {
                 Image(systemName: "sparkles").foregroundStyle(Theme.line)
                     .accessibilityLabel("Not yet reflected on by Afterword AI")
             }
-        } else if note.status == .ready, !note.transcript.isEmpty {
+        } else if note.status == .ready, note.hasWords {
             Image(systemName: "sparkles").foregroundStyle(Theme.line)
                 .accessibilityLabel("Not yet reflected on by Afterword AI")
         }

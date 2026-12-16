@@ -186,7 +186,7 @@ struct NoteDetailView: View {
                                 Spacer()
                                 Text(reply.recordedAt.formatted(.relative(presentation: .named))).font(.caption).foregroundStyle(.tertiary)
                             }
-                            Text(reply.transcript.isEmpty ? "Transcribing…" : reply.transcript)
+                            Text(!reply.hasWords ? "Transcribing…" : reply.transcript)
                                 .font(.subheadline).lineLimit(3)
                             if library.reflecting.contains(reply.id) {
                                 HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Afterword is replying…") }
@@ -409,7 +409,7 @@ struct NoteDetailView: View {
                     }
                     .tint(Theme.ink3)
                 }
-            } else if note.transcript.isEmpty {
+            } else if !note.hasWords {
                 Text(note.status == .queued || note.status == .processing
                      ? "Afterword AI will reflect once this note is transcribed."
                      : "Add a transcript and Afterword AI can reflect on it.")
@@ -427,7 +427,7 @@ struct NoteDetailView: View {
                     }
                     .accessibilityLabel("AI reflection didn't work")
                 }
-                if note.insight != nil, !note.transcript.isEmpty, !isReflecting, !library.processing {
+                if note.insight != nil, note.hasWords, !isReflecting, !library.processing {
                     Button { Task { await library.reflect(id) } } label: { Image(systemName: "arrow.clockwise").foregroundStyle(Theme.accent) }
                         .accessibilityLabel("Reflect again")
                 }
@@ -465,14 +465,14 @@ struct NoteDetailView: View {
                     TranscriptView(id: id, player: player)
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(note.transcript.isEmpty ? "Add a transcript" : "Transcript").font(.body.weight(.medium))
-                        if !note.transcript.isEmpty {
+                        Text(!note.hasWords ? "Add a transcript" : "Transcript").font(.body.weight(.medium))
+                        if note.hasWords {
                             let words = note.transcript.split(whereSeparator: \.isWhitespace).count
                             Text("\(words) words · tap a paragraph to hear it").font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                 }
-                if !note.transcript.isEmpty {
+                if note.hasWords {
                     ShareLink(item: note.transcript) {
                         Image(systemName: "square.and.arrow.up").foregroundStyle(Theme.accent)
                     }

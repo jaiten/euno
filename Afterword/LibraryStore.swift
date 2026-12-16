@@ -43,7 +43,7 @@ final class LibraryStore: ObservableObject {
 
     var weekFingerprint: String {
         let found = entries(in: currentWeek)
-        return WeekOverview.fingerprint(notes: found.notes.filter { !$0.transcript.isEmpty }, checkIns: found.checkIns)
+        return WeekOverview.fingerprint(notes: found.notes.filter { $0.hasWords }, checkIns: found.checkIns)
     }
 
     /// Rewrites this week's overview if its notes or check-ins changed or it's over 12 hours old.
@@ -94,7 +94,7 @@ final class LibraryStore: ObservableObject {
         // One look-back at a time: scrolling History shouldn't fire a request per card at once.
         guard periodsLoading.isEmpty, deepReflectionAvailable else { return }
         let found = entries(in: period)
-        let notes = found.notes.filter { !$0.transcript.isEmpty }
+        let notes = found.notes.filter { $0.hasWords }
         guard !notes.isEmpty || !found.checkIns.isEmpty else { return }
         let fingerprint = WeekOverview.fingerprint(notes: notes, checkIns: found.checkIns)
         if !force, let existing = periodOverviews[period.id], existing.fingerprint == fingerprint,
@@ -327,7 +327,7 @@ final class LibraryStore: ObservableObject {
     /// Reflects on one note with full context, stores the result, and learns from it.
     @discardableResult private func generateInsight(for id: UUID) async -> NoteInsight? {
         await measurePitchIfNeeded(id)
-        guard let note = notes.first(where: { $0.id == id }), !note.transcript.isEmpty else { return nil }
+        guard let note = notes.first(where: { $0.id == id }), note.hasWords else { return nil }
         var audio: AudioClipInput?
         if hearVoice, (companionCloud ?? CloudAI.Configuration.current()) != nil {
             let url = audioURL(note)
@@ -363,7 +363,7 @@ final class LibraryStore: ObservableObject {
     /// The takeaway, key points and quotes for one note, written once its reflection exists.
     func addDetails(_ id: UUID) async {
         guard !detailing.contains(id), let note = notes.first(where: { $0.id == id }),
-              let insight = note.insight, insight.isDeep, !insight.hasDetails, !note.transcript.isEmpty else { return }
+              let insight = note.insight, insight.isDeep, !insight.hasDetails, note.hasWords else { return }
         detailing.insert(id)
         defer { detailing.remove(id) }
         guard let details = await Companion.details(for: note.transcript, title: note.title,
@@ -379,7 +379,7 @@ final class LibraryStore: ObservableObject {
     /// Notes reflected on before details existed get them, newest first, a few at a time between other work.
     func addDetailsIfNeeded(limit: Int = 25) async {
         guard !backfillingDetails, !processing else { return }
-        let missing = notes.filter { $0.insight?.isDeep == true && $0.insight?.hasDetails == false && !$0.transcript.isEmpty }
+        let missing = notes.filter { $0.insight?.isDeep == true && $0.insight?.hasDetails == false && $0.hasWords }
             .sorted { $0.recordedAt > $1.recordedAt }.prefix(limit).map(\.id)
         guard !missing.isEmpty else { return }
         backfillingDetails = true
@@ -424,7 +424,7 @@ final class LibraryStore: ObservableObject {
 
     /// Notes whose reflection is a simple suggestion and could now get a deeper one.
     var notesWithSimpleReflections: [VoiceNote] {
-        notes.filter { $0.status == .ready && !$0.transcript.isEmpty && $0.insight?.isDeep != true }
+        notes.filter { $0.status == .ready && $0.hasWords && $0.insight?.isDeep != true }
     }
 
     /// Re-reflects every note that only has a simple suggestion, oldest first so memories build up in order.
@@ -724,7 +724,7 @@ final class LibraryStore: ObservableObject {
     @Published var reflecting: Set<UUID> = []
     /// Generate (or regenerate) the companion's reflection for one note on request.
     func reflect(_ id: UUID) async {
-        guard let note = notes.first(where: { $0.id == id }), !note.transcript.isEmpty, !reflecting.contains(id) else { return }
+        guard let note = notes.first(where: { $0.id == id }), note.hasWords, !reflecting.contains(id) else { return }
         reflecting.insert(id)
         defer { reflecting.remove(id) }
         _ = note
@@ -743,7 +743,7 @@ final class LibraryStore: ObservableObject {
     /// Notes reflected on before Afterword kept track of people get them looked for once.
     func findPeopleIfNeeded() async {
         guard !findingPeople, !processing else { return }
-        let missing = notes.filter { $0.insight != nil && $0.insight?.people == nil && !$0.transcript.isEmpty }.map(\.id)
+        let missing = notes.filter { $0.insight != nil && $0.insight?.people == nil && $0.hasWords }.map(\.id)
         guard !missing.isEmpty else { return }
         findingPeople = true
         defer { findingPeople = false }
@@ -762,7 +762,7 @@ final class LibraryStore: ObservableObject {
     func nameNotesIfNeeded() async {
         guard !naming, !processing else { return }
         let untitled = notes.filter { note in
-            guard let insight = note.insight, insight.isDeep, !note.transcript.isEmpty else { return false }
+            guard let insight = note.insight, insight.isDeep, note.hasWords else { return false }
             return (note.hasDefaultTitle && insight.title == nil) || (insight.feelingMix == nil && insight.feelings.count > 1)
         }.map(\.id)
         guard !untitled.isEmpty else { return }

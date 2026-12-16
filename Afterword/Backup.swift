@@ -31,7 +31,7 @@ enum Backup {
                 if let points = insight.keyPoints, !points.isEmpty { out += points.map { "- \($0)" }.joined(separator: "\n") + "\n\n" }
             }
             if !note.reflection.isEmpty { out += "**Your thoughts:** \(note.reflection)\n\n" }
-            if !note.transcript.isEmpty { out += "### Transcript\n\n\(note.transcript)\n" }
+            if note.hasWords { out += "### Transcript\n\n\(note.transcript)\n" }
         }
         if !checkIns.isEmpty {
             out += "\n---\n\n## Check-ins\n\n"

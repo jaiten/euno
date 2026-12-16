@@ -6,18 +6,18 @@ struct ProgressDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
     private var notes: [VoiceNote] { library.notes }
-    private var withWords: [VoiceNote] { notes.filter { !$0.transcript.isEmpty } }
+    private var withWords: [VoiceNote] { notes.filter { $0.hasWords } }
     private var analysed: Int { notes.filter { $0.insight?.isDeep == true }.count }
     private var queued: Int { notes.filter { $0.status == .queued }.count }
     private var working: Int { notes.filter { $0.status == .processing }.count + library.reflecting.count }
     private var simple: Int { library.notesWithSimpleReflections.count }
-    private var needDetails: Int { notes.filter { $0.insight?.isDeep == true && $0.insight?.hasDetails == false && !$0.transcript.isEmpty }.count }
+    private var needDetails: Int { notes.filter { $0.insight?.isDeep == true && $0.insight?.hasDetails == false && $0.hasWords }.count }
     private var failed: Int { notes.filter { $0.status == .failed }.count }
     private var quiet: Int { notes.filter { $0.isQuiet }.count }
     /// Notes that can be analysed at all: everything except quiet ones and ones that couldn't be heard.
     private var analysable: Int { max(1, notes.count - quiet - failed) }
 
-    private var weeks: [Period] { library.recentWeeks.filter { !library.entries(in: $0).notes.filter { !$0.transcript.isEmpty }.isEmpty } }
+    private var weeks: [Period] { library.recentWeeks.filter { !library.entries(in: $0).notes.filter { $0.hasWords }.isEmpty } }
 
     var body: some View {
         NavigationStack {
@@ -56,7 +56,7 @@ struct ProgressDetailView: View {
                              detail: "Afterword AI didn't answer; each waits 10 minutes before another go.")
                     }
                 } header: { SectionLabel("Week summaries") } footer: {
-                    Text("Weeks run Monday to Sunday. This week's summary is rewritten whenever a new note is analysed, until Sunday ends. Past weeks are written as you open them, one at a time.")
+                    Text("Weeks run \(WeekStart.range) (change it in Settings). This week's summary is rewritten whenever a new note is analysed, until Sunday ends. Past weeks are written as you open them, one at a time.")
                 }
 
                 if let problem = library.aiProblem {

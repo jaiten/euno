@@ -40,13 +40,22 @@ final class DateScrubberTests: XCTestCase {
 @MainActor
 final class WeekAndQueueTests: XCTestCase {
     func testWeeksRunMondayToSunday() {
-        var utc = Calendar.weeks; utc.timeZone = TimeZone(identifier: "America/Toronto")!
+        var utc = Calendar.weeks; utc.firstWeekday = 2; utc.timeZone = TimeZone(identifier: "America/Toronto")!
         // Sunday Dec 20 2026 belongs to the week that started Monday Dec 14.
         let sunday = utc.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 21))!
         let week = Period.all(.week, from: sunday, now: sunday, calendar: utc).last!
         XCTAssertEqual(utc.component(.weekday, from: week.start), 2)
         XCTAssertEqual(utc.component(.day, from: week.start), 14)
         XCTAssertTrue(week.contains(sunday))
+    }
+
+    func testWeekStartSetting() {
+        defer { UserDefaults.standard.removeObject(forKey: WeekStart.key) }
+        UserDefaults.standard.set(0, forKey: WeekStart.key)
+        XCTAssertEqual(Calendar.weeks.firstWeekday, Calendar.current.firstWeekday, "region default")
+        UserDefaults.standard.set(2, forKey: WeekStart.key)
+        XCTAssertEqual(Calendar.weeks.firstWeekday, 2)
+        XCTAssertTrue(WeekStart.range.hasSuffix(Calendar.current.weekdaySymbols[0]), "Monday weeks end on Sunday")
     }
 
     func testThisWeekFirstThenOldestUp() {

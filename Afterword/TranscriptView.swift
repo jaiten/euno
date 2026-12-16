@@ -89,7 +89,7 @@ struct TranscriptView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if !note.transcript.isEmpty {
+                    if note.hasWords {
                         ShareLink(item: note.transcript) { Image(systemName: "square.and.arrow.up") }
                             .accessibilityLabel("Share transcript")
                     }
