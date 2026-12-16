@@ -9,6 +9,16 @@ struct Memory: Codable, Identifiable, Equatable {
     /// The note it was learned from; nil for memories the person added themselves.
     var sourceNote: UUID?
     var addedByYou = false
+    /// True for a circumstance that will change ("Is travelling in Japan"), as opposed to a lasting fact.
+    var temporary: Bool? = nil
+    /// When it was said: the source note's recording date. Older memories fall back to `createdAt`.
+    var asOf: Date? = nil
+
+    var isSituation: Bool { temporary == true }
+    var date: Date { asOf ?? createdAt }
+    /// A situation this old is probably over, so the companion isn't told it any more.
+    static let situationLifetime: TimeInterval = 45 * 86_400
+    func isStale(at now: Date = Date()) -> Bool { isSituation && now.timeIntervalSince(date) > Memory.situationLifetime }
 }
 
 enum MemoryBook {
@@ -18,18 +28,38 @@ enum MemoryBook {
     static let hardLimit = 80
 
     /// Adds new memories, skipping ones that repeat something already known.
-    static func merge(_ new: [String], into existing: [Memory], source: UUID?, now: Date = Date()) -> [Memory] {
+    static func merge(_ new: [String], into existing: [Memory], source: UUID?, temporary: Bool = false,
+                      asOf: Date? = nil, now: Date = Date()) -> [Memory] {
         var result = existing
         for raw in new {
             let text = clean(raw)
-            guard text.count >= 4, text.count <= 200, !result.contains(where: { isDuplicate($0.text, text) }) else { continue }
-            result.append(Memory(text: text, createdAt: now, sourceNote: source))
+            guard text.count >= 4, text.count <= 200 else { continue }
+            if let index = result.firstIndex(where: { isDuplicate($0.text, text) }) {
+                // Saying a situation again means it's still true: move its date forward.
+                if temporary, result[index].isSituation, let asOf, asOf > result[index].date { result[index].asOf = asOf }
+                continue
+            }
+            result.append(Memory(text: text, createdAt: now, sourceNote: source, temporary: temporary ? true : nil, asOf: asOf))
         }
         return trimmed(result)
     }
 
+    /// Memories as the companion reads them at `date`: each with the month it was said, situations marked as
+    /// such, situations that were probably over by then left out, and situations from after `date` ignored.
+    static func promptLines(_ memories: [Memory], at date: Date = Date()) -> [String] {
+        let month = Date.FormatStyle().month(.abbreviated).year()
+        let lasting = memories.filter { !$0.isSituation }.sorted { $0.date < $1.date }
+            .map { "\($0.text) (noted \($0.date.formatted(month)))" }
+        let situations = memories.filter { $0.isSituation && !$0.isStale(at: date) && $0.date <= date.addingTimeInterval(86_400) }
+            .sorted { $0.date < $1.date }
+            .map { "\($0.text) (a situation as of \($0.date.formatted(month)); may have changed)" }
+        return lasting + situations
+    }
+
     /// Keeps the person's own memories and the newest learned ones within the hard limit.
-    static func trimmed(_ memories: [Memory]) -> [Memory] {
+    static func trimmed(_ memories: [Memory], now: Date = Date()) -> [Memory] {
+        // Situations long over are dropped for good unless the person added them.
+        let memories = memories.filter { $0.addedByYou || !$0.isSituation || now.timeIntervalSince($0.date) < 4 * Memory.situationLifetime }
         guard memories.count > hardLimit else { return memories }
         let learned = memories.filter { !$0.addedByYou }.sorted { $0.createdAt > $1.createdAt }
         let keep = Set(learned.prefix(max(0, hardLimit - memories.filter(\.addedByYou).count)).map(\.id))
@@ -107,7 +137,7 @@ struct CompanionContext: Equatable {
         }
         scored.sort { a, b in a.shared != b.shared ? a.shared > b.shared : a.note.recordedAt > b.note.recordedAt }
         let related: [VoiceNote] = scored.prefix(relatedCount).map { $0.note }
-        return CompanionContext(memories: memories.map(\.text),
+        return CompanionContext(memories: MemoryBook.promptLines(memories, at: note.recordedAt),
                                 recent: recent.reversed().map { line($0, relativeTo: note.recordedAt) },
                                 related: related.map { line($0, relativeTo: note.recordedAt) },
                                 checkIns: recentCheckIns(checkIns, before: note.recordedAt, limit: checkInCount))
@@ -132,7 +162,9 @@ struct CompanionContext: Equatable {
         var text = ""
         if !answering.isEmpty { text += answering + "\n\n" }
         if !memories.isEmpty {
-            text += "What you already know about me from earlier notes (use it naturally; never recite it back as a list):\n"
+            text += "What you already know about me from earlier notes, each with when I said it. Use it naturally and never "
+            text += "recite it back as a list. Things that were true at one time (where I am, what I'm going through) may have "
+            text += "changed since: don't assume they still hold, and if this note says otherwise, go with the note.\n"
             text += memories.map { "- \($0)" }.joined(separator: "\n") + "\n\n"
         }
         if !recent.isEmpty {

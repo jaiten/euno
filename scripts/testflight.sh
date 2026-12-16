@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 UPLOAD=1
-[[ "${1:-}" == "--no-upload" ]] && UPLOAD=0
+[[ "${*}" == *--no-upload* ]] && UPLOAD=0
 
 if ! grep -qsE '^DEVELOPMENT_TEAM *= *[A-Z0-9]{10}' Signing.local.xcconfig; then
   echo "Set DEVELOPMENT_TEAM (and your own bundle ID / App Group) in Signing.local.xcconfig first — see docs/TESTFLIGHT.md." >&2
@@ -20,6 +20,17 @@ fi
 
 # App Store Connect needs a new, increasing build number for every upload.
 BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
+
+# Every upload also gets the next version number (1.0 → 1.0.1 → 1.0.2 …), kept in Signing.xcconfig so
+# it's committed with the change. Pass --keep-version to upload again under the same number.
+if [[ "${*}" != *--keep-version* ]]; then
+  CURRENT=$(sed -nE 's/^MARKETING_VERSION *= *([0-9.]+).*/\1/p' Signing.xcconfig)
+  IFS=. read -r MAJOR MINOR PATCH <<< "$CURRENT"
+  NEXT="${MAJOR:-1}.${MINOR:-0}.$(( ${PATCH:-0} + 1 ))"
+  sed -i '' -E "s/^MARKETING_VERSION *= *.*/MARKETING_VERSION = $NEXT/" Signing.xcconfig
+  echo "▸ Version $CURRENT → $NEXT"
+fi
+VERSION=$(sed -nE 's/^MARKETING_VERSION *= *([0-9.]+).*/\1/p' Signing.xcconfig)
 ARCHIVE="build/Afterword.xcarchive"
 EXPORT="build/export"
 
@@ -31,7 +42,7 @@ fi
 echo "▸ Generating the Xcode project"
 xcodegen generate --quiet
 
-echo "▸ Archiving build $BUILD_NUMBER"
+echo "▸ Archiving version $VERSION, build $BUILD_NUMBER"
 rm -rf "$ARCHIVE" "$EXPORT"
 xcodebuild archive \
   -project Afterword.xcodeproj -scheme Afterword -configuration Release \
@@ -60,7 +71,7 @@ xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportPath "$EXPORT" \
   -exportOptionsPlist build/ExportOptions.plist -allowProvisioningUpdates ${AUTH[@]+"${AUTH[@]}"}
 
 if [[ $UPLOAD == 1 ]]; then
-  echo "✓ Uploaded build $BUILD_NUMBER. It appears in App Store Connect → TestFlight after processing (usually 5–30 minutes)."
+  echo "✓ Uploaded version $VERSION (build $BUILD_NUMBER). It appears in App Store Connect → TestFlight after processing (usually 5–30 minutes)."
 else
   echo "✓ Exported to $EXPORT"
 fi

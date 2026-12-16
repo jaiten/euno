@@ -20,6 +20,8 @@ struct NoteInsight: Codable, Equatable {
     var fallbackReason: String? = nil
     /// Lasting things the companion learned about the person from this note.
     var learned: [String]? = nil
+    /// Circumstances true right now that will change ("Is travelling in Japan"), remembered with a date.
+    var situations: [String]? = nil
     /// People the note talks about. Nil when it hasn't been looked for yet.
     var people: [PersonMention]? = nil
 
@@ -226,13 +228,15 @@ enum Companion {
         let remember = ((object["remember"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         let people = parsePeople(object["people"])
+        let situations = ((object["situations"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
         return NoteInsight(summary: summary,
                            suggestedMood: Mood(rawValue: moodName).flatMap { $0 == .unassigned ? nil : $0 },
                            feelings: Array(feelings.prefix(4)),
                            observation: text("observation"),
                            question: text("question"),
                            needsSupport: support, source: .cloudAI, model: model,
-                           learned: Array(remember.prefix(3)), people: people)
+                           learned: Array(remember.prefix(3)), situations: Array(situations.prefix(2)), people: people)
     }
 
     /// People from a cloud reply: [{"name", "relation"}] or ["Maya (sister)"]. Missing means none.
@@ -300,7 +304,16 @@ enum Companion {
         and who they are, ongoing situations, goals, what helps them, what drains them, what matters to them. \
         Write each as a short third-person statement, e.g. "Has a sister, Maya, who lives in Lisbon" or \
         "Running helps them reset after hard days". Only things they actually said, never guesses, diagnoses \
-        or passing details. Skip anything already in what you know. Usually zero or one; at most three.
+        or passing details. Not temporary circumstances (where they are this month, a cold, an exam next week): \
+        those are situations. Skip anything already in what you know. Usually zero or one; at most three.
+        """
+
+    /// Circumstances that are true now but will change, remembered with a date so they can expire.
+    static let situationGuide = """
+        Circumstances that are true for the person right now but will change: where they are or are travelling, \
+        a job search, an illness or injury, an upcoming exam or move, a recent breakup. Short third-person \
+        present tense, e.g. "Is travelling in Japan" or "Is waiting to hear back about a job offer". If something \
+        you knew has changed (they're back home, they got the job), write the new situation. Usually none; at most two.
         """
 
     /// Merges overlapping memories into a shorter list, or nil when no model is available.
@@ -338,12 +351,15 @@ enum Companion {
           "question": "one short, open, kind question to help them reflect further",
           "needs_support": true only if they express thoughts of suicide, self-harm, or being in danger, otherwise false,
           "remember": ["0 to 3 new lasting facts worth remembering, as described below"],
+          "situations": ["0 to 2 current circumstances that will change, as described below"],
           "people": [{"name": "Maya", "relation": "sister"}]
         }
 
         People: \(peopleGuide)
 
         What to remember: \(rememberGuide)
+
+        Situations: \(situationGuide)
 
         If you know things about me from earlier notes, use them the way a friend who has been listening would: \
         connect this note to what came before only where it genuinely fits ("this sounds like the pressure you \
@@ -383,6 +399,7 @@ enum Companion {
             question: result.question.trimmingCharacters(in: .whitespacesAndNewlines),
             needsSupport: result.needsSupport, source: .onDeviceAI, model: "Apple Intelligence",
             learned: Array(result.remember.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(3)),
+            situations: Array(result.situations.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(2)),
             people: parsePeople(result.people))
     }
     #endif
@@ -407,6 +424,8 @@ struct GeneratedInsight {
     var needsSupport: Bool
     @Guide(description: Companion.rememberGuide, .maximumCount(3))
     var remember: [String]
+    @Guide(description: Companion.situationGuide, .maximumCount(2))
+    var situations: [String]
     @Guide(description: Companion.peopleGuide + " Write each as \"Name (relation)\" or just \"Name\".", .maximumCount(6))
     var people: [String]
 }

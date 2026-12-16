@@ -46,11 +46,12 @@ struct WeekOverview: Codable, Equatable {
     // MARK: Writing it
 
     /// Asks Apple's on-device model, or the cloud model, for the overview. Nil if neither can.
-    static func generate(notes: [VoiceNote], checkIns: [CheckIn], memories: [String],
+    static func generate(notes: [VoiceNote], checkIns: [CheckIn], memories: [String], period: String = "the last 7 days",
                          cloud: CloudAI.Configuration?? = .none, session: URLSession = .shared, now: Date = Date()) async -> WeekOverview? {
         guard !notes.isEmpty || !checkIns.isEmpty else { return nil }
         let cloud: CloudAI.Configuration? = cloud ?? CloudAI.Configuration.current()
-        let prompt = Self.prompt(notes: notes, checkIns: checkIns, memories: memories, brief: cloud == nil, now: now)
+        let prompt = Self.prompt(notes: notes, checkIns: checkIns, memories: memories, brief: cloud == nil, now: now, period: period)
+        let system = Self.system(period)
         #if canImport(FoundationModels)
         if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, cloud?.preferOverApple != true,
            let result = try? await LanguageModelSession(instructions: system).respond(to: prompt, generating: GeneratedWeek.self).content {
@@ -77,38 +78,41 @@ struct WeekOverview: Codable, Equatable {
             .filter { !$0.isEmpty }.prefix(2))
     }
 
-    static func prompt(notes: [VoiceNote], checkIns: [CheckIn], memories: [String], brief: Bool, now: Date) -> String {
+    static func prompt(notes: [VoiceNote], checkIns: [CheckIn], memories: [String], brief: Bool, now: Date,
+                       period: String = "the last 7 days") -> String {
         var text = CompanionContext(memories: Array(memories.suffix(brief ? 20 : 50))).prompt
+        let long = notes.count > 0 && (notes.last!.recordedAt.timeIntervalSince(notes.first!.recordedAt) > 8 * 86_400)
         if !notes.isEmpty {
-            text += "My voice notes from the last 7 days, oldest first:\n"
-            text += notes.suffix(brief ? 10 : 30).map { note in
-                let day = note.recordedAt.formatted(.dateTime.weekday(.wide).hour())
+            text += "My voice notes from \(period), oldest first:\n"
+            text += notes.suffix(brief ? 10 : 40).map { note in
+                let day = note.recordedAt.formatted(long ? .dateTime.month(.abbreviated).day().weekday(.abbreviated) : .dateTime.weekday(.wide).hour())
                 let mood = note.mood != .unassigned ? note.mood.rawValue
                     : (note.insight?.suggestedMood?.rawValue).map { "maybe \($0)" } ?? "no mood"
                 let feelings = note.insight?.feelings.isEmpty == false ? " (feelings: \(note.insight!.feelings.joined(separator: ", ")))" : ""
-                let gist = note.insight?.isDeep == true ? note.insight!.summary : String(note.transcript.prefix(brief ? 300 : 1_200))
+                let gist = note.insight?.isDeep == true ? note.insight!.summary : String(note.transcript.prefix(brief ? 300 : long ? 600 : 1_200))
                 return "- \(day), \(mood)\(feelings): \(gist)"
             }.joined(separator: "\n") + "\n\n"
         }
         if !checkIns.isEmpty {
             text += "My daily check-ins (ratings out of 5; for stress, higher is harder):\n"
-            text += checkIns.suffix(14).map { "- " + $0.line(relativeTo: now) }.joined(separator: "\n") + "\n"
+            text += checkIns.suffix(long ? 31 : 14).map { "- " + $0.line(relativeTo: now) }.joined(separator: "\n") + "\n"
         }
         return text
     }
 
-    private static let system = """
+    private static func system(_ period: String) -> String { """
         You are Afterword, a warm, calm reflection companion inside a private voice journal. You are looking \
-        back over the person's last 7 days of voice notes and daily check-ins to give them a short overview. \
+        back over the person's voice notes and daily check-ins from \(period) to give them a short overview. \
+        Name what was going on as well as how it felt. \
         You are not a therapist: never diagnose or give medical advice, and never claim certainty about their \
         feelings. Stay close to what they actually said; don't invent events or feelings. Speak to them as "you", \
         in plain, kind, everyday words. Be brief.
-        """
+        """ }
 
     private static let format = """
         Reply with only a JSON object using exactly these keys:
         {
-          "feeling": "one or two short sentences, at most 30 words, on how the week seems to have felt, starting with \\"You\\"",
+          "feeling": "one or two short sentences, at most 35 words, on what was going on and how this time seems to have felt, starting with \\"You\\"",
           "helped": ["up to 2 things that seemed to help, 1 to 3 words each, e.g. \\"Evening walks\\""],
           "weighing": ["up to 2 things that weighed on them, 1 to 3 words each"],
           "questions": ["2 short, open, kind questions (under 10 words each) grounded in what they said"]
@@ -121,7 +125,7 @@ struct WeekOverview: Codable, Equatable {
 @available(iOS 26, *)
 @Generable
 struct GeneratedWeek {
-    @Guide(description: "One or two short sentences, at most 30 words, on how the week seems to have felt, starting with \"You\".")
+    @Guide(description: "One or two short sentences, at most 35 words, on what was going on and how this time seems to have felt, starting with \"You\".")
     var feeling: String
     @Guide(description: "Up to two things that seemed to help, 1 to 3 words each, e.g. \"Evening walks\". Empty if none are clear.", .maximumCount(2))
     var helped: [String]
@@ -132,54 +136,82 @@ struct GeneratedWeek {
 }
 #endif
 
-/// The overview card at the top of the home screen.
+/// The overview card at the top of the home screen: a soft wash of the week's main mood, the gist in serif,
+/// what helped and what weighed as chips, and questions folded away until you want them.
 struct WeekOverviewCard: View {
     let overview: WeekOverview?
     let loading: Bool
+    var tint: Color = .accentColor
     var onQuestion: (String) -> Void
     var onRefresh: () -> Void
+    @State private var showQuestions = false
 
     var body: some View {
         Section {
-            if let overview {
-                VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Label("THIS WEEK", systemImage: "sparkles")
+                        .font(.caption.weight(.semibold)).tracking(0.8).foregroundStyle(tint)
+                    Spacer()
+                    if loading { ProgressView().controlSize(.small) }
+                    else if overview != nil {
+                        Button(action: onRefresh) { Image(systemName: "arrow.clockwise").font(.footnote.weight(.semibold)) }
+                            .buttonStyle(.borderless).tint(.secondary)
+                            .accessibilityLabel("Refresh week overview")
+                    }
+                }
+                if let overview {
                     Text(overview.feeling)
+                        .font(.system(.title3, design: .serif))
+                        .fixedSize(horizontal: false, vertical: true)
                     if !overview.helped.isEmpty || !overview.weighing.isEmpty {
                         FlowChips(items: overview.helped.map { ($0, "leaf.fill", Color.teal) }
                                   + overview.weighing.map { ($0, "cloud.fill", Color.indigo) })
                     }
-                }
-                .padding(.vertical, 4)
-                ForEach(overview.questions, id: \.self) { question in
-                    Button { onQuestion(question) } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            Image(systemName: "bubble.left").foregroundStyle(.tint)
-                            Text(question).font(.subheadline).foregroundStyle(.primary).multilineTextAlignment(.leading)
-                            Spacer(minLength: 4)
-                            Image(systemName: "mic.fill").font(.caption).foregroundStyle(.tertiary)
+                    if !overview.questions.isEmpty {
+                        Divider().padding(.top, 2)
+                        Button { withAnimation(.snappy) { showQuestions.toggle() } } label: {
+                            HStack {
+                                Text(overview.questions.count == 1 ? "A question to sit with" : "\(overview.questions.count) questions to sit with")
+                                    .font(.subheadline.weight(.medium))
+                                Spacer()
+                                Image(systemName: "chevron.down").font(.footnote.weight(.semibold))
+                                    .rotationEffect(.degrees(showQuestions ? 180 : 0))
+                            }
+                            .foregroundStyle(tint)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(showQuestions ? "Hides the questions" : "Shows questions you can answer out loud")
+                        if showQuestions {
+                            ForEach(overview.questions, id: \.self) { question in
+                                Button { onQuestion(question) } label: {
+                                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                        Text(question).font(.system(.body, design: .serif)).italic()
+                                            .foregroundStyle(.primary).multilineTextAlignment(.leading)
+                                        Spacer(minLength: 4)
+                                        Image(systemName: "mic.fill").font(.caption).foregroundStyle(tint)
+                                            .padding(7).background(tint.opacity(0.14), in: Circle())
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("Starts a voice note answering this question")
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                            }
                         }
                     }
-                    .accessibilityHint("Starts a voice note answering this question")
-                }
-            } else if loading {
-                HStack(spacing: 10) { ProgressView(); Text("Looking back over your week…").foregroundStyle(.secondary) }
-            }
-        } header: {
-            HStack {
-                Label("Your week", systemImage: "sparkles")
-                Spacer()
-                if overview != nil {
-                    if loading { ProgressView().controlSize(.small) }
-                    else {
-                        Button(action: onRefresh) { Image(systemName: "arrow.clockwise") }.accessibilityLabel("Refresh week overview")
-                    }
+                } else if loading {
+                    Text("Looking back over your week…").font(.system(.title3, design: .serif)).foregroundStyle(.secondary)
                 }
             }
-        } footer: {
-            if overview != nil { Text("Tap a question to answer it out loud.") }
+            .padding(.vertical, 8)
+            .listRowBackground(
+                LinearGradient(colors: [tint.opacity(0.16), Color(.secondarySystemGroupedBackground)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+            )
         }
     }
-
 }
 
 /// What helped (leaf) and what weighed on you (cloud), as small chips that wrap onto new lines.

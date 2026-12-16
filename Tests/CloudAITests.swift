@@ -201,7 +201,8 @@ final class CloudAITests: XCTestCase {
         let notes = [note("knee", 1, ["knee", "running"]), note("work1", 2, ["work"]), note("a", 10, []), note("b", 11, []),
                      note("c", 12, []), note("d", 13, []), note("e", 14, []), note("now", 15, ["running", "race"]), note("later", 20, ["running"])]
         let context = CompanionContext.make(for: notes[7], in: notes, memories: [Memory(text: "Training for a race")], recentCount: 3, relatedCount: 2)
-        XCTAssertEqual(context.memories, ["Training for a race"])
+        XCTAssertEqual(context.memories.count, 1)
+        XCTAssertTrue(context.memories[0].hasPrefix("Training for a race (noted "), "memories carry when they were said")
         XCTAssertEqual(context.recent.map { $0.components(separatedBy: " – ").last!.components(separatedBy: ":").first! }, ["c", "d", "e"])
         XCTAssertEqual(context.related.count, 1)
         XCTAssertTrue(context.related[0].contains("knee"))

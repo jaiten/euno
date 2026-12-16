@@ -308,7 +308,7 @@ final class AfterwordTests: XCTestCase {
         let library = base.appendingPathComponent("Library")
         let store = LibraryStore(root: library, autoProcess: false)
         await store.addRecording(recording)
-        XCTAssertFalse(store.message?.contains("Couldn't") ?? false, store.message ?? "")
+        XCTAssertNil(store.message, "recording in the app shows no import message")
         XCTAssertTrue(store.notes.contains { $0.title == "Recording Dec 16 at 9.00 AM" })
         XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: documentsInbox.path)) ?? [], before)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: library.appendingPathComponent("Recordings").path), [])

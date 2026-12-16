@@ -30,8 +30,9 @@ struct LibraryView: View {
             List {
                 statusSection
                 if query.isEmpty && moodFilter == nil {
+                    Section { GreetingHeader(subtitle: headerLine) }
                     if library.weekOverview != nil || library.overviewLoading {
-                        WeekOverviewCard(overview: library.weekOverview, loading: library.overviewLoading,
+                        WeekOverviewCard(overview: library.weekOverview, loading: library.overviewLoading, tint: weekTint,
                                          onQuestion: { recordingPrompt = $0; recording = true },
                                          onRefresh: { Task { await library.refreshWeekOverview(force: true) } })
                     }
@@ -56,7 +57,8 @@ struct LibraryView: View {
             }
             .listStyle(.insetGrouped)
             .animation(.default, value: library.notes.map(\.id))
-            .navigationTitle(moodFilter.map { "\($0.label) notes" } ?? "Afterword")
+            .navigationTitle(moodFilter.map { "\($0.label) notes" } ?? (query.isEmpty ? "" : "Afterword"))
+            .navigationBarTitleDisplayMode(moodFilter == nil ? .inline : .large)
             .searchable(text: $query, prompt: "Search thoughts, topics, feelings")
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
             .navigationDestination(for: NoteRoute.self) { NoteDetailView(id: $0.id, match: $0.match) }
@@ -197,36 +199,31 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var checkInSection: some View {
-        if let today = CheckIns.today(library.checkIns) {
-            Section("Today's check-in") {
-                Button { editingCheckIn = today } label: { CheckInSummary(checkIn: today, showDate: false) }
-                    .buttonStyle(.plain)
-            }
-        } else {
-            Section {
-                Button { checkingIn = true } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.title2).foregroundStyle(Theme.accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("How are you today?").font(.headline).foregroundStyle(.primary)
-                            Text(checkInPrompt).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                    }
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Check in. How are you today?")
+        let today = CheckIns.today(library.checkIns)
+        Section {
+            CheckInCard(today: today, streak: CheckIns.streak(library.checkIns)) {
+                if let today { editingCheckIn = today } else { checkingIn = true }
             }
         }
     }
 
-    private var checkInPrompt: String {
-        let streak = CheckIns.streak(library.checkIns)
-        return streak > 0 ? "Check in to keep your \(streak)-day streak going." : "A 30-second check-in. No recording needed."
+    /// The main mood of the last seven days, used to tint the week card.
+    private var weekTint: Color {
+        let start = Date().addingTimeInterval(-7 * 86_400)
+        var counts: [Mood: Int] = [:]
+        for note in library.notes where note.recordedAt >= start {
+            if let mood = note.mood != .unassigned ? note.mood : note.insight?.suggestedMood, mood != .unassigned { counts[mood, default: 0] += 1 }
+        }
+        for checkIn in library.checkIns where checkIn.date >= start && checkIn.mood != .unassigned { counts[checkIn.mood, default: 0] += 1 }
+        return counts.max { $0.value < $1.value }?.key.color ?? Theme.accent
+    }
+
+    private var headerLine: String {
+        let calendar = Calendar.current
+        let thisWeek = library.notes.filter { $0.recordedAt >= Date().addingTimeInterval(-7 * 86_400) }.count
+        if library.notes.isEmpty { return "Say what's on your mind. Afterword listens." }
+        if library.notes.contains(where: { calendar.isDateInToday($0.recordedAt) }) { return "\(thisWeek) \(thisWeek == 1 ? "note" : "notes") this week. Nice to hear from you." }
+        return thisWeek == 0 ? "It's been a little while. How are things?" : "\(thisWeek) \(thisWeek == 1 ? "note" : "notes") this week. What's on your mind today?"
     }
 
     private var emptyState: some View {
@@ -306,9 +303,16 @@ struct NoteRow: View {
             : note.recordedAt.formatted(.dateTime.month(.abbreviated).day())
     }
     var body: some View {
+        let mood = note.mood != .unassigned ? note.mood : (note.insight?.suggestedMood ?? .unassigned)
+        HStack(alignment: .top, spacing: 12) {
+        Capsule().fill(mood == .unassigned ? AnyShapeStyle(Color(.tertiarySystemFill)) : AnyShapeStyle(mood.color.gradient))
+            .frame(width: 4).padding(.vertical, 2)
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
-                Text(note.title).font(.body.weight(.semibold)).lineLimit(1)
+                if note.replyTo != nil {
+                    Image(systemName: "arrow.turn.down.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                Text(note.title).font(.system(.body, design: .serif, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 8)
                 Text(dateText).font(.subheadline).foregroundStyle(.secondary)
             }
@@ -324,6 +328,7 @@ struct NoteRow: View {
                 Text(note.duration.clock).font(.footnote.monospacedDigit()).foregroundStyle(.tertiary)
             }
             .padding(.top, 2)
+        }
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
@@ -372,6 +377,10 @@ struct AIStatusIcon: View {
 
 struct HelpView: View {
     @Environment(\.dismiss) private var dismiss
+    static var version: String {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
+    }
     var body: some View {
         NavigationStack {
             List {
@@ -402,6 +411,9 @@ struct HelpView: View {
                 Section {
                     Text(Companion.disclaimer).font(.footnote).foregroundStyle(.secondary)
                     Link(destination: URL(string: "tel:988")!) { Label("Struggling? Call or text 988", systemImage: "heart.fill") }
+                }
+                Section {
+                    LabeledContent("Version", value: Self.version)
                 }
             }
             .navigationTitle("About Afterword")

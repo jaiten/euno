@@ -41,12 +41,44 @@ final class LibraryStore: ObservableObject {
         overviewLoading = true
         defer { overviewLoading = false }
         guard var overview = await WeekOverview.generate(notes: window.notes, checkIns: window.checkIns,
-                                                         memories: memories.map(\.text), cloud: companionCloud,
+                                                         memories: MemoryBook.promptLines(memories), cloud: companionCloud,
                                                          session: companionSession) else { return }
         overview.fingerprint = fingerprint
         weekOverview = overview
         if canSave {
             try? JSONEncoder().encode(overview).write(to: root.appendingPathComponent("week.json"), options: [.atomic, .completeFileProtection])
+        }
+    }
+
+    // MARK: Looking back over a week or month
+
+    @Published private(set) var periodOverviews: [String: WeekOverview] = [:]
+    @Published private(set) var periodsLoading: Set<String> = []
+
+    func entries(in period: Period) -> (notes: [VoiceNote], checkIns: [CheckIn]) {
+        (notes.filter { period.contains($0.recordedAt) }.sorted { $0.recordedAt < $1.recordedAt },
+         checkIns.filter { period.contains($0.date) }.sorted { $0.date < $1.date })
+    }
+
+    /// Writes (or rewrites, when its notes changed) the overview for a past or current week or month.
+    func refreshOverview(for period: Period, force: Bool = false) async {
+        guard !periodsLoading.contains(period.id), deepReflectionAvailable else { return }
+        let found = entries(in: period)
+        let notes = found.notes.filter { !$0.transcript.isEmpty }
+        guard !notes.isEmpty || !found.checkIns.isEmpty else { return }
+        let fingerprint = WeekOverview.fingerprint(notes: notes, checkIns: found.checkIns)
+        if !force, let existing = periodOverviews[period.id], existing.fingerprint == fingerprint,
+           !period.isCurrent || Date().timeIntervalSince(existing.generatedAt) < WeekOverview.freshFor { return }
+        periodsLoading.insert(period.id)
+        defer { periodsLoading.remove(period.id) }
+        guard var overview = await WeekOverview.generate(notes: notes, checkIns: found.checkIns,
+                                                         memories: MemoryBook.promptLines(memories, at: period.end),
+                                                         period: period.promptName, cloud: companionCloud,
+                                                         session: companionSession, now: min(Date(), period.end)) else { return }
+        overview.fingerprint = fingerprint
+        periodOverviews[period.id] = overview
+        if canSave {
+            try? JSONEncoder().encode(periodOverviews).write(to: root.appendingPathComponent("periods.json"), options: [.atomic, .completeFileProtection])
         }
     }
 
@@ -76,6 +108,14 @@ final class LibraryStore: ObservableObject {
             let memoryFile = self.root.appendingPathComponent("memories.json")
             if let data = try? Data(contentsOf: memoryFile), let stored = try? JSONDecoder().decode(StoredMemories.self, from: data) {
                 memories = stored.items; learningEnabled = stored.learning
+                // Date memories learned before they carried one by the note they came from.
+                for i in memories.indices where memories[i].asOf == nil {
+                    if let source = memories[i].sourceNote, let note = notes.first(where: { $0.id == source }) { memories[i].asOf = note.recordedAt }
+                }
+            }
+            if let data = try? Data(contentsOf: self.root.appendingPathComponent("periods.json")),
+               let stored = try? JSONDecoder().decode([String: WeekOverview].self, from: data) {
+                periodOverviews = stored
             }
             if let data = try? Data(contentsOf: self.root.appendingPathComponent("week.json")) {
                 weekOverview = try? JSONDecoder().decode(WeekOverview.self, from: data)
@@ -167,10 +207,13 @@ final class LibraryStore: ObservableObject {
         var stored = insight
         if !learningEnabled { stored.learned = nil }
         notes[index].insight = stored
-        if learningEnabled, let learned = insight.learned, !learned.isEmpty {
+        if !learningEnabled { stored.situations = nil }
+        let learned = insight.learned ?? [], situations = insight.situations ?? []
+        if learningEnabled, !learned.isEmpty || !situations.isEmpty {
             // Re-reflecting replaces what this note taught, rather than piling up near-duplicates.
             memories.removeAll { $0.sourceNote == id && !$0.addedByYou }
-            memories = MemoryBook.merge(learned, into: memories, source: id)
+            memories = MemoryBook.merge(learned, into: memories, source: id, asOf: note.recordedAt)
+            memories = MemoryBook.merge(situations, into: memories, source: id, temporary: true, asOf: note.recordedAt)
             saveMemories()
             await consolidateMemoriesIfNeeded()
         }
@@ -184,10 +227,11 @@ final class LibraryStore: ObservableObject {
         guard memories.count > MemoryBook.consolidateAbove, !consolidating else { return }
         consolidating = true
         defer { consolidating = false }
-        let learned = memories.filter { !$0.addedByYou }
+        // Only lasting facts are merged; situations expire on their own and keep their dates.
+        let learned = memories.filter { !$0.addedByYou && !$0.isSituation }
         guard let merged = await Companion.consolidate(learned.map(\.text), cloud: companionCloud, session: companionSession) else { return }
         // Consolidated facts can't be traced to one note, so they're kept until the person removes them.
-        let kept = memories.filter(\.addedByYou)
+        let kept = memories.filter { $0.addedByYou || $0.isSituation }
         memories = MemoryBook.merge(merged, into: kept, source: nil)
         saveMemories()
     }
@@ -289,7 +333,9 @@ final class LibraryStore: ObservableObject {
                 : "Skipped \(duplicates) already in your library.")
         }
         if failures > 0 { parts.append("\(failures) \(failures == 1 ? "file" : "files") could not be read.") }
-        message = parts.joined(separator: " ")
+        // A recording made in Afterword just appears in the list; only problems are worth a message.
+        message = quietImport && failures == 0 && duplicates == 0 ? nil : parts.joined(separator: " ")
+        quietImport = false
         // Analyse straight after importing; no need to tap Process.
         if added > 0, autoProcess { Task { await processQueue() } }
         return indexed
@@ -364,9 +410,11 @@ final class LibraryStore: ObservableObject {
     /// if another import is running, then analysed automatically.
     /// Questions recordings were made to answer, by file name, until they're imported.
     private var pendingPrompts: [String: (prompt: String?, replyTo: UUID?)] = [:]
+    private var quietImport = false
 
     func addRecording(_ url: URL, prompt: String? = nil, replyTo: UUID? = nil) async {
         if prompt != nil || replyTo != nil { pendingPrompts[url.lastPathComponent] = (prompt, replyTo) }
+        quietImport = true
         guard let inbox = inboxDirectories().first else { return }
         let folder = inbox.appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
@@ -463,7 +511,7 @@ final class LibraryStore: ObservableObject {
         defer { findingPeople = false }
         for id in missing {
             guard !processing, let note = notes.first(where: { $0.id == id }) else { break }
-            guard let found = await Companion.people(in: note.transcript, known: memories.map(\.text),
+            guard let found = await Companion.people(in: note.transcript, known: MemoryBook.promptLines(memories),
                                                      cloud: companionCloud, session: companionSession) else { break }
             guard let index = notes.firstIndex(where: { $0.id == id }) else { continue }
             notes[index].insight?.people = found

@@ -69,14 +69,25 @@ struct MemoryView: View {
                 ContentUnavailableView("Nothing Yet", systemImage: "brain",
                                        description: Text("As you record notes, lasting things you share appear here."))
             } else {
-                Section(library.memories.count == 1 ? "1 memory" : "\(library.memories.count) memories") {
-                    ForEach(library.memories.sorted { $0.createdAt > $1.createdAt }) { memory in
+                let situations = library.memories.filter(\.isSituation).sorted { $0.date > $1.date }
+                let lasting = library.memories.filter { !$0.isSituation }.sorted { $0.date > $1.date }
+                if !situations.isEmpty {
+                    Section {
+                        ForEach(situations) { memory in
+                            MemoryRow(memory: memory, source: memory.sourceNote.flatMap { id in library.notes.first { $0.id == id } })
+                        }
+                        .onDelete { offsets in offsets.map { situations[$0].id }.forEach(library.forgetMemory) }
+                    } header: {
+                        Text("Lately")
+                    } footer: {
+                        Text("Things true for a while, like a trip or a job search. After about six weeks without coming up again, Afterword stops assuming they still hold.")
+                    }
+                }
+                Section(lasting.count == 1 ? "1 lasting memory" : "\(lasting.count) lasting memories") {
+                    ForEach(lasting) { memory in
                         MemoryRow(memory: memory, source: memory.sourceNote.flatMap { id in library.notes.first { $0.id == id } })
                     }
-                    .onDelete { offsets in
-                        let sorted = library.memories.sorted { $0.createdAt > $1.createdAt }
-                        offsets.map { sorted[$0].id }.forEach(library.forgetMemory)
-                    }
+                    .onDelete { offsets in offsets.map { lasting[$0].id }.forEach(library.forgetMemory) }
                 }
                 Section {
                     Button("Forget Everything", role: .destructive) { confirmForget = true }
@@ -107,9 +118,14 @@ private struct MemoryRow: View {
             TextField("Memory", text: $text, axis: .vertical)
                 .onSubmit { library.editMemory(memory.id, text: text) }
                 .onChange(of: text) { _, value in if value.hasSuffix("\n") { library.editMemory(memory.id, text: value) } }
-            Text(memory.addedByYou ? "Added by you" : source.map { "From \"\($0.title)\" · \($0.recordedAt.formatted(.dateTime.month(.abbreviated).day()))" }
-                 ?? "Learned \(memory.createdAt.formatted(.dateTime.month(.abbreviated).day()))")
-                .font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                if memory.isStale() {
+                    Text("Probably over").font(.caption.weight(.medium)).foregroundStyle(.orange)
+                }
+                Text(memory.addedByYou ? "Added by you" : source.map { "From \"\($0.title)\" · \($0.recordedAt.formatted(.dateTime.month(.abbreviated).day().year()))" }
+                     ?? "Learned \(memory.date.formatted(.dateTime.month(.abbreviated).day().year()))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .onAppear { text = memory.text }
         .onDisappear { if text != memory.text { library.editMemory(memory.id, text: text) } }

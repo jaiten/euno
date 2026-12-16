@@ -66,119 +66,250 @@ enum History {
     }
 }
 
+/// A week or a month to look back on.
+struct Period: Hashable, Identifiable {
+    enum Scope: String, CaseIterable, Identifiable { case week, month; var id: String { rawValue } }
+    let scope: Scope
+    let start: Date
+    let end: Date
+    var id: String { "\(scope.rawValue)-\(Int(start.timeIntervalSince1970))" }
+    func contains(_ date: Date) -> Bool { date >= start && date < end }
+    var isCurrent: Bool { contains(Date()) }
+
+    /// "Dec 8 – 14" or "November 2026".
+    var title: String {
+        switch scope {
+        case .month: return start.formatted(.dateTime.month(.wide).year())
+        case .week:
+            let last = end.addingTimeInterval(-1)
+            let sameMonth = Calendar.current.isDate(start, equalTo: last, toGranularity: .month)
+            return start.formatted(.dateTime.month(.abbreviated).day()) + " – "
+                + (sameMonth ? last.formatted(.dateTime.day()) : last.formatted(.dateTime.month(.abbreviated).day()))
+        }
+    }
+    /// Short label under a bar in the strip.
+    var shortTitle: String {
+        scope == .month ? start.formatted(.dateTime.month(.abbreviated)) : start.formatted(.dateTime.month(.abbreviated).day())
+    }
+    /// How the AI is told which time it's looking at.
+    var promptName: String {
+        if isCurrent { return scope == .week ? "this week" : "this month so far" }
+        return scope == .week ? "the week of \(title)" : title
+    }
+
+    /// Every period from the one holding `earliest` up to the one holding `now`, oldest first.
+    static func all(_ scope: Scope, from earliest: Date, now: Date = Date(), calendar: Calendar = .current, limit: Int = 104) -> [Period] {
+        let component: Calendar.Component = scope == .week ? .weekOfYear : .month
+        guard var interval = calendar.dateInterval(of: component, for: now) else { return [] }
+        var result: [Period] = []
+        while result.count < limit {
+            result.append(Period(scope: scope, start: interval.start, end: interval.end))
+            guard interval.start > earliest,
+                  let previous = calendar.dateInterval(of: component, for: interval.start.addingTimeInterval(-1)) else { break }
+            interval = previous
+        }
+        return result.reversed()
+    }
+}
+
 struct HistoryView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
-    @State private var weekReflection: String?
-    @State private var reflectingOnWeek = false
-    private var lastSevenDays: [VoiceNote] {
-        let start = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? .distantPast
-        return library.notes.filter { $0.recordedAt >= start && !$0.transcript.isEmpty }
+    @State private var scope: Period.Scope = .week
+    @State private var selected: Period?
+    @State private var editing: CheckIn?
+
+    private var periods: [Period] {
+        let earliest = (library.notes.map(\.recordedAt) + library.checkIns.map(\.date)).min() ?? Date()
+        return Period.all(scope, from: earliest)
     }
-    private var lastSevenDaysCheckIns: [CheckIn] {
-        let start = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? .distantPast
-        return library.checkIns.filter { $0.date >= start }
-    }
-    private var weekly: [History.WeekMood] {
-        History.weeklyMoods(library.notes.map { ($0.recordedAt, History.mood(of: $0)?.mood ?? .unassigned) }
-                            + library.checkIns.map { ($0.date, $0.mood) })
-    }
+    private var current: Period? { selected.flatMap { s in periods.first { $0 == s } } ?? periods.last }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    if weekly.isEmpty {
-                        Text("Check in or add a mood to your notes to see how you've felt over the last 12 weeks.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        moodChart
+                    Picker("Look back by", selection: $scope) {
+                        Text("Weeks").tag(Period.Scope.week)
+                        Text("Months").tag(Period.Scope.month)
                     }
-                } header: {
-                    Text("Moods, last 12 weeks")
-                } footer: {
-                    if let common = History.mostCommonMood(library.notes) {
-                        Text("Most often in notes: \(common.label). ")
-                    }
-                    Text("From your check-ins and notes: your own mood label where you chose one, otherwise the mood Afterword perceived.")
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                    PeriodStrip(periods: periods, selected: current, mix: mix(in:)) { selected = $0 }
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 0, trailing: 0))
                 }
-                timelineSections
+                if let period = current {
+                    PeriodSummary(period: period, mix: mix(in: period))
+                    daySections(period)
+                }
                 CheckInsSection()
-                Section {
-                    weekCard
-                } header: {
-                    Text("This week")
-                }
             }
             .navigationTitle("History")
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
             .listStyle(.insetGrouped)
             .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
+            .sheet(item: $editing) { CheckInView(editing: $0) }
+            .onChange(of: scope) { selected = nil }
         }
     }
 
-    @ViewBuilder private var timelineSections: some View {
-        let days = History.timeline(library.notes)
-        if !days.isEmpty {
-            Section {
-                ForEach(days) { day in
-                    Text(day.date.formatted(.dateTime.weekday(.wide).month(.wide).day().year()))
-                        .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                        .listRowSeparator(.hidden, edges: .bottom)
-                    ForEach(day.notes) { note in
-                        NavigationLink(value: note.id) { TimelineRow(note: note) }
-                    }
+    /// Moods in a period from notes (own label, else perceived) and check-ins, most common first.
+    private func mix(in period: Period) -> [(mood: Mood, share: Double)] {
+        var counts: [Mood: Int] = [:]
+        for note in library.notes where period.contains(note.recordedAt) {
+            if let mood = History.mood(of: note)?.mood { counts[mood, default: 0] += 1 }
+        }
+        for checkIn in library.checkIns where period.contains(checkIn.date) && checkIn.mood != .unassigned { counts[checkIn.mood, default: 0] += 1 }
+        let total = Double(counts.values.reduce(0, +))
+        guard total > 0 else { return [] }
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key.rawValue < $1.key.rawValue }
+            .map { ($0.key, Double($0.value) / total) }
+    }
+
+    @ViewBuilder private func daySections(_ period: Period) -> some View {
+        let found = library.entries(in: period)
+        let calendar = Calendar.current
+        let days = Set(found.notes.map { calendar.startOfDay(for: $0.recordedAt) } + found.checkIns.map { calendar.startOfDay(for: $0.date) })
+        ForEach(days.sorted(by: >), id: \.self) { day in
+            Section(day.formatted(.dateTime.weekday(.wide).month(.wide).day())) {
+                ForEach(found.checkIns.filter { calendar.isDate($0.date, inSameDayAs: day) }.reversed()) { checkIn in
+                    Button { editing = checkIn } label: { CheckInSummary(checkIn: checkIn) }.buttonStyle(.plain)
                 }
-            } header: {
-                Text("Voice notes")
-            } footer: {
-                Text("When each note was recorded, with your mood or, marked with ?, the mood and feelings Afterword perceived.")
+                ForEach(found.notes.filter { calendar.isDate($0.recordedAt, inSameDayAs: day) }.reversed()) { note in
+                    NavigationLink(value: note.id) { TimelineRow(note: note) }
+                }
             }
         }
     }
+}
 
-    @ViewBuilder private var weekCard: some View {
-        if reflectingOnWeek {
-            HStack(spacing: 10) { ProgressView(); Text("Looking back over your week…").foregroundStyle(.secondary) }
-        } else if let weekReflection {
-            Text(weekReflection)
-            Button("Reflect Again") { Task { await reflectOnWeek() } }
-        } else if lastSevenDays.isEmpty && lastSevenDaysCheckIns.isEmpty {
-            Text("Record a few notes or check in this week and Afterword can reflect on them with you.").foregroundStyle(.secondary)
-        } else if !Companion.aiAvailable {
-            Text(Companion.unavailableReason ?? "Weekly reflections need an AI model.").foregroundStyle(.secondary)
-        } else {
-            Text("A gentle look back at \(weekSummary) from the last 7 days.")
-                .foregroundStyle(.secondary)
-            Button { Task { await reflectOnWeek() } } label: { Label("Reflect on My Week", systemImage: "sparkles") }
+/// Weeks or months as bars you can scroll back through: height is how much you recorded, colour is how it felt.
+struct PeriodStrip: View {
+    let periods: [Period]
+    let selected: Period?
+    let mix: (Period) -> [(mood: Mood, share: Double)]
+    let choose: (Period) -> Void
+    @EnvironmentObject private var library: LibraryStore
+
+    var body: some View {
+        let counts = periods.map { p in library.notes.filter { p.contains($0.recordedAt) }.count + library.checkIns.filter { p.contains($0.date) }.count }
+        let most = max(1, counts.max() ?? 1)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .bottom, spacing: 10) {
+                    ForEach(Array(periods.enumerated()), id: \.element.id) { index, period in
+                        let on = period == selected
+                        Button { withAnimation(.snappy) { choose(period) } } label: {
+                            VStack(spacing: 6) {
+                                bar(mix(period), height: 14 + 70 * CGFloat(counts[index]) / CGFloat(most))
+                                Text(period.shortTitle).font(.caption2.weight(on ? .bold : .regular))
+                                    .foregroundStyle(on ? .primary : .secondary).fixedSize()
+                            }
+                            .padding(.horizontal, 6).padding(.vertical, 8)
+                            .background(on ? Color(.secondarySystemGroupedBackground) : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .id(period.id)
+                        .accessibilityLabel("\(period.title), \(counts[index]) entries")
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 4)
+            }
+            .onAppear { proxy.scrollTo(selected?.id ?? periods.last?.id, anchor: .trailing) }
+            .onChange(of: periods.map(\.id)) { proxy.scrollTo(periods.last?.id, anchor: .trailing) }
         }
+        .frame(height: 124)
     }
 
-    private var weekSummary: String {
+    private func bar(_ shares: [(mood: Mood, share: Double)], height: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            if shares.isEmpty {
+                Rectangle().fill(Color(.tertiarySystemFill))
+            } else {
+                ForEach(shares, id: \.mood) { item in
+                    Rectangle().fill(item.mood.color.gradient).frame(height: max(3, height * item.share))
+                }
+            }
+        }
+        .frame(width: 26, height: height, alignment: .bottom)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// The selected week or month: its dates, what was recorded, the mood mix, and an AI overview of what was going on.
+struct PeriodSummary: View {
+    let period: Period
+    let mix: [(mood: Mood, share: Double)]
+    @EnvironmentObject private var library: LibraryStore
+
+    var body: some View {
+        let found = library.entries(in: period)
+        let overview = library.periodOverviews[period.id]
+        let loading = library.periodsLoading.contains(period.id)
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(period.isCurrent ? (period.scope == .week ? "THIS WEEK" : "THIS MONTH") : (period.scope == .week ? "WEEK OF" : "MONTH"))
+                        .font(.caption.weight(.semibold)).tracking(0.8).foregroundStyle(.secondary)
+                    Text(period.title).font(.system(.title, design: .serif, weight: .semibold))
+                    Text(counts(found)).font(.subheadline).foregroundStyle(.secondary)
+                }
+                if !mix.isEmpty {
+                    MoodShareBar(shares: mix)
+                    HStack(spacing: 12) {
+                        ForEach(mix.prefix(3), id: \.mood) { item in
+                            HStack(spacing: 4) {
+                                MoodBadge(mood: item.mood)
+                                Text(item.share.formatted(.percent.precision(.fractionLength(0)))).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                if let overview {
+                    Divider()
+                    Text(overview.feeling).font(.system(.body, design: .serif))
+                    if !overview.helped.isEmpty || !overview.weighing.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !overview.helped.isEmpty {
+                                Label(overview.helped.joined(separator: ", "), systemImage: "leaf.fill").foregroundStyle(.teal)
+                            }
+                            if !overview.weighing.isEmpty {
+                                Label(overview.weighing.joined(separator: ", "), systemImage: "cloud.fill").foregroundStyle(.indigo)
+                            }
+                        }
+                        .font(.subheadline.weight(.medium))
+                    }
+                } else if loading {
+                    Divider()
+                    HStack(spacing: 10) { ProgressView(); Text("Looking back…").foregroundStyle(.secondary) }
+                } else if found.notes.isEmpty && found.checkIns.isEmpty {
+                    Text(period.isCurrent ? "Nothing yet. Record a note or check in." : "Nothing recorded then.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 6)
+        } footer: {
+            if overview != nil {
+                HStack {
+                    Text("Written by \(overview?.model ?? "AI") from your notes and check-ins.")
+                    Spacer()
+                    Button("Rewrite") { Task { await library.refreshOverview(for: period, force: true) } }
+                        .font(.footnote.weight(.semibold)).disabled(loading)
+                }
+            }
+        }
+        .task(id: period.id) { await library.refreshOverview(for: period) }
+    }
+
+    private func counts(_ found: (notes: [VoiceNote], checkIns: [CheckIn])) -> String {
         var parts: [String] = []
-        if !lastSevenDays.isEmpty { parts.append("\(lastSevenDays.count) \(lastSevenDays.count == 1 ? "note" : "notes")") }
-        if !lastSevenDaysCheckIns.isEmpty { parts.append("\(lastSevenDaysCheckIns.count) \(lastSevenDaysCheckIns.count == 1 ? "check-in" : "check-ins")") }
-        return parts.joined(separator: " and ")
-    }
-
-    private func reflectOnWeek() async {
-        reflectingOnWeek = true
-        defer { reflectingOnWeek = false }
-        weekReflection = await Companion.weekReflection(notes: lastSevenDays, memories: library.memories.map(\.text), checkIns: lastSevenDaysCheckIns)
-            ?? "Afterword couldn't reflect on this week just now. Try again in a moment."
-    }
-
-    private var moodChart: some View {
-        Chart(weekly) { item in
-            BarMark(x: .value("Week", item.week, unit: .weekOfYear), y: .value("Notes", item.count))
-                .foregroundStyle(by: .value("Mood", item.mood.label))
-        }
-        .chartForegroundStyleScale(domain: Mood.labeled.map(\.label), range: Mood.labeled.map(\.color))
-        .chartXAxis { AxisMarks(values: .stride(by: .weekOfYear, count: 2)) { _ in AxisValueLabel(format: .dateTime.month(.abbreviated).day()) } }
-        .chartYAxis { AxisMarks(position: .leading) }
-        .frame(height: 180)
-        .padding(.vertical, 8)
-        .accessibilityLabel("Mood labels per week")
+        if !found.notes.isEmpty { parts.append("\(found.notes.count) \(found.notes.count == 1 ? "voice note" : "voice notes")") }
+        if !found.checkIns.isEmpty { parts.append("\(found.checkIns.count) \(found.checkIns.count == 1 ? "check-in" : "check-ins")") }
+        return parts.isEmpty ? "No entries" : parts.joined(separator: " · ")
     }
 }
 
