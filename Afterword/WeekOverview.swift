@@ -181,15 +181,17 @@ struct WeekCarousel: View {
             TabView(selection: Binding(get: { selection.isEmpty ? (weeks.last?.id ?? "") : selection }, set: { selection = $0 })) {
                 ForEach(weeks) { week in
                     WeekCard(period: week) { onOpen(week) }
+                        .frame(height: WeekCard.height)
+                        .frame(maxHeight: .infinity, alignment: .top)
                         .tag(week.id)
-                        .padding(.bottom, weeks.count > 1 ? 26 : 0)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: weeks.count > 1 ? .always : .never))
             .indexViewStyle(.page(backgroundDisplayMode: .never))
             // Rebuilt when it goes from one week to several (as the library finishes loading), so the dots appear.
             .id(weeks.count > 1)
-            .frame(height: weeks.count > 1 ? 222 : 196)
+            // Room under the card for the page dots, so they sit clear of it.
+            .frame(height: WeekCard.height + (weeks.count > 1 ? 40 : 0))
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
         }
@@ -198,6 +200,8 @@ struct WeekCarousel: View {
 
 /// One week on Home: its dates, the story in a sentence, and the way into the details.
 struct WeekCard: View {
+    /// Every week's card is this tall, however much it says: four lines of the reflection fit.
+    static let height: CGFloat = 220
     let period: Period
     var open: () -> Void
     @EnvironmentObject private var library: LibraryStore
@@ -216,8 +220,7 @@ struct WeekCard: View {
                 Text(WeekOverview.fit(overview.feeling))
                     .font(Theme.Fonts.reflection)
                     .lineLimit(4)
-                    .minimumScaleFactor(0.85)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .minimumScaleFactor(0.8)
             } else if loading {
                 Text("Looking back over this week…").font(Theme.Fonts.reflection).foregroundStyle(.secondary)
             } else if found.notes.isEmpty && found.checkIns.isEmpty {

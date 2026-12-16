@@ -484,18 +484,31 @@ final class LibraryStore: ObservableObject {
         let targets = (simple.filter { week.contains($0.recordedAt) }.sorted { $0.recordedAt > $1.recordedAt }
                        + simple.filter { !week.contains($0.recordedAt) }.sorted { $0.recordedAt < $1.recordedAt }).map(\.id)
         var done = 0, failed = 0
-        for (number, id) in targets.enumerated() {
-            if paused { break }
-            // New recordings come first: step aside and let the queue have them.
-            if quietly, notes.contains(where: { $0.status == .queued }) { break }
-            progress = "Reflecting on note \(number + 1) of \(targets.count)"
-            reflecting.insert(id)
-            let insight = await generateInsight(for: id)
-            reflecting.remove(id)
-            if insight?.isDeep == true { done += 1 } else { failed += 1 }
-            save()
-            // Stop early rather than burn through a free tier's daily limit on failures.
-            if failed >= 3, done == 0 { break }
+        await withTaskGroup(of: Bool.self) { group in
+            var running = 0
+            func finishOne() async {
+                guard let deep = await group.next() else { return }
+                running -= 1
+                if deep { done += 1 } else { failed += 1 }
+            }
+            for (number, id) in targets.enumerated() {
+                if paused { break }
+                // New recordings come first: step aside and let the queue have them.
+                if quietly, notes.contains(where: { $0.status == .queued }) { break }
+                // Stop early rather than burn through a daily limit on failures.
+                if failed >= 3, done == 0 { break }
+                while running >= Self.analysesAtOnce { await finishOne() }
+                progress = "Reflecting on note \(number + 1) of \(targets.count)"
+                reflecting.insert(id)
+                running += 1
+                group.addTask { @MainActor in
+                    let insight = await self.generateInsight(for: id)
+                    self.reflecting.remove(id)
+                    self.save()
+                    return insight?.isDeep == true
+                }
+            }
+            while running > 0 { await finishOne() }
         }
         if failed > 0 { lastDeepenFailure = Date() }
         if failed == 0 {
@@ -720,6 +733,10 @@ final class LibraryStore: ObservableObject {
         guard !processing, canSave else { return }
         processing = true; paused = false
         defer { processing = false; progress = "" }
+        // Transcribing is heavy work on the phone, so it's one note at a time. The AI's reading happens
+        // on the server, so up to `analysesAtOnce` of those overlap while the next note is transcribed.
+        await withTaskGroup(of: Void.self) { group in
+        var running = 0
         while !paused, let note = nextInQueue() {
             let id = note.id
             // A note that arrived with a transcript (e.g. from Voice Memos) only needs analysis;
@@ -727,7 +744,7 @@ final class LibraryStore: ObservableObject {
             let hasTranscript = !note.segments.isEmpty
             let url = audioURL(note)
             edit(id) { $0.status = .processing; $0.error = nil }
-            guard save() else { edit(id) { $0.status = .queued }; return }
+            guard save() else { edit(id) { $0.status = .queued }; break }
             let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             do {
                 let prepared = try await AudioWorker.shared.prepare(url, temporary: temporary)
@@ -746,7 +763,7 @@ final class LibraryStore: ObservableObject {
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     edit(id) { $0.status = .ready }
                     try? FileManager.default.removeItem(at: temporary)
-                    guard save() else { paused = true; return }
+                    guard save() else { paused = true; break }
                     continue
                 }
                 edit(id) { note in
@@ -758,10 +775,15 @@ final class LibraryStore: ObservableObject {
                     note.status = .ready
                 }
                 // The companion's reflection; a suggestion only, so it never touches `mood`.
+                if running >= Self.analysesAtOnce { await group.next(); running -= 1 }
                 progress = "Reflecting on \(current.title)"
                 reflecting.insert(id)
-                await generateInsight(for: id)
-                reflecting.remove(id)
+                running += 1
+                group.addTask { @MainActor in
+                    await self.generateInsight(for: id)
+                    self.reflecting.remove(id)
+                    self.save()
+                }
             } catch is CancellationError { edit(id) { $0.status = .queued } }
             catch {
                 edit(id) { note in
@@ -770,9 +792,13 @@ final class LibraryStore: ObservableObject {
                 }
             }
             try? FileManager.default.removeItem(at: temporary)
-            guard save() else { paused = true; return }
+            guard save() else { paused = true; break }
+        }
+        await group.waitForAll()
         }
     }
+    /// How many notes the AI reads at once. Gemini's per-minute limit is the ceiling; the app backs off when it's hit.
+    static let analysesAtOnce = 3
     @Published var reflecting: Set<UUID> = []
     /// Generate (or regenerate) the companion's reflection for one note on request.
     func reflect(_ id: UUID) async {
