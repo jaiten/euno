@@ -44,7 +44,6 @@ struct LibraryView: View {
         let filtered = self.filtered
         let scrubbable = query.isEmpty && filtered.count >= 12
         NavigationStack {
-          ScrollViewReader { proxy in
             CardList {
                 statusSection
                 if query.isEmpty && moodFilter == nil {
@@ -52,17 +51,20 @@ struct LibraryView: View {
                     if !library.notes.isEmpty || !library.checkIns.isEmpty {
                         WeekCarousel { openWeek = $0 }
                     }
-                    checkInSection
+                    if library.loaded { checkInSection }
                 }
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                     searchResults
                 } else if filtered.isEmpty {
-                    emptyState.listRowBackground(Color.clear)
+                    // A blank moment while the library loads, not a flash of "nothing here yet".
+                    if library.loaded { emptyState.listRowBackground(Color.clear) }
+                    else { HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 40).listRowBackground(Color.clear) }
                 } else {
                     ForEach(LibraryGroup.make(filtered)) { group in
                         Section {
                             ForEach(group.notes) { note in
                                 NavigationLink(value: note.id) { NoteRow(note: note) }
+                                    .background(ScrollViewFinder(onScreen: onScreen))
                                     .onAppear { onScreen.ids.insert(note.id) }
                                     .onDisappear { onScreen.ids.remove(note.id) }
                                     .swipeActions(edge: .trailing) {
@@ -79,15 +81,11 @@ struct LibraryView: View {
             .edgeFades()
             .overlay(alignment: .trailing) {
                 if scrubbable {
-                    DateScrubber(notes: filtered, onScreen: onScreen) { id in
-                        var instant = Transaction(); instant.disablesAnimations = true
-                        withTransaction(instant) { proxy.scrollTo(id, anchor: .top) }
-                    }
+                    DateScrubber(notes: filtered, onScreen: onScreen)
                     .padding(.top, 8).padding(.bottom, 64).padding(.trailing, 10)
                 }
             }
             .scrollIndicators(scrubbable ? .hidden : .automatic)
-          }
             .animation(.default, value: library.notes.map(\.id))
             .navigationTitle(moodFilter.map { "\($0.plainName) notes" } ?? (query.isEmpty ? "" : "Afterword"))
             .navigationBarTitleDisplayMode(moodFilter == nil ? .inline : .large)
@@ -146,7 +144,8 @@ struct LibraryView: View {
             .onChange(of: reminder.openRequested, initial: true) { _, requested in
                 guard requested else { return }
                 reminder.openRequested = false
-                if CheckIns.today(library.checkIns) == nil { checkingIn = true }
+                // Opened from the reminder at launch: wait for the check-ins to load before deciding.
+                Task { await library.untilLoaded(); if CheckIns.today(library.checkIns) == nil { checkingIn = true } }
             }
         }
     }

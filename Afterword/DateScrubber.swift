@@ -1,158 +1,163 @@
 import SwiftUI
+import UIKit
 
-/// Where each month sits on the scrubber's track: months share the height by how many notes they hold,
-/// with a floor so a quiet month is still easy to land on.
-struct ScrubberLayout: Equatable {
-    struct Month: Equatable, Identifiable {
-        let id: String          // "2026-12"
-        let title: String       // "December 2026"
-        let short: String       // "Dec"
-        let year: Int
-        let first: Int          // index of its newest note in the list
-        let count: Int
-        var top: CGFloat = 0
-        var height: CGFloat = 0
+/// Where a scroll view is, as numbers the scrubber can map to and from a handle position.
+struct ScrollMetrics: Equatable {
+    var offset: CGFloat
+    var minOffset: CGFloat
+    var maxOffset: CGFloat
+
+    func fraction(at offset: CGFloat) -> CGFloat {
+        guard maxOffset > minOffset else { return 0 }
+        return min(max((offset - minOffset) / (maxOffset - minOffset), 0), 1)
     }
-    let months: [Month]
-    let height: CGFloat
-
-    /// How much of each month's slice locks onto its first note, so months feel like detents.
-    static let detent: CGFloat = 0.28
-
-    /// `notes` newest first, as Home lists them.
-    static func make(_ notes: [VoiceNote], height: CGFloat, calendar: Calendar = .current) -> ScrubberLayout {
-        var months: [Month] = []
-        for (index, note) in notes.enumerated() {
-            let parts = calendar.dateComponents([.year, .month], from: note.recordedAt)
-            let id = String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 0)
-            if let last = months.last, last.id == id {
-                months[months.count - 1] = Month(id: id, title: last.title, short: last.short, year: last.year, first: last.first, count: last.count + 1)
-            } else {
-                months.append(Month(id: id, title: note.recordedAt.formatted(.dateTime.month(.wide).year()),
-                                    short: note.recordedAt.formatted(.dateTime.month(.abbreviated)),
-                                    year: parts.year ?? 0, first: index, count: 1))
-            }
-        }
-        guard !months.isEmpty, height > 0 else { return ScrubberLayout(months: months, height: height) }
-        // Each month gets a floor, the rest is shared by note count.
-        let floor = min(18, height / CGFloat(months.count))
-        let spare = max(0, height - floor * CGFloat(months.count))
-        let total = CGFloat(notes.count)
-        var y: CGFloat = 0
-        for i in months.indices {
-            let h = floor + spare * CGFloat(months[i].count) / total
-            months[i].top = y; months[i].height = h
-            y += h
-        }
-        return ScrubberLayout(months: months, height: height)
-    }
-
-    func month(at y: CGFloat) -> Month? {
-        let y = min(max(y, 0), height)
-        return months.first { y < $0.top + $0.height } ?? months.last
-    }
-
-    /// The note under the finger. The top of each month's slice holds on that month's first note.
-    func index(at y: CGFloat) -> Int? {
-        guard let month = month(at: y) else { return nil }
-        let local = (min(max(y, 0), height) - month.top) / max(month.height, 1)
-        if local < Self.detent || month.count == 1 { return month.first }
-        let along = (local - Self.detent) / (1 - Self.detent)
-        return month.first + min(month.count - 1, Int(along * CGFloat(month.count)))
-    }
-
-    /// Where a note sits on the track: the inverse of `index(at:)`.
-    func position(of index: Int) -> CGFloat {
-        guard let month = months.last(where: { $0.first <= index }) else { return 0 }
-        let offset = index - month.first
-        guard offset > 0 else { return month.top }
-        let along = (CGFloat(offset) + 0.5) / CGFloat(month.count)
-        return month.top + month.height * (Self.detent + along * (1 - Self.detent))
+    var fraction: CGFloat { fraction(at: offset) }
+    func offset(for fraction: CGFloat) -> CGFloat {
+        minOffset + (maxOffset - minOffset) * min(max(fraction, 0), 1)
     }
 }
 
-/// Which notes are on screen. Observed only by the scrubber.
+/// Which notes are on screen, and the list's own scroll view. Observed only by the scrubber, so
+/// scrolling never redraws Home.
 @Observable final class OnScreen {
     var ids: Set<UUID> = []
     /// The greeting, week and check-in cards at the top of Home. The scrubber waits until they've scrolled away.
     var header = false
+    /// Where the list is scrolled to, kept current while it moves.
+    var metrics = ScrollMetrics(offset: 0, minOffset: 0, maxOffset: 0)
+    /// Bumped every time you move the list, so the scrubber knows to show itself.
+    var moves = 0
+
+    @ObservationIgnored private weak var scrollView: UIScrollView?
+    @ObservationIgnored private var observation: NSKeyValueObservation?
+    @ObservationIgnored private var sizeObservation: NSKeyValueObservation?
+    @ObservationIgnored private var settingOffset = false
+
+    var hasScrollView: Bool { scrollView?.window != nil }
+
+    func attach(_ view: UIScrollView) {
+        guard view !== scrollView else { return }
+        scrollView = view
+        observation = view.observe(\.contentOffset, options: [.new]) { [weak self] view, _ in
+            MainActor.assumeIsolated { self?.update(from: view, moved: true) }
+        }
+        sizeObservation = view.observe(\.contentSize, options: [.new]) { [weak self] view, _ in
+            MainActor.assumeIsolated { self?.update(from: view, moved: false) }
+        }
+        update(from: view, moved: false)
+    }
+
+    private func update(from view: UIScrollView, moved: Bool) {
+        let inset = view.adjustedContentInset
+        let next = ScrollMetrics(offset: view.contentOffset.y, minOffset: -inset.top,
+                                 maxOffset: max(-inset.top, view.contentSize.height + inset.bottom - view.bounds.height))
+        if next != metrics { metrics = next }
+        if moved, !settingOffset, view.isTracking || view.isDecelerating { moves &+= 1 }
+    }
+
+    /// Moves the list to a point along its whole length: 0 is the top, 1 the bottom. No animation, so it tracks the finger.
+    func scroll(toFraction fraction: CGFloat) {
+        guard let view = scrollView else { return }
+        settingOffset = true
+        view.setContentOffset(CGPoint(x: view.contentOffset.x, y: metrics.offset(for: fraction)), animated: false)
+        settingOffset = false
+    }
+
+    /// Stops a fling in its tracks when you grab the handle.
+    func stopMomentum() {
+        guard let view = scrollView else { return }
+        settingOffset = true
+        view.setContentOffset(view.contentOffset, animated: false)
+        settingOffset = false
+    }
 }
 
-/// Photos-style scrubbing for Home: while the list moves, a date handle appears on the right edge;
-/// drag it to fly through months, each one clicking into place.
+/// Finds the scroll view a SwiftUI List is built on, from inside one of its rows.
+struct ScrollViewFinder: UIViewRepresentable {
+    let onScreen: OnScreen
+    func makeUIView(context: Context) -> Finder { Finder(onScreen: onScreen) }
+    func updateUIView(_ view: Finder, context: Context) {}
+
+    final class Finder: UIView {
+        let onScreen: OnScreen
+        init(onScreen: OnScreen) {
+            self.onScreen = onScreen
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, !onScreen.hasScrollView else { return }
+            var view = superview
+            while let current = view, !(current is UIScrollView) { view = current.superview }
+            if let scroll = view as? UIScrollView { onScreen.attach(scroll) }
+        }
+    }
+}
+
+/// Photos-style scrubbing for Home: a date handle on the right edge, a scroll bar you can grab.
+/// Its place on the edge is exactly how far down the list you are, so dragging it moves the list smoothly,
+/// however the notes are spread across the months. A light tick marks each new month as it goes by.
 struct DateScrubber: View {
     /// Newest first, as Home lists them.
     let notes: [VoiceNote]
     let onScreen: OnScreen
-    var scrollTo: (UUID) -> Void
 
     @State private var shown = false
     @State private var hide: Task<Void, Never>?
-    @State private var dragY: CGFloat?
-    @State private var lastIndex: Int?
+    @State private var dragging = false
+    /// Where the finger grabbed the handle, so the handle doesn't jump to centre itself under it.
+    @State private var grabOffset: CGFloat = 0
     @State private var monthID = ""
-    // Worked out once per change to the notes or the screen, never per frame.
-    @State private var layout = ScrubberLayout(months: [], height: 0)
-    @State private var trackHeight: CGFloat = 0
-    // Jumps are coalesced: at most one list jump per frame, always to the latest spot under the finger.
-    @State private var pending: UUID?
-    @State private var lastJump = Date.distantPast
-    @State private var trailing: Task<Void, Never>?
 
     private let thumbHeight: CGFloat = 40
-    /// Only once nothing but voice notes is in view, or while you're holding it.
-    private var visible: Bool { ((shown || Self.stayUp) && !onScreen.header) || dragY != nil }
+    private var visible: Bool { ((shown || Self.stayUp) && !onScreen.header) || dragging }
     /// Debug builds only: `-ScrubberStaysUp YES` keeps the handle up, so UI tests can grab it.
     #if DEBUG
     private static let stayUp = UserDefaults.standard.bool(forKey: "ScrubberStaysUp")
     #else
     private static let stayUp = false
     #endif
-    private var notesKey: String { "\(notes.count)|\(notes.first?.id.uuidString ?? "")|\(notes.last?.id.uuidString ?? "")" }
 
-    /// The note at the top of the screen. Only read while not dragging, so the rows flying past
-    /// during a scrub don't make the handle redraw.
-    private var currentIndex: Int {
-        notes.firstIndex { onScreen.ids.contains($0.id) } ?? 0
-    }
+    /// The note at the top of the screen right now.
+    private var topNote: VoiceNote? { notes.first { onScreen.ids.contains($0.id) } }
 
     var body: some View {
         GeometryReader { geo in
-            let index = dragY.flatMap { layout.index(at: $0) } ?? currentIndex
-            let y = dragY ?? layout.position(of: index)
-            let note = notes.indices.contains(index) ? notes[index] : nil
-
+            let track = max(1, geo.size.height - thumbHeight)
+            let y = onScreen.metrics.fraction * track
             ZStack(alignment: .topTrailing) {
-                if dragY != nil { ticks }
-                thumb(note: note, dragging: dragY != nil)
+                thumb(note: topNote)
                     .offset(y: y)
-                    .gesture(drag)
+                    .gesture(drag(track: track, thumbY: y))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             .coordinateSpace(name: "scrubber")
             .opacity(visible ? 1 : 0)
             .allowsHitTesting(visible)
-            .animation(.easeOut(duration: 0.2), value: shown)
-            .onChange(of: geo.size.height, initial: true) { _, height in trackHeight = max(1, height - thumbHeight) }
-        }
-        .onChange(of: "\(notesKey)|\(trackHeight)", initial: true) { _, _ in
-            layout = ScrubberLayout.make(notes, height: trackHeight)
+            .animation(.easeOut(duration: 0.2), value: visible)
         }
         .sensoryFeedback(.selection, trigger: monthID)
-        // Shows while the list moves (not on first appearance) and fades a moment after it stops.
-        .onChange(of: dragY == nil ? currentIndex : -1) { old, new in
-            guard new >= 0, old != new else { return }
+        .onChange(of: topNote.map(monthKey) ?? "") { _, month in if dragging { monthID = month } }
+        // Shows while you move the list and fades a moment after it stops.
+        .onChange(of: onScreen.moves) { _, _ in
             shown = true
             hide?.cancel()
             hide = Task {
                 try? await Task.sleep(for: .seconds(2.5))
-                if !Task.isCancelled { shown = false }
+                if !Task.isCancelled, !dragging { shown = false }
             }
         }
         .accessibilityHidden(true)
     }
 
-    private func thumb(note: VoiceNote?, dragging: Bool) -> some View {
+    private func monthKey(_ note: VoiceNote) -> String {
+        let parts = Calendar.current.dateComponents([.year, .month], from: note.recordedAt)
+        return "\(parts.year ?? 0)-\(parts.month ?? 0)"
+    }
+
+    private func thumb(note: VoiceNote?) -> some View {
         HStack(spacing: 6) {
             if let note {
                 Text(dragging ? note.recordedAt.formatted(.dateTime.month(.abbreviated).day().year())
@@ -174,62 +179,23 @@ struct DateScrubber: View {
         .contentShape(Rectangle().inset(by: -12))
     }
 
-    /// While dragging: every month's start along the track, with its name where there's room.
-    private var ticks: some View {
-        let showNames = layout.months.count <= 1 || (layout.height / CGFloat(layout.months.count)) >= 22
-        return ZStack(alignment: .topTrailing) {
-            ForEach(Array(layout.months.enumerated()), id: \.element.id) { offset, month in
-                let newYear = offset == 0 || layout.months[offset - 1].year != month.year
-                HStack(spacing: 6) {
-                    if showNames || newYear {
-                        Text(newYear && offset > 0 ? String(month.year) : month.short)
-                            .font(.caption2.weight(newYear ? .bold : .medium))
-                            .foregroundStyle(newYear ? Theme.ink2 : Theme.ink3)
-                    }
-                    Circle().fill(newYear ? Theme.ink2 : Theme.ink3.opacity(0.6)).frame(width: 4, height: 4)
-                }
-                .offset(y: month.top + thumbHeight / 2 - 7)
-            }
-        }
-        .padding(.trailing, 6)
-        .drawingGroup()
-        .transition(.opacity)
-    }
-
-    private var drag: some Gesture {
+    private func drag(track: CGFloat, thumbY: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named("scrubber"))
             .onChanged { value in
-                // The finger holds the middle of the handle.
-                let target = min(max(value.location.y - thumbHeight / 2, 0), layout.height)
-                dragY = target
-                guard let index = layout.index(at: target), index != lastIndex, notes.indices.contains(index) else { return }
-                lastIndex = index
-                if let month = layout.month(at: target), month.id != monthID { monthID = month.id }
-                jump(to: notes[index].id)
+                if !dragging {
+                    dragging = true
+                    grabOffset = value.startLocation.y - thumbY
+                    onScreen.stopMomentum()
+                }
+                onScreen.scroll(toFraction: (value.location.y - grabOffset) / track)
             }
             .onEnded { _ in
-                if let pending { scrollTo(pending); self.pending = nil }
-                trailing?.cancel(); trailing = nil
-                dragY = nil; lastIndex = nil
+                dragging = false
+                hide?.cancel()
+                hide = Task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    if !Task.isCancelled { shown = false }
+                }
             }
-    }
-
-    /// Moves the list at most once per frame; a fast drag lands on wherever the finger is now.
-    private func jump(to id: UUID) {
-        let frame: TimeInterval = 1.0 / 60
-        let since = Date().timeIntervalSince(lastJump)
-        if since >= frame {
-            pending = nil
-            lastJump = Date()
-            scrollTo(id)
-        } else {
-            pending = id
-            guard trailing == nil else { return }
-            trailing = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(frame - since))
-                trailing = nil
-                if let id = pending, !Task.isCancelled { pending = nil; lastJump = Date(); scrollTo(id) }
-            }
-        }
     }
 }

@@ -16,6 +16,7 @@ final class LibraryStore: ObservableObject {
     var pausedByYou = false
     /// Picks the queue back up (after a relaunch or a trip to the background) unless you paused it.
     func resumeIfNeeded() async {
+        await untilLoaded()
         // Back from the background mid-note: let the running loop carry on rather than stop after it.
         if !pausedByYou { paused = false }
         guard autoProcess, !pausedByYou, !processing, notes.contains(where: { $0.status == .queued }) else { return }
@@ -136,39 +137,84 @@ final class LibraryStore: ObservableObject {
         self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Afterword")
         audioDirectory = self.root.appendingPathComponent("Audio")
         Self.flushSaves()
-        do {
-            try FileManager.default.createDirectory(at: audioDirectory, withIntermediateDirectories: true)
-            let index = self.root.appendingPathComponent("library.json")
-            if FileManager.default.fileExists(atPath: index.path) {
-                notes = try JSONDecoder().decode([VoiceNote].self, from: Data(contentsOf: index))
-                for i in notes.indices where notes[i].status == .processing { notes[i].status = .queued }
-                // Older builds called an empty or tiny recording a failure; it's just a quiet note.
-                for i in notes.indices where notes[i].status == .failed
-                    && (notes[i].isTooShortToHear || notes[i].error?.hasPrefix("No speech") == true) {
-                    notes[i].status = .ready; notes[i].error = nil
-                }
+        if root == nil {
+            // The app: read the library in the background so the first screen draws straight away.
+            // Nothing is saved until it's in, so an early save can never overwrite it with an empty list.
+            canSave = false
+            let root = self.root, audio = audioDirectory
+            Task {
+                let result = await Task.detached(priority: .userInitiated) { Result { try Self.readDisk(root: root, audio: audio) } }.value
+                self.finishLoading(result)
             }
-            let trashFile = self.root.appendingPathComponent("trash.json")
-            if let data = try? Data(contentsOf: trashFile), let stored = try? JSONDecoder().decode([VoiceNote].self, from: data) {
-                trash = stored
+        } else {
+            // Tests and previews: synchronously, so they can look straight away.
+            finishLoading(Result { try Self.readDisk(root: self.root, audio: audioDirectory) })
+        }
+    }
+
+    /// Everything Afterword keeps on disk, read in one go.
+    struct OnDisk: Sendable {
+        var notes: [VoiceNote] = []
+        var trash: [VoiceNote] = []
+        var memories: [Memory]?
+        var learning = true
+        var periods: [String: WeekOverview] = [:]
+        var checkIns: [CheckIn] = []
+    }
+
+    nonisolated static func readDisk(root: URL, audio: URL) throws -> OnDisk {
+        var disk = OnDisk()
+        try FileManager.default.createDirectory(at: audio, withIntermediateDirectories: true)
+        let index = root.appendingPathComponent("library.json")
+        if FileManager.default.fileExists(atPath: index.path) {
+            disk.notes = try JSONDecoder().decode([VoiceNote].self, from: Data(contentsOf: index))
+            for i in disk.notes.indices where disk.notes[i].status == .processing { disk.notes[i].status = .queued }
+            // Older builds called an empty or tiny recording a failure; it's just a quiet note.
+            for i in disk.notes.indices where disk.notes[i].status == .failed
+                && (disk.notes[i].isTooShortToHear || disk.notes[i].error?.hasPrefix("No speech") == true) {
+                disk.notes[i].status = .ready; disk.notes[i].error = nil
             }
-            let memoryFile = self.root.appendingPathComponent("memories.json")
-            if let data = try? Data(contentsOf: memoryFile), let stored = try? JSONDecoder().decode(StoredMemories.self, from: data) {
-                memories = stored.items; learningEnabled = stored.learning
-                // Date memories learned before they carried one by the note they came from.
-                for i in memories.indices where memories[i].asOf == nil {
-                    if let source = memories[i].sourceNote, let note = notes.first(where: { $0.id == source }) { memories[i].asOf = note.recordedAt }
-                }
+        }
+        if let data = try? Data(contentsOf: root.appendingPathComponent("trash.json")),
+           let stored = try? JSONDecoder().decode([VoiceNote].self, from: data) { disk.trash = stored }
+        if let data = try? Data(contentsOf: root.appendingPathComponent("memories.json")),
+           let stored = try? JSONDecoder().decode(StoredMemories.self, from: data) {
+            var items = stored.items
+            // Date memories learned before they carried one by the note they came from.
+            let dates = Dictionary(disk.notes.map { ($0.id, $0.recordedAt) }, uniquingKeysWith: { a, _ in a })
+            for i in items.indices where items[i].asOf == nil {
+                if let source = items[i].sourceNote, let date = dates[source] { items[i].asOf = date }
             }
-            if let data = try? Data(contentsOf: self.root.appendingPathComponent("periods.json")),
-               let stored = try? JSONDecoder().decode([String: WeekOverview].self, from: data) {
-                periodOverviews = stored
-            }
-            if let data = try? Data(contentsOf: self.root.appendingPathComponent("checkins.json")),
-               let stored = try? JSONDecoder().decode([CheckIn].self, from: data) {
-                checkIns = stored.sorted { $0.date < $1.date }
-            }
-        } catch { canSave = false; message = "Library could not be opened: \(error.localizedDescription). Existing data has been preserved." }
+            disk.memories = items; disk.learning = stored.learning
+        }
+        if let data = try? Data(contentsOf: root.appendingPathComponent("periods.json")),
+           let stored = try? JSONDecoder().decode([String: WeekOverview].self, from: data) { disk.periods = stored }
+        if let data = try? Data(contentsOf: root.appendingPathComponent("checkins.json")),
+           let stored = try? JSONDecoder().decode([CheckIn].self, from: data) { disk.checkIns = stored.sorted { $0.date < $1.date } }
+        return disk
+    }
+
+    private func finishLoading(_ result: Result<OnDisk, Error>) {
+        switch result {
+        case .success(let disk):
+            notes = disk.notes
+            trash = disk.trash
+            if let items = disk.memories { memories = items; learningEnabled = disk.learning }
+            periodOverviews = disk.periods
+            checkIns = disk.checkIns
+            canSave = true
+        case .failure(let error):
+            canSave = false
+            message = "Library could not be opened: \(error.localizedDescription). Existing data has been preserved."
+        }
+        loaded = true
+    }
+
+    /// Whether the library has been read from disk yet.
+    @Published private(set) var loaded = false
+    /// Waits until the library is in. Anything that reads or changes notes at launch starts here.
+    func untilLoaded() async {
+        while !loaded { try? await Task.sleep(for: .milliseconds(20)) }
     }
     /// Saves the library without holding up the screen. With hundreds of notes, encoding the whole
     /// library takes long enough to freeze scrolling, and background work saves after every note.
@@ -207,6 +253,7 @@ final class LibraryStore: ObservableObject {
         Task { await HealthSync.shared.remove(id) }
     }
     private func saveCheckIns() {
+        guard canSave else { return }
         do {
             try JSONEncoder().encode(checkIns).write(to: root.appendingPathComponent("checkins.json"), options: [.atomic, .completeFileProtection])
         } catch { message = "Could not save your check-in: \(error.localizedDescription)" }
@@ -214,7 +261,7 @@ final class LibraryStore: ObservableObject {
 
     // MARK: Companion memory
 
-    private struct StoredMemories: Codable { var learning: Bool; var items: [Memory] }
+    fileprivate struct StoredMemories: Codable, Sendable { var learning: Bool; var items: [Memory] }
     private func saveMemories() {
         guard canSave else { return }
         try? JSONEncoder().encode(StoredMemories(learning: learningEnabled, items: memories))
@@ -460,6 +507,7 @@ final class LibraryStore: ObservableObject {
     /// Imports audio files and returns the ones whose audio is now in the library
     /// (newly added or already present), so callers can safely discard staged copies.
     @discardableResult func importFiles(_ urls: [URL]) async -> Set<URL> {
+        await untilLoaded()
         guard !importing, canSave else { return [] }
         importing = true
         defer {
@@ -585,6 +633,7 @@ final class LibraryStore: ObservableObject {
     /// Imports everything waiting in the inboxes. Safe to call at any time: a request that
     /// arrives while an import is running is picked up as soon as that import finishes.
     func drainInbox() async {
+        await untilLoaded()
         drainRequested = true
         guard !importing else { return }
         while drainRequested {
@@ -630,6 +679,7 @@ final class LibraryStore: ObservableObject {
     /// A file another app opened in Afterword. Files iOS copied into Documents/Inbox are drained;
     /// anything else is imported directly.
     func open(_ url: URL) async {
+        await untilLoaded()
         let inbox = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Inbox")
         if url.standardizedFileURL.path.hasPrefix(inbox.standardizedFileURL.path) || !url.isFileURL {
             await drainInbox()
@@ -658,6 +708,7 @@ final class LibraryStore: ObservableObject {
     static let deepenRetryAfter: TimeInterval = 15 * 60
     /// Notes that only got a simple word-based reading (the AI was busy or offline) get another go on their own.
     func deepenIfNeeded() async {
+        await untilLoaded()
         guard autoProcess, !processing, deepReflectionAvailable, !notesWithSimpleReflections.isEmpty else { return }
         if let failed = lastDeepenFailure, Date().timeIntervalSince(failed) < Self.deepenRetryAfter { return }
         await deepenReflections(quietly: true)
@@ -665,6 +716,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func processQueue() async {
+        await untilLoaded()
         guard !processing, canSave else { return }
         processing = true; paused = false
         defer { processing = false; progress = "" }

@@ -187,10 +187,11 @@ struct WeekCarousel: View {
             }
             .tabViewStyle(.page(indexDisplayMode: weeks.count > 1 ? .always : .never))
             .indexViewStyle(.page(backgroundDisplayMode: .never))
+            // Rebuilt when it goes from one week to several (as the library finishes loading), so the dots appear.
+            .id(weeks.count > 1)
             .frame(height: weeks.count > 1 ? 222 : 196)
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
-            .onAppear { UIPageControl.appearance().currentPageIndicatorTintColor = UIColor(Theme.accent); UIPageControl.appearance().pageIndicatorTintColor = UIColor(Theme.line) }
         }
     }
 }

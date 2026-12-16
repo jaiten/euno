@@ -86,6 +86,9 @@ enum Theme {
         bar.tintColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xEE8A7A) : UIColor(hex: 0x8E1B2A) }
         bar.largeTitleTextAttributes = [.font: serif(34, .bold), .foregroundColor: ink]
         bar.titleTextAttributes = [.font: serif(17, .semibold), .foregroundColor: ink]
+        // The week carousel's dots: set before any carousel exists, or the first ones stay white.
+        UIPageControl.appearance().currentPageIndicatorTintColor = UIColor(Theme.accent)
+        UIPageControl.appearance().pageIndicatorTintColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x3A302B) : UIColor(hex: 0xD6D6DB) }
         let seg = UISegmentedControl.appearance()
         seg.selectedSegmentTintColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x3A302B) : UIColor(hex: 0xFFFFFF) }
         seg.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x1D1918) : UIColor(hex: 0xEDEDF0) }
