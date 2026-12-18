@@ -212,7 +212,8 @@ export async function handle(request, rawEnv, deps = {}) {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
         body: JSON.stringify({ ...body, model }),
-        signal: AbortSignal.timeout(Math.min(ATTEMPT_TIMEOUT_MS, left)),
+        // The last try gets whatever time is left: the fallback model is slower on long replies.
+        signal: AbortSignal.timeout(Math.max(1_000, attempt === ATTEMPTS ? left - 1_000 : Math.min(ATTEMPT_TIMEOUT_MS, left - 1_000))),
       });
       if (upstream.status < 500 && !(upstream.status === 429 && attempt < ATTEMPTS && fallback && model !== fallback)) break;
       log(upstream.status, started, `attempt ${attempt} ${model}`);
