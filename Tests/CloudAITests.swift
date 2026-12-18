@@ -12,7 +12,9 @@ final class MockURLProtocol: URLProtocol {
         configuration.protocolClasses = [MockURLProtocol.self]
         return URLSession(configuration: configuration)
     }
-    static func reset() { handler = nil; sent = [] }
+    /// The first this-many requests fail as if the connection dropped.
+    nonisolated(unsafe) static var dropFirst = 0
+    static func reset() { handler = nil; sent = []; dropFirst = 0 }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -26,6 +28,10 @@ final class MockURLProtocol: URLProtocol {
         }
         let body = bodyData.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         Self.sent.append(Sent(request: request, body: body))
+        if Self.sent.count <= Self.dropFirst {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         let (status, headers, data) = Self.handler?(request, Self.sent.count) ?? (500, [:], Data())
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

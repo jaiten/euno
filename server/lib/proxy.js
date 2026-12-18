@@ -6,6 +6,9 @@ import { timingSafeEqual } from "node:crypto";
 const DEFAULTS = {
   upstream: "https://generativelanguage.googleapis.com/v1beta/openai",
   model: "gemini-flash-lite-latest",
+  // When the main model is overloaded (Gemini's 503s come in spells), the next attempt goes to this one:
+  // a different model with its own capacity and its own free-tier limits.
+  fallbackModel: "gemini-flash-latest",
   // Generous while there's a single user working through a backlog; Gemini's own free-tier limits
   // (requests per minute and per day) are the real ceiling, and the app backs off when it says so.
   perInstallHourly: 1000,
@@ -20,8 +23,11 @@ const MAX_AUDIO_BODY_BYTES = 4_400_000;
 const MAX_AUDIO_CHARS = 4_200_000;
 const AUDIO_FORMATS = new Set(["wav", "mp3"]);
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
-// Two attempts must fit inside the function's 60-second limit.
+// Every attempt must fit inside the function's 60-second limit.
 const ATTEMPT_TIMEOUT_MS = 27_000;
+const DEADLINE_MS = 55_000;
+const ATTEMPTS = 3;
+const PAUSES_MS = [1_000, 2_500];
 const MAX_MESSAGES = 4;
 const MAX_CHARS = 80_000;
 const MAX_TOKENS = 4_000;
@@ -191,25 +197,32 @@ export async function handle(request, rawEnv, deps = {}) {
   const { body, error: invalid } = sanitize(input, env.AFTERWORD_MODEL || DEFAULTS.model);
   if (invalid) return error(400, invalid);
 
-  // Gemini sometimes stalls or returns a brief 5xx; one quick retry hides most of those.
+  // Gemini sometimes stalls or is overloaded for a while. Retry with short pauses, and after an
+  // overload switch to the fallback model, which has its own capacity.
   const url = `${(env.UPSTREAM_BASE_URL || DEFAULTS.upstream).replace(/\/$/, "")}/chat/completions`;
   const pause = deps.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const fallback = env.AFTERWORD_FALLBACK_MODEL ?? DEFAULTS.fallbackModel;
   let upstream;
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  let model = body.model;
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    const left = DEADLINE_MS - (Date.now() - started);
+    if (attempt > 1 && left < 8_000) break;
     try {
       upstream = await fetchImpl(url, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(ATTEMPT_TIMEOUT_MS),
+        body: JSON.stringify({ ...body, model }),
+        signal: AbortSignal.timeout(Math.min(ATTEMPT_TIMEOUT_MS, left)),
       });
-      if (upstream.status < 500) break;
-      log(upstream.status, started, `attempt ${attempt}`);
+      if (upstream.status < 500 && !(upstream.status === 429 && attempt < ATTEMPTS && fallback && model !== fallback)) break;
+      log(upstream.status, started, `attempt ${attempt} ${model}`);
+      // Overloaded (503) or out of this model's quota (429): the other model may well have room.
+      if (fallback && (upstream.status === 503 || upstream.status === 429)) model = fallback;
     } catch {
       upstream = undefined;
-      log(504, started, `attempt ${attempt} unreachable`);
+      log(504, started, `attempt ${attempt} ${model} unreachable`);
     }
-    if (attempt === 1) await pause(500);
+    if (attempt < ATTEMPTS) await pause(PAUSES_MS[attempt - 1]);
   }
   if (!upstream) return error(504, "Afterword AI took too long to answer. Try again.");
 

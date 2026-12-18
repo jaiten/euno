@@ -46,6 +46,8 @@ struct ProgressDetailView: View {
                     stat("Quiet or too short", quiet, "speaker.slash", Theme.ink3)
                 } header: { SectionLabel("Notes") }
 
+                if queued + simple + needDetails > 0 { awaySection }
+
                 Section {
                     let written = weeks.filter { library.periodOverviews[$0.id] != nil }.count
                     let retrying = weeks.filter { library.overviewFailedAt[$0.id] != nil }.count
@@ -76,7 +78,38 @@ struct ProgressDetailView: View {
     private var summaryLine: String {
         if library.processing { return library.progress.isEmpty ? "Working…" : library.progress }
         if queued + simple + needDetails == 0 { return "All caught up." }
-        return "Afterword works through the rest in the background while the app is open."
+        return "Afterword works through the rest on its own, in the app and while you're away."
+    }
+
+    /// Whether iOS will let Afterword keep working with the app closed, and what to change if not.
+    private var awaySection: some View {
+        let refresh = UIApplication.shared.backgroundRefreshStatus
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        return Section {
+            VStack(alignment: .leading, spacing: 8) {
+                if refresh != .available {
+                    Label("Background App Refresh is off", systemImage: "exclamationmark.circle").foregroundStyle(Theme.warning)
+                    Text(refresh == .restricted
+                         ? "This iPhone doesn't allow it (Screen Time or a profile), so Afterword only works while it's open."
+                         : "Turn it on in Settings › General › Background App Refresh, so Afterword keeps working when you leave the app.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    if refresh == .denied {
+                        Button("Open Settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        }.font(.subheadline.weight(.semibold))
+                    }
+                } else if lowPower {
+                    Label("Low Power Mode is on", systemImage: "battery.25").foregroundStyle(Theme.warning)
+                    Text("iOS holds background work until it's off, so Afterword mostly works while it's open.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                } else {
+                    Label("Keeps going while you're away", systemImage: "moon.zzz").foregroundStyle(Theme.ink)
+                    Text("Afterword finishes what it's on when you leave, then iOS gives it more time while your iPhone is idle, most of all overnight on the charger. Leaving the app doesn't lose anything, but swiping it away in the app switcher stops this until you open it again.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 4)
+        } header: { SectionLabel("While you're away") }
     }
 
     private var simpleDetail: String {

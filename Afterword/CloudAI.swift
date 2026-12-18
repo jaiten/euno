@@ -120,6 +120,15 @@ enum CloudAIError: LocalizedError, Equatable {
     /// A usage limit that won't clear within a minute, with the server's explanation.
     case limited(String)
 
+    /// Out of reach for now (offline, overloaded, the app paused mid-request), rather than set up wrongly.
+    var isTemporary: Bool {
+        switch self {
+        case .rateLimited, .network, .timedOut: true
+        case .server(let code, _): code >= 500
+        default: false
+        }
+    }
+
     var errorDescription: String? {
         switch self {
         case .notConfigured: "No AI model is set up."
@@ -170,7 +179,15 @@ struct CloudAI: Sendable {
         while true {
             attempt += 1
             await Pacer.shared.wait(for: configuration.provider)
-            let (data, response) = try await send(path: "chat/completions", body: body(system: system, user: user, maxTokens: maxTokens, options: options, audio: audio))
+            let data: Data, response: URLResponse
+            do {
+                (data, response) = try await send(path: "chat/completions", body: body(system: system, user: user, maxTokens: maxTokens, options: options, audio: audio))
+            } catch let error as CloudAIError where error == .timedOut || { if case .network = error { return true }; return false }() {
+                // A dropped connection (often iOS pausing the app mid-request) is worth another try, like a busy server.
+                guard attempt < 3, !Task.isCancelled else { throw error }
+                await sleep(attempt == 1 ? 4 : 12)
+                continue
+            }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             switch status {
             case 200..<300:

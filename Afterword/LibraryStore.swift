@@ -434,6 +434,8 @@ final class LibraryStore: ObservableObject {
                                               recordedAt: note.recordedAt, context: context(for: note),
                                               cloud: companionCloud, session: companionSession, audio: audio)
         guard let index = notes.firstIndex(where: { $0.id == id }) else { return nil }
+        // Briefly out of reach: keep what the note had (or nothing) and try again later, without a warning.
+        if insight.retryLater == true { return insight }
         var stored = insight
         if !learningEnabled { stored.learned = nil }
         notes[index].insight = stored

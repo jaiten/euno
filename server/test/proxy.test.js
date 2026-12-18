@@ -127,7 +127,9 @@ test("retries once when the model stalls or has a brief server error", async () 
   const down = upstream(503, { error: { message: "overloaded" } });
   const failed = await handle(request(), env, { fetch: down.fetch, limiter: memory(), pause: async () => {} });
   assert.equal(failed.status, 503);
-  assert.equal(down.calls.length, 2);
+  assert.equal(down.calls.length, 3);
+  assert.notEqual(down.calls[0].body.model, "gemini-flash-latest");
+  assert.equal(down.calls[1].body.model, "gemini-flash-latest", "After an overload the fallback model is tried");
 
   const rejected = upstream(401, { error: { message: "bad" } });
   await handle(request(), env, { fetch: rejected.fetch, limiter: memory(), pause: async () => {} });
@@ -153,4 +155,29 @@ test("sanitize lets one recording through with the text, and nothing else", () =
   assert.ok(sanitize({ messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "x" } }] }] }, "m").error);
   assert.ok(sanitize({ messages: [{ role: "user", content: [{ type: "input_audio", input_audio: { data: "not base64!", format: "wav" } }] }] }, "m").error);
   assert.ok(sanitize({ messages: [{ role: "user", content: [{ type: "input_audio", input_audio: { data: "UklGRg==", format: "flac" } }] }] }, "m").error);
+});
+
+test("an overloaded model is retried on the fallback model, which answers", async () => {
+  const models = [];
+  const fetch = async (url, init) => {
+    const model = JSON.parse(init.body).model;
+    models.push(model);
+    const status = model === "gemini-flash-latest" ? 200 : 503;
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status });
+  };
+  const result = await handle(request(), env, { fetch, limiter: memory(), pause: async () => {} });
+  assert.equal(result.status, 200);
+  assert.deepEqual(models, ["gemini-flash-lite-latest", "gemini-flash-latest"]);
+});
+
+test("a per-minute limit on the main model moves to the fallback instead of failing", async () => {
+  const models = [];
+  const fetch = async (url, init) => {
+    const model = JSON.parse(init.body).model;
+    models.push(model);
+    const status = model === "gemini-flash-latest" ? 200 : 429;
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status, headers: { "retry-after": "20" } });
+  };
+  assert.equal((await handle(request(), env, { fetch, limiter: memory(), pause: async () => {} })).status, 200);
+  assert.deepEqual(models, ["gemini-flash-lite-latest", "gemini-flash-latest"]);
 });

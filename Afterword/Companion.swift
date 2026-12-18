@@ -18,6 +18,9 @@ struct NoteInsight: Codable, Equatable {
     var model: String? = nil
     /// Why a deeper reflection wasn't possible this time, shown with simple suggestions.
     var fallbackReason: String? = nil
+    /// True when Afterword AI was only briefly out of reach (offline, overloaded, the app paused mid-request):
+    /// the note waits to be tried again instead of keeping a simple suggestion. Never stored.
+    var retryLater: Bool? = nil
     /// Lasting things the companion learned about the person from this note.
     var learned: [String]? = nil
     /// Circumstances true right now that will change ("Is travelling in Japan"), remembered with a date.
@@ -167,6 +170,7 @@ enum Companion {
         let crisis = mentionsCrisis(text)
         let cloud: CloudAI.Configuration? = cloud ?? CloudAI.Configuration.current()
         var failure: String?
+        var transient = false
         guard !text.isEmpty else { return basicInsight(transcript: text, sentiment: sentiment) }
 
         #if canImport(FoundationModels)
@@ -193,11 +197,14 @@ enum Companion {
                 return insight
             } catch is CancellationError {
                 failure = "Reflection was cancelled."
+                transient = true
             } catch {
                 failure = "\(cloud.provider.name): \(error.localizedDescription)"
+                transient = (error as? CloudAIError)?.isTemporary == true
             }
         }
         var basic = basicInsight(transcript: text, sentiment: sentiment)
+        if transient { basic.retryLater = true }
         basic.needsSupport = crisis
         basic.fallbackReason = failure
         return basic

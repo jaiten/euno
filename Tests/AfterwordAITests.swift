@@ -36,6 +36,24 @@ final class AfterwordAITests: XCTestCase {
         XCTAssertEqual(MockURLProtocol.sent.count, 1, "No pointless retries for an hour-long limit")
     }
 
+    func testADroppedConnectionIsTriedAgain() async throws {
+        MockURLProtocol.dropFirst = 1
+        MockURLProtocol.handler = { _, _ in
+            (200, [:], try! JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": "Hi"]]]]))
+        }
+        let reply = try await client.chat(system: "s", user: "u", json: false)
+        XCTAssertEqual(reply, "Hi")
+        XCTAssertEqual(MockURLProtocol.sent.count, 2)
+    }
+
+    func testBriefOutagesAreTemporaryAndSetupProblemsAreNot() {
+        XCTAssertTrue(CloudAIError.network("lost").isTemporary)
+        XCTAssertTrue(CloudAIError.server(503, "").isTemporary)
+        XCTAssertTrue(CloudAIError.timedOut.isTemporary)
+        XCTAssertFalse(CloudAIError.server(401, "").isTemporary)
+        XCTAssertFalse(CloudAIError.limited("today's limit").isTemporary)
+    }
+
     func testRejectedAppIsNotBlamedOnAnAPIKey() async {
         MockURLProtocol.handler = { _, _ in (401, [:], self.error("This version of Afterword can't use Afterword AI. Update the app.")) }
         do {
