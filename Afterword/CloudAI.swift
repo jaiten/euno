@@ -86,8 +86,9 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .gemini: 6
         case .groq: 2.5
-        // Afterword AI runs on Gemini's free tier: 15 requests a minute. Just under that, so nothing gets turned away.
-        case .afterword: 4.2
+        // Afterword AI runs on Gemini's free tier: 15 requests a minute and 500 a day. 12 a minute leaves room for
+        // the server's own retries when Gemini is overloaded, so nothing gets turned away; the daily 500 is the real ceiling.
+        case .afterword: 5
         default: 0
         }
     }
