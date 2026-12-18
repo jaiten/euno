@@ -28,6 +28,8 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var memories: [Memory] = []
     /// Quick daily check-ins, newest last.
     @Published private(set) var checkIns: [CheckIn] = []
+    /// Your corrections to People: names, relationships, merges, removals.
+    @Published var peopleEdits = PeopleEdits()
     /// Whether the companion adds new memories after reflecting. Existing ones are still used.
     @Published var learningEnabled = true { didSet { saveMemories() } }
     /// Send each recording (made small) with its transcript, so Afterword AI can hear how you sounded. Off by default.
@@ -183,6 +185,7 @@ final class LibraryStore: ObservableObject {
         var learning = true
         var periods: [String: WeekOverview] = [:]
         var checkIns: [CheckIn] = []
+        var peopleEdits = PeopleEdits()
     }
 
     nonisolated static func readDisk(root: URL, audio: URL) throws -> OnDisk {
@@ -214,6 +217,8 @@ final class LibraryStore: ObservableObject {
            let stored = try? JSONDecoder().decode([String: WeekOverview].self, from: data) { disk.periods = stored }
         if let data = try? Data(contentsOf: root.appendingPathComponent("checkins.json")),
            let stored = try? JSONDecoder().decode([CheckIn].self, from: data) { disk.checkIns = stored.sorted { $0.date < $1.date } }
+        if let data = try? Data(contentsOf: root.appendingPathComponent("people.json")),
+           let stored = try? JSONDecoder().decode(PeopleEdits.self, from: data) { disk.peopleEdits = stored }
         return disk
     }
 
@@ -225,6 +230,7 @@ final class LibraryStore: ObservableObject {
             if let items = disk.memories { memories = items; learningEnabled = disk.learning }
             periodOverviews = disk.periods
             checkIns = disk.checkIns
+            peopleEdits = disk.peopleEdits
             canSave = true
         case .failure(let error):
             canSave = false
@@ -285,6 +291,11 @@ final class LibraryStore: ObservableObject {
     // MARK: Companion memory
 
     fileprivate struct StoredMemories: Codable, Sendable { var learning: Bool; var items: [Memory] }
+    func savePeopleEdits() {
+        guard canSave else { return }
+        try? JSONEncoder().encode(peopleEdits)
+            .write(to: root.appendingPathComponent("people.json"), options: [.atomic, .completeFileProtection])
+    }
     private func saveMemories() {
         guard canSave else { return }
         try? JSONEncoder().encode(StoredMemories(learning: learningEnabled, items: memories))
@@ -316,6 +327,8 @@ final class LibraryStore: ObservableObject {
     /// Everything the companion should know when reflecting on `note`.
     func context(for note: VoiceNote) -> CompanionContext {
         var context = CompanionContext.make(for: note, in: notes, memories: memories, checkIns: checkIns)
+        // Who's who, as you corrected it, so the AI writes "Linda" rather than "Mum" next time.
+        context.memories += peopleEdits.promptLines(for: people)
         context.answering = CompanionContext.answering(note, parent: note.replyTo.flatMap { id in notes.first { $0.id == id } })
         if let features = note.features {
             context.voice = VoiceSignals.lines(features, baseline: VoiceSignals.baseline(excluding: note.id, in: notes))
@@ -442,12 +455,7 @@ final class LibraryStore: ObservableObject {
                   await Companion.details(for: transcript, title: title, cloud: cloud, session: session)
               }).value,
               let index = notes.firstIndex(where: { $0.id == id }), notes[index].insight != nil else { return }
-        notes[index].insight?.takeaway = details.takeaway.isEmpty ? nil : details.takeaway
-        notes[index].insight?.keyPoints = details.keyPoints
-        notes[index].insight?.story = details.story.isEmpty ? nil : details.story
-        notes[index].insight?.threads = details.threads.isEmpty ? nil : details.threads
-        notes[index].insight?.quotes = details.quotes
-        notes[index].insight?.intentions = details.intentions.isEmpty ? nil : details.intentions
+        notes[index].insight?.apply(details)
         save()
     }
 
@@ -873,7 +881,7 @@ final class LibraryStore: ObservableObject {
     // MARK: People
 
     /// Everyone the notes mention, most-mentioned first.
-    var people: [Person] { Person.gather(from: notes) }
+    var people: [Person] { Person.gather(from: notes, edits: peopleEdits) }
 
     /// Follow-ups to a note, oldest first.
     func replies(to id: UUID) -> [VoiceNote] { notes.filter { $0.replyTo == id }.sorted { $0.recordedAt < $1.recordedAt } }
@@ -888,7 +896,7 @@ final class LibraryStore: ObservableObject {
         defer { findingPeople = false }
         for id in missing {
             guard !processing, let note = notes.first(where: { $0.id == id }) else { break }
-            guard let found = await Companion.people(in: note.transcript, known: MemoryBook.promptLines(memories),
+            guard let found = await Companion.people(in: note.transcript, known: MemoryBook.promptLines(memories) + peopleEdits.promptLines(for: people),
                                                      cloud: companionCloud, session: companionSession) else { break }
             guard let index = notes.firstIndex(where: { $0.id == id }) else { continue }
             notes[index].insight?.people = found

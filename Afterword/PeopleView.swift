@@ -14,13 +14,19 @@ struct Person: Identifiable, Equatable {
     var moods: [Mood: Int]
     /// Feelings from those notes' reflections, most frequent first.
     var feelings: [String]
+    /// Other names that were merged into this person.
+    var otherNames: [String] = []
+    var pinned = false
+    /// Your own words about them.
+    var about: String?
 
-    static func gather(from notes: [VoiceNote]) -> [Person] {
+    static func gather(from notes: [VoiceNote], edits: PeopleEdits = .init()) -> [Person] {
         struct Tally { var names: [String: Int] = [:]; var relations: [String: Int] = [:]; var notes: [VoiceNote] = []; var feelings: [String: Int] = [:] }
         var tallies: [String: Tally] = [:]
         for note in notes {
             for mention in note.insight?.people ?? [] {
-                let key = mention.name.lowercased()
+                let key = edits.key(for: mention.name)
+                guard !key.isEmpty, !edits.hidden.contains(key), edits.notInNote[note.id]?.contains(key) != true else { continue }
                 var tally = tallies[key] ?? Tally()
                 guard !tally.notes.contains(where: { $0.id == note.id }) else { continue }
                 tally.names[mention.name, default: 0] += 1
@@ -38,11 +44,18 @@ struct Person: Identifiable, Equatable {
                 if let mood, mood != .unassigned { moods[mood, default: 0] += 1 }
             }
             func top(_ counts: [String: Int]) -> [String] { counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key) }
-            return Person(id: key, name: top(tally.names).first ?? key, relation: top(tally.relations).first,
+            // Your corrections win over what the AI wrote; an empty relationship means you removed it.
+            let relation = edits.relations[key].map { $0.isEmpty ? nil : $0 } ?? top(tally.relations).first
+            let name = edits.names[key] ?? top(tally.names).first(where: { $0.lowercased() == key }) ?? top(tally.names).first ?? key
+            return Person(id: key, name: name, relation: relation,
                           notes: sorted.map(\.id), first: sorted.last?.recordedAt ?? Date(), last: sorted.first?.recordedAt ?? Date(),
-                          moods: moods, feelings: Array(top(tally.feelings).prefix(5)))
+                          moods: moods, feelings: Array(top(tally.feelings).prefix(5)),
+                          otherNames: edits.otherNames(of: key), pinned: edits.pinned.contains(key), about: edits.about[key])
         }
-        .sorted { $0.notes.count != $1.notes.count ? $0.notes.count > $1.notes.count : $0.last > $1.last }
+        .sorted {
+            if $0.pinned != $1.pinned { return $0.pinned }
+            return $0.notes.count != $1.notes.count ? $0.notes.count > $1.notes.count : $0.last > $1.last
+        }
     }
 
     /// Moods most common first, with their share of the notes that had one.
@@ -55,41 +68,69 @@ struct Person: Identifiable, Equatable {
 
     /// Memories that name them.
     func memories(in all: [Memory]) -> [Memory] {
-        let pattern = "\\b" + NSRegularExpression.escapedPattern(for: name) + "\\b"
+        let pattern = PersonMentions.pattern([name, id] + otherNames)
         return all.filter { $0.text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
     }
+    /// The words that point at them in a transcript.
+    var mentionWords: [String] { PersonMentions.words(name: name, otherNames: [id] + otherNames, relation: relation) }
 }
 
 struct PeopleView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var removing: Person?
 
     var body: some View {
         NavigationStack {
-            let people = library.people
+            let everyone = library.people
+            let people = search.isEmpty ? everyone : everyone.filter { person in
+                ([person.name, person.relation ?? ""] + person.otherNames).contains { $0.localizedCaseInsensitiveContains(search) }
+            }
             CardList {
                 if library.findingPeople {
                     HStack(spacing: 10) { ProgressView(); Text("Looking for people in older notes…").foregroundStyle(.secondary) }
                 }
-                if people.isEmpty, !library.findingPeople {
+                if everyone.isEmpty, !library.findingPeople {
                     ContentUnavailableView("No people yet", systemImage: "person.2",
                                            description: Text("As Afterword reflects on your notes, the people you talk about show up here."))
                 } else {
                     Section {
                         ForEach(people) { person in
                             NavigationLink(value: person.id) { PersonRow(person: person) }
+                                .swipeActions(edge: .leading) {
+                                    Button { library.togglePin(person.id) } label: {
+                                        Label(person.pinned ? "Unpin" : "Pin", systemImage: person.pinned ? "pin.slash" : "pin")
+                                    }.tint(Theme.accent)
+                                }
+                                .swipeActions(edge: .trailing) {
+                                    Button(role: .destructive) { removing = person } label: { Label("Remove", systemImage: "person.badge.minus") }
+                                }
                         }
                     } footer: {
-                        Text("Afterword AI noticed these people in your notes.").foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Afterword AI noticed these people in your notes. Tap someone to fix their name or relationship, or merge names that are the same person.")
+                            if !library.peopleEdits.hidden.isEmpty {
+                                Button("Show \(library.peopleEdits.hidden.count) removed") { library.unhideAll() }.font(.footnote.weight(.semibold))
+                            }
+                        }
+                        .foregroundStyle(.secondary)
                     }
                 }
             }
+            .searchable(text: $search, prompt: "Search people")
             .edgeFades(top: false)
             .navigationTitle("People")
             .navigationDestination(for: String.self) { id in PersonView(id: id) }
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
             .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
             .task { await library.findPeopleIfNeeded() }
+            .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                                titleVisibility: .visible, presenting: removing) { person in
+                Button("Remove from People", role: .destructive) { library.hidePerson(person.id) }
+            } message: { _ in
+                Text("For when Afterword AI got it wrong, like a place or a name that isn't someone. Your notes aren't changed, and you can bring them back.")
+            }
         }
     }
 }
@@ -135,9 +176,15 @@ struct PersonRow: View {
 struct PersonView: View {
     let id: String
     @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var editing = false
+    @State private var merging = false
+    @State private var confirmRemove = false
 
     var body: some View {
-        if let person = library.people.first(where: { $0.id == id }) {
+        // After a merge this person's key may now lead to someone else: follow it.
+        let key = library.peopleEdits.key(for: id)
+        if let person = library.people.first(where: { $0.id == key }) {
             let mix = feelingMix(for: person)
             CardList {
                 Section {
@@ -145,12 +192,21 @@ struct PersonView: View {
                         PersonAvatar(name: person.name, size: 72)
                         Text(person.name).font(Theme.Fonts.title)
                         if let relation = person.relation { Text(relation.localizedCapitalized).foregroundStyle(.secondary) }
-                        Text("In \(person.notes.count) \(person.notes.count == 1 ? "note" : "notes") since \(person.first.formatted(.dateTime.month(.abbreviated).day()))")
+                        if !person.otherNames.isEmpty {
+                            Text("Also called " + person.otherNames.map(\.localizedCapitalized).joined(separator: ", "))
+                                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }
+                        Text("In \(person.notes.count) \(person.notes.count == 1 ? "note" : "notes") since \(person.first.formatted(.dateTime.month(.abbreviated).day().year()))")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.top, 8)
                     .listRowBackground(Color.clear)
+                }
+                if let about = person.about {
+                    Section {
+                        Text(about).foregroundStyle(Theme.ink2)
+                    } header: { SectionLabel("Your words") }
                 }
                 if !mix.isEmpty {
                     Section {
@@ -164,21 +220,61 @@ struct PersonView: View {
                 let known = person.memories(in: library.memories)
                 if !known.isEmpty {
                     Section {
-                        ForEach(known) { Text($0.text) }
-                    } header: { SectionLabel("What Afterword knows") }
+                        ForEach(known) { memory in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(memory.text)
+                                if let source = memory.sourceNote, let note = library.notes.first(where: { $0.id == source }) {
+                                    Text("From \(note.title), \(note.recordedAt.formatted(.dateTime.month(.abbreviated).day()))")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                } else if memory.addedByYou {
+                                    Text("Added by you").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .swipeActions { Button(role: .destructive) { library.forgetMemory(memory.id) } label: { Label("Forget", systemImage: "trash") } }
+                        }
+                    } header: { SectionLabel("What Afterword knows") } footer: {
+                        Text("Swipe left on anything that's wrong to forget it.").foregroundStyle(.secondary)
+                    }
                 }
                 Section {
                     ForEach(person.notes, id: \.self) { noteID in
                         if let note = library.notes.first(where: { $0.id == noteID }) {
-                            NavigationLink(value: note.id) { NoteRow(note: note) }
+                            NavigationLink(value: note.id) { PersonNoteRow(note: note, words: person.mentionWords) }
+                                .swipeActions {
+                                    Button(role: .destructive) { library.removePerson(person.id, fromNote: note.id) } label: {
+                                        Label("Not them", systemImage: "person.badge.minus")
+                                    }
+                                }
                         }
                     }
-                } header: { SectionLabel("Notes") }
+                } header: { SectionLabel("Where they come up") } footer: {
+                    Text("Swipe left on a note that isn't about \(person.name).").foregroundStyle(.secondary)
+                }
             }
             .edgeFades()
-            .toolbar { ToolbarItem(placement: .principal) { Text("") } }
             .navigationTitle(person.name)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) { Text("") }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button { editing = true } label: { Label("Edit name and details", systemImage: "pencil") }
+                        Button { merging = true } label: { Label("Merge with…", systemImage: "arrow.triangle.merge") }
+                        Button { library.togglePin(person.id) } label: {
+                            Label(person.pinned ? "Unpin" : "Pin to top", systemImage: person.pinned ? "pin.slash" : "pin")
+                        }
+                        Divider()
+                        Button(role: .destructive) { confirmRemove = true } label: { Label("Remove from People", systemImage: "person.badge.minus") }
+                    } label: { Image(systemName: "ellipsis").accessibilityLabel("More") }
+                }
+            }
+            .sheet(isPresented: $editing) { PersonEditor(person: person) }
+            .sheet(isPresented: $merging) { PersonMerge(person: person) }
+            .confirmationDialog("Remove \(person.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
+                Button("Remove from People", role: .destructive) { library.hidePerson(person.id); dismiss() }
+            } message: {
+                Text("For when Afterword AI got it wrong. Your notes aren't changed, and you can bring them back from the People list.")
+            }
         } else {
             ContentUnavailableView("Not found", systemImage: "person")
         }
@@ -193,5 +289,158 @@ struct PersonView: View {
         let sum = totals.values.reduce(0, +)
         guard sum > 0 else { return [] }
         return totals.map { FeelingShare(feeling: $0.key, share: $0.value / sum) }.sorted { $0.share > $1.share }
+    }
+}
+
+/// A note on a person's page: when, what it was, the words where they come up, and what Afterword took from it about them.
+struct PersonNoteRow: View {
+    let note: VoiceNote
+    let words: [String]
+
+    var body: some View {
+        let snippets = PersonMentions.snippets(in: note.transcript, words: words)
+        let said = PersonMentions.whatWasSaid(in: note.insight, words: words)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                NoteTitle(note: note).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(note.recordedAt.formatted(.dateTime.month(.abbreviated).day().year())).font(.caption).foregroundStyle(.secondary)
+            }
+            ForEach(snippets, id: \.self) { snippet in
+                Text(highlighted(snippet)).font(.system(size: 15, design: .serif).italic()).foregroundStyle(Theme.ink2)
+                    .padding(.leading, 10)
+                    .overlay(alignment: .leading) { Capsule().fill(Theme.line).frame(width: 2) }
+            }
+            ForEach(said, id: \.self) { line in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "sparkle").font(.caption2).foregroundStyle(Theme.accent).accessibilityHidden(true)
+                    Text(line).font(.subheadline)
+                }
+            }
+            if snippets.isEmpty && said.isEmpty, let summary = note.insight?.summary, !summary.isEmpty {
+                Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func highlighted(_ text: String) -> AttributedString {
+        var result = AttributedString("“" + text + "”")
+        let plain = String(result.characters)
+        guard let regex = try? NSRegularExpression(pattern: PersonMentions.pattern(words), options: .caseInsensitive) else { return result }
+        for match in regex.matches(in: plain, range: NSRange(plain.startIndex..., in: plain)) {
+            guard let range = Range(match.range, in: plain),
+                  let lower = AttributedString.Index(range.lowerBound, within: result),
+                  let upper = AttributedString.Index(range.upperBound, within: result) else { continue }
+            result[lower..<upper].foregroundColor = Theme.ink
+            result[lower..<upper].font = .system(size: 15, weight: .semibold, design: .serif).italic()
+        }
+        return result
+    }
+}
+
+/// Fix what Afterword AI got wrong: the name, the relationship, other names, and your own words about them.
+struct PersonEditor: View {
+    let person: Person
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var relation = ""
+    @State private var about = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Name", text: $name).textInputAutocapitalization(.words)
+                } header: { Text("Name") } footer: {
+                    Text("If this is the name of someone already in People, the two become one person.")
+                }
+                Section {
+                    HStack {
+                        TextField("Sister, manager, friend…", text: $relation).textInputAutocapitalization(.never)
+                        if !relation.isEmpty {
+                            Button { relation = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                                .buttonStyle(.plain).accessibilityLabel("Clear relationship")
+                        }
+                    }
+                } header: { Text("Relationship") } footer: { Text("Leave empty if Afterword AI guessed wrong and there's none to show.") }
+                if !person.otherNames.isEmpty {
+                    Section {
+                        ForEach(person.otherNames, id: \.self) { alias in
+                            HStack {
+                                Text(alias.localizedCapitalized)
+                                Spacer()
+                                Button("Separate") { library.splitName(alias) }.font(.subheadline)
+                            }
+                        }
+                    } header: { Text("Also called") } footer: { Text("Separate a name to make it its own person again.") }
+                }
+                Section {
+                    TextField("Anything Afterword should know about them", text: $about, axis: .vertical).lineLimit(2...6)
+                } header: { Text("Your words") } footer: { Text("Afterword AI reads this as background when it reflects on your notes.") }
+            }
+            .navigationTitle("Edit \(person.name)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        library.setRelation(person.id, to: relation)
+                        library.setAbout(person.id, about)
+                        if name.trimmingCharacters(in: .whitespaces) != person.name { library.renamePerson(person.id, to: name) }
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .onAppear { name = person.name; relation = person.relation ?? ""; about = person.about ?? "" }
+        }
+    }
+}
+
+/// Pick the other names that are really this person ("Mum", "Mom", "Linda").
+struct PersonMerge: View {
+    let person: Person
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var chosen: Set<String> = []
+    @State private var search = ""
+
+    var body: some View {
+        NavigationStack {
+            let others = library.people.filter { $0.id != person.id }
+                .filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || ($0.relation ?? "").localizedCaseInsensitiveContains(search) }
+            List {
+                Section {
+                    ForEach(others) { other in
+                        Button {
+                            if chosen.contains(other.id) { chosen.remove(other.id) } else { chosen.insert(other.id) }
+                        } label: {
+                            HStack {
+                                PersonRow(person: other)
+                                Spacer()
+                                Image(systemName: chosen.contains(other.id) ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3).foregroundStyle(chosen.contains(other.id) ? Theme.accent : Theme.ink3)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } footer: {
+                    Text("Their notes join \(person.name)'s, and their names are kept as other names you can separate later.")
+                }
+            }
+            .searchable(text: $search, prompt: "Search people")
+            .navigationTitle("Merge into \(person.name)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Merge\(chosen.isEmpty ? "" : " \(chosen.count)")") { library.mergePeople(Array(chosen), into: person.id); dismiss() }
+                        .fontWeight(.semibold).disabled(chosen.isEmpty)
+                }
+            }
+        }
     }
 }

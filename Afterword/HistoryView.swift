@@ -110,58 +110,391 @@ struct Period: Hashable, Identifiable {
     }
 }
 
-/// Looking back, simply: a card for each week (or month) with something in it, newest first. Each shows
-/// how it felt and Afterword AI's one-line read; tap for the whole story and everything recorded.
+/// The days a month view shows, in weeks of seven: nil for the blanks before the 1st and after the last day.
+enum CalendarGrid {
+    static func days(inMonthOf date: Date, calendar: Calendar = .weeks) -> [Date?] {
+        guard let month = calendar.dateInterval(of: .month, for: date),
+              let count = calendar.range(of: .day, in: .month, for: date)?.count else { return [] }
+        let weekday = calendar.component(.weekday, from: month.start)
+        let leading = (weekday - calendar.firstWeekday + 7) % 7
+        var days: [Date?] = Array(repeating: nil, count: leading)
+        for offset in 0..<count { days.append(calendar.date(byAdding: .day, value: offset, to: month.start)) }
+        while days.count % 7 != 0 { days.append(nil) }
+        return days
+    }
+
+    static func days(inWeekOf date: Date, calendar: Calendar = .weeks) -> [Date] {
+        guard let week = calendar.dateInterval(of: .weekOfYear, for: date) else { return [] }
+        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week.start) }
+    }
+
+    /// "M T W T F S S", starting on the week's first day.
+    static func weekdayLetters(calendar: Calendar = .weeks) -> [String] {
+        let symbols = calendar.veryShortStandaloneWeekdaySymbols
+        return (0..<7).map { symbols[(calendar.firstWeekday - 1 + $0) % 7] }
+    }
+}
+
+/// What happened on one day, for the calendar.
+struct DayEntries {
+    var notes: [VoiceNote] = []
+    var checkIns: [CheckIn] = []
+    var isEmpty: Bool { notes.isEmpty && checkIns.isEmpty }
+    /// One colour per note (its strongest feeling), then one per check-in, for the dots under the date.
+    var colors: [Color] {
+        notes.compactMap { note -> Color? in
+            if let top = note.insight?.mix.first { return FeelingColor.color(for: top.feeling) }
+            let mood = note.mood != .unassigned ? note.mood : (note.insight?.suggestedMood ?? .unassigned)
+            return mood == .unassigned ? Theme.ink3 : mood.color
+        }
+    }
+    var checkInColor: Color? {
+        guard let last = checkIns.last else { return nil }
+        if let first = last.emotions?.first { return FeelingColor.color(for: first) }
+        return last.area?.color ?? Theme.ink3
+    }
+
+    static func index(notes: [VoiceNote], checkIns: [CheckIn], in range: DateInterval, calendar: Calendar = .weeks) -> [Date: DayEntries] {
+        var days: [Date: DayEntries] = [:]
+        for note in notes where range.contains(note.recordedAt) && note.status != .failed {
+            days[calendar.startOfDay(for: note.recordedAt), default: .init()].notes.append(note)
+        }
+        for checkIn in checkIns where range.contains(checkIn.date) {
+            days[calendar.startOfDay(for: checkIn.date), default: .init()].checkIns.append(checkIn)
+        }
+        for key in days.keys {
+            days[key]?.notes.sort { $0.recordedAt < $1.recordedAt }
+            days[key]?.checkIns.sort { $0.date < $1.date }
+        }
+        return days
+    }
+}
+
+/// Looking back as a calendar: a month at a glance (each day's notes as coloured dots, check-ins as a ring),
+/// or a week in more detail. Tap the month name to jump anywhere; tap a day to see what you recorded.
 struct HistoryView: View {
+    enum Mode: String, CaseIterable { case month = "Month", week = "Week" }
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
-    @State private var scope: Period.Scope = .week
-    @State private var recordingPrompt: String?
+    @State private var mode: Mode = .month
+    @State private var anchor = Date()
+    @State private var selected: Date? = Calendar.weeks.startOfDay(for: Date())
+    @State private var picking = false
+    @State private var editing: CheckIn?
+    @State private var newCheckIn = false
     var onQuestion: (String) -> Void = { _ in }
 
-    private var periods: [Period] {
-        let earliest = (library.notes.map(\.recordedAt) + library.checkIns.map(\.date)).min() ?? Date()
-        return Period.all(scope, from: earliest).filter { period in
-            library.notes.contains { period.contains($0.recordedAt) } || library.checkIns.contains { period.contains($0.date) }
-        }.reversed()
+    private var calendar: Calendar { .weeks }
+    private var period: Period? {
+        let component: Calendar.Component = mode == .month ? .month : .weekOfYear
+        return calendar.dateInterval(of: component, for: anchor).map { Period(scope: mode == .month ? .month : .week, start: $0.start, end: $0.end) }
     }
+    private var canGoForward: Bool { (period?.end ?? .distantFuture) <= Date() }
 
     var body: some View {
         NavigationStack {
+            let period = period
+            let days = period.map { DayEntries.index(notes: library.notes, checkIns: library.checkIns, in: DateInterval(start: $0.start, end: $0.end)) } ?? [:]
             CardList {
                 Section {
-                    Picker("Look back by", selection: $scope) {
-                        Text("Weeks").tag(Period.Scope.week)
-                        Text("Months").tag(Period.Scope.month)
+                    VStack(spacing: 14) {
+                        header(period)
+                        Picker("View", selection: $mode) { ForEach(Mode.allCases, id: \.self) { Text($0.rawValue) } }
+                            .pickerStyle(.segmented)
+                        if mode == .month { monthGrid(days) } else { weekStrip(days) }
                     }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
+                        guard abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
+                        if value.translation.width < -50, canGoForward { move(1) } else if value.translation.width > 50 { move(-1) }
+                    })
                 }
-                if periods.isEmpty {
-                    ContentUnavailableView("Nothing to look back on yet", systemImage: "calendar",
-                                           description: Text("Record a thought or check in, and each week gets its own story here."))
-                        .listRowBackground(Color.clear)
+                if mode == .month {
+                    if let selected, let entries = days[selected] { daySection(selected, entries) }
+                    else if let selected { emptyDay(selected) }
+                } else {
+                    let weekDays = CalendarGrid.days(inWeekOf: anchor, calendar: calendar).filter { days[$0] != nil }
+                    if weekDays.isEmpty, let selected { emptyDay(selected) }
+                    ForEach(weekDays.reversed(), id: \.self) { day in daySection(day, days[day]!) }
                 }
-                ForEach(periods) { period in
+                Section {
+                    NavigationLink { CheckInTrendsView() } label: {
+                        Label { Text("Check-in trends") } icon: { Image(systemName: "chart.xyaxis.line").foregroundStyle(Theme.accent) }
+                    }
+                    Button { newCheckIn = true } label: {
+                        Label { Text("Check in now").foregroundStyle(Theme.ink) } icon: { Image(systemName: "plus.circle").foregroundStyle(Theme.accent) }
+                    }
+                } header: { SectionLabel("Check-ins") }
+                if let period, !days.isEmpty {
                     Section {
                         NavigationLink(value: period) { PeriodCard(period: period) }
-                    }
+                    } header: { SectionLabel(mode == .month ? "The month" : "The week") }
                 }
-                CheckInsSection()
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(16)
             .edgeFades()
-            .contentMargins(.top, 8, for: .scrollContent)
+            .contentMargins(.top, 4, for: .scrollContent)
             .navigationTitle("History")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: Period.self) { period in
                 PeriodDetailView(period: period, onQuestion: { question in dismiss(); onQuestion(question) }, embedded: true)
             }
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
-            .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if !isShowingToday { Button("Today") { withAnimation { anchor = Date(); selected = calendar.startOfDay(for: Date()) } } }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.fontWeight(.semibold) }
+            }
+            .sheet(isPresented: $picking) {
+                MonthPicker(month: anchor) { chosen in
+                    mode = .month
+                    anchor = chosen
+                    selected = lastDayWithEntries(inMonthOf: chosen) ?? calendar.startOfDay(for: chosen)
+                }
+                .presentationDetents([.height(400)])
+            }
+            .sheet(item: $editing) { CheckInView(editing: $0) }
+            .sheet(isPresented: $newCheckIn) { CheckInView() }
         }
+    }
+
+    private var isShowingToday: Bool {
+        calendar.isDate(anchor, equalTo: Date(), toGranularity: mode == .month ? .month : .weekOfYear)
+    }
+
+    // MARK: Header
+
+    private func header(_ period: Period?) -> some View {
+        HStack {
+            Button { picking = true } label: {
+                HStack(spacing: 6) {
+                    Text(title).font(.system(size: 22, weight: .semibold, design: .serif)).foregroundStyle(Theme.ink)
+                    Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Choose a month and year")
+            Spacer()
+            HStack(spacing: 22) {
+                Button { move(-1) } label: { Image(systemName: "chevron.left") }.accessibilityLabel(mode == .month ? "Previous month" : "Previous week")
+                Button { move(1) } label: { Image(systemName: "chevron.right") }.disabled(!canGoForward).opacity(canGoForward ? 1 : 0.25)
+                    .accessibilityLabel(mode == .month ? "Next month" : "Next week")
+            }
+            .font(.body.weight(.semibold))
+            .foregroundStyle(Theme.accent)
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var title: String {
+        if mode == .month { return anchor.formatted(.dateTime.month(.wide).year()) }
+        return (period?.title ?? "") + (calendar.isDate(anchor, equalTo: Date(), toGranularity: .year) ? "" : ", " + anchor.formatted(.dateTime.year()))
+    }
+
+    private func move(_ step: Int) {
+        let component: Calendar.Component = mode == .month ? .month : .weekOfYear
+        guard let next = calendar.date(byAdding: component, value: step, to: anchor) else { return }
+        withAnimation(.snappy) {
+            anchor = next
+            if mode == .month { selected = lastDayWithEntries(inMonthOf: next) ?? calendar.startOfDay(for: min(next, Date())) }
+            else { selected = nil }
+        }
+    }
+
+    private func lastDayWithEntries(inMonthOf date: Date) -> Date? {
+        guard let month = calendar.dateInterval(of: .month, for: date) else { return nil }
+        let dates = library.notes.filter { $0.status != .failed }.map(\.recordedAt) + library.checkIns.map(\.date)
+        return dates.filter { month.contains($0) && $0 <= Date() }.max().map { calendar.startOfDay(for: $0) }
+    }
+
+    // MARK: Month
+
+    private func monthGrid(_ days: [Date: DayEntries]) -> some View {
+        let cells = CalendarGrid.days(inMonthOf: anchor, calendar: calendar)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 0), count: 7)
+        return VStack(spacing: 6) {
+            LazyVGrid(columns: columns, spacing: 0) {
+                ForEach(Array(CalendarGrid.weekdayLetters(calendar: calendar).enumerated()), id: \.offset) { _, letter in
+                    Text(letter).font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity)
+                }
+            }
+            LazyVGrid(columns: columns, spacing: 4) {
+                ForEach(Array(cells.enumerated()), id: \.offset) { _, day in
+                    if let day { dayCell(day, days[day]) } else { Color.clear.frame(height: 46) }
+                }
+            }
+        }
+    }
+
+    private func dayCell(_ day: Date, _ entries: DayEntries?) -> some View {
+        let isSelected = selected == day
+        let isToday = calendar.isDateInToday(day)
+        let future = day > Date()
+        return Button {
+            withAnimation(.snappy(duration: 0.2)) { selected = day }
+        } label: {
+            VStack(spacing: 4) {
+                Text(day.formatted(.dateTime.day()))
+                    .font(.system(size: 16, weight: isToday || isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? Color(uiColor: .systemBackground) : future ? Theme.ink3.opacity(0.5) : isToday ? Theme.accent : Theme.ink)
+                    .frame(width: 32, height: 32)
+                    .background { if isSelected { Circle().fill(isToday ? Theme.accent : Theme.ink) } }
+                    .overlay {
+                        if let ring = entries?.checkInColor, !isSelected { Circle().strokeBorder(ring, lineWidth: 2) }
+                    }
+                DayDots(colors: entries?.colors ?? []).frame(height: 6)
+            }
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(future)
+        .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day()) + dayDescription(entries))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func dayDescription(_ entries: DayEntries?) -> String {
+        guard let entries, !entries.isEmpty else { return "" }
+        var parts: [String] = []
+        if !entries.notes.isEmpty { parts.append("\(entries.notes.count) \(entries.notes.count == 1 ? "note" : "notes")") }
+        if !entries.checkIns.isEmpty { parts.append("checked in") }
+        return ", " + parts.joined(separator: ", ")
+    }
+
+    // MARK: Week
+
+    private func weekStrip(_ days: [Date: DayEntries]) -> some View {
+        HStack(spacing: 0) {
+            ForEach(CalendarGrid.days(inWeekOf: anchor, calendar: calendar), id: \.self) { day in
+                let entries = days[day]
+                let isToday = calendar.isDateInToday(day)
+                VStack(spacing: 4) {
+                    Text(day.formatted(.dateTime.weekday(.narrow))).font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink3)
+                    Text(day.formatted(.dateTime.day()))
+                        .font(.system(size: 16, weight: isToday ? .semibold : .regular))
+                        .foregroundStyle(day > Date() ? Theme.ink3.opacity(0.5) : isToday ? Theme.accent : Theme.ink)
+                        .frame(width: 32, height: 32)
+                        .overlay { if let ring = entries?.checkInColor { Circle().strokeBorder(ring, lineWidth: 2) } }
+                    DayDots(colors: entries?.colors ?? []).frame(height: 6)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    // MARK: A day
+
+    @ViewBuilder private func daySection(_ day: Date, _ entries: DayEntries) -> some View {
+        Section {
+            ForEach(entries.checkIns) { checkIn in
+                Button { editing = checkIn } label: { CheckInSummary(checkIn: checkIn) }.buttonStyle(.plain)
+            }
+            ForEach(entries.notes.reversed(), id: \.id) { note in
+                NavigationLink(value: note.id) { NoteRow(note: note) }
+            }
+        } header: { SectionLabel(dayTitle(day)) }
+    }
+
+    private func emptyDay(_ day: Date) -> some View {
+        Section {
+            Text(calendar.isDateInToday(day) ? "Nothing recorded yet today." : "Nothing recorded on this day.")
+                .font(.subheadline).foregroundStyle(.secondary)
+        } header: { SectionLabel(dayTitle(day)) }
+    }
+
+    private func dayTitle(_ day: Date) -> String {
+        if calendar.isDateInToday(day) { return "Today" }
+        if calendar.isDateInYesterday(day) { return "Yesterday" }
+        return day.formatted(.dateTime.weekday(.wide).month(.wide).day())
+    }
+}
+
+/// Up to four dots, one per note, in their feeling's colour; more notes show as a small count.
+struct DayDots: View {
+    let colors: [Color]
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(Array(colors.prefix(colors.count > 4 ? 3 : 4).enumerated()), id: \.offset) { _, color in
+                Circle().fill(color).frame(width: 5, height: 5)
+            }
+            if colors.count > 4 {
+                Text("+\(colors.count - 3)").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.ink3)
+            }
+        }
+    }
+}
+
+/// Jump to any month: years across the top, the twelve months below. Months you recorded in are marked.
+struct MonthPicker: View {
+    let month: Date
+    let choose: (Date) -> Void
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var year = Calendar.current.component(.year, from: Date())
+
+    var body: some View {
+        let calendar = Calendar.current
+        let thisYear = calendar.component(.year, from: Date())
+        let thisMonth = calendar.component(.month, from: Date())
+        let recorded = Set((library.notes.map(\.recordedAt) + library.checkIns.map(\.date)).map {
+            calendar.component(.year, from: $0) * 100 + calendar.component(.month, from: $0)
+        })
+        let earliest = recorded.min().map { $0 / 100 } ?? thisYear
+        NavigationStack {
+            VStack(spacing: 20) {
+                HStack {
+                    Button { year -= 1 } label: { Image(systemName: "chevron.left") }.disabled(year <= earliest).opacity(year <= earliest ? 0.25 : 1)
+                    Spacer()
+                    Text(String(year)).font(.system(size: 24, weight: .semibold, design: .serif)).monospacedDigit()
+                    Spacer()
+                    Button { year += 1 } label: { Image(systemName: "chevron.right") }.disabled(year >= thisYear).opacity(year >= thisYear ? 0.25 : 1)
+                }
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(Theme.accent)
+                .padding(.horizontal, 8)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+                    ForEach(1...12, id: \.self) { m in
+                        let has = recorded.contains(year * 100 + m)
+                        let future = year > thisYear || (year == thisYear && m > thisMonth)
+                        let current = calendar.component(.year, from: month) == year && calendar.component(.month, from: month) == m
+                        Button {
+                            if let date = calendar.date(from: DateComponents(year: year, month: m, day: 1)) { choose(date); dismiss() }
+                        } label: {
+                            VStack(spacing: 4) {
+                                Text(calendar.shortMonthSymbols[m - 1]).font(.body.weight(current ? .semibold : .regular))
+                                Circle().fill(has ? Theme.accent : .clear).frame(width: 5, height: 5)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            .foregroundStyle(current ? Color(uiColor: .systemBackground) : future ? Theme.ink3.opacity(0.5) : Theme.ink)
+                            .background(current ? Theme.ink : Theme.well, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(future)
+                        .accessibilityLabel(calendar.monthSymbols[m - 1] + " \(year)" + (has ? ", has notes" : ""))
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(20)
+            .navigationTitle("Go to month")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .onAppear { year = calendar.component(.year, from: month) }
+        }
+    }
+}
+
+/// The check-in chart and list, a tap away from History.
+struct CheckInTrendsView: View {
+    var body: some View {
+        CardList { CheckInsSection() }
+            .listStyle(.insetGrouped)
+            .edgeFades()
+            .navigationTitle("Check-in trends")
+            .navigationBarTitleDisplayMode(.inline)
     }
 }
 

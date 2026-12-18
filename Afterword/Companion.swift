@@ -44,6 +44,15 @@ struct NoteInsight: Codable, Equatable {
     var story: String? = nil
     /// Each subject the note covered, with what was said about it and how it sat.
     var threads: [NoteThread]? = nil
+    /// Stores a note's in-depth breakdown.
+    mutating func apply(_ details: Companion.Details) {
+        takeaway = details.takeaway.isEmpty ? nil : details.takeaway
+        keyPoints = details.keyPoints
+        story = details.story.isEmpty ? nil : details.story
+        threads = details.threads.isEmpty ? nil : details.threads
+        quotes = details.quotes
+        intentions = details.intentions.isEmpty ? nil : details.intentions
+    }
 
     var hasDetails: Bool { keyPoints != nil }
     /// Details written since the fuller breakdown (the account and the subjects) existed.
@@ -264,10 +273,37 @@ enum Companion {
             prompt += "\nThe recording itself is attached" + (audio.partial ? " (the first \(Int(audio.seconds / 60)) minutes or so)." : ".")
             system += "\n\n" + listenGuide
         }
-        let reply = try await client.chat(system: system, user: prompt, json: true, maxTokens: 2_500, audio: audio?.wav)
-        guard let object = CloudAI.jsonObject(in: reply) else { throw CloudAIError.unreadable }
+        // The in-depth breakdown comes in the same reply: one request per note instead of two, which
+        // doubles how many notes fit in the free tier's per-minute limit.
+        let reply = try await client.chat(system: system + "\n\n" + combinedDetailsFormat, user: prompt, json: true,
+                                          maxTokens: 5_000, audio: audio?.wav)
+        if let object = CloudAI.jsonObject(in: reply), var insight = try? parseCloudInsight(object, model: client.configuration.displayName) {
+            if let details = parseDetails(object, transcript: transcript) { insight.apply(details) }
+            return insight
+        }
+        // A long reply occasionally comes back broken; the shorter one (details fetched separately) is the fallback.
+        let short = try await client.chat(system: system, user: prompt, json: true, maxTokens: 2_500, audio: audio?.wav)
+        guard let object = CloudAI.jsonObject(in: short) else { throw CloudAIError.unreadable }
         return try parseCloudInsight(object, model: client.configuration.displayName)
     }
+
+    /// The details keys, asked for alongside the reading (see `detailsFormat` for the separate request).
+    static let combinedDetailsFormat = """
+        Also include these keys in the same JSON object, reading the note the way a careful person would if \
+        asked to analyse it in depth: everything that was said, who and what it involved, what happened.
+        """ + "\n" + detailsKeys
+
+    static let detailsKeys = """
+        {
+          "story": "a full account of what you talked about, in the order it came up, in 3 to 7 sentences (60 to 140 words; fewer for a short note). Keep the specifics: names, places, events, numbers, what happened, what you decided, what you are unsure about. Address the person as you. Plain retelling, no interpretation or advice.",
+          "threads": [{"topic": "2 to 5 words naming one subject, e.g. Deadline at work", "detail": "1 to 3 sentences, at most 50 words: what you said about it and how it seemed to sit with you"}],
+          "takeaway": "1 or 2 sentences, at most 40 words, on the most important thing to take from this note: a gentle insight about what seems to matter to you here, not a summary and not a to-do list. Starting with \\"You\\" is fine.",
+          "key_points": ["3 to 5 short points, each under 16 words, on the specific things you talked about: events, people by name, decisions, worries, plans. In the order they came up. Write them as short phrases about \\"you\\" (\\"Called your sister on the way back\\"), never with I, me or my."],
+          "quotes": ["2 or 3 phrases copied exactly, word for word, from the transcript (6 to 25 words each) that carried the most feeling or meaning. Copy them exactly; do not fix grammar or join separate sentences."],
+          "intentions": ["0 to 3 things you said you would do, decided, or want to change, each under 12 words and making sense on its own (say who or what it is about), as you put them (\\"Call Maya on Sunday\\"). Only what you actually said; usually none."]
+        }
+        For a very short or practical note, use fewer points and quotes rather than padding.
+        """
 
     static func parseCloudInsight(_ object: [String: Any], model: String) throws -> NoteInsight {
         func text(_ key: String) -> String {
@@ -432,16 +468,7 @@ enum Companion {
         was said, who and what it involved, what happened, what you think and feel about each part.
 
         Reply with only a JSON object using exactly these keys:
-        {
-          "story": "a full account of what you talked about, in the order it came up, in 3 to 7 sentences (60 to 140 words; fewer for a short note). Keep the specifics: names, places, events, numbers, what happened, what you decided, what you are unsure about. Address the person as you. Plain retelling, no interpretation or advice.",
-          "threads": [{"topic": "2 to 5 words naming one subject, e.g. Deadline at work", "detail": "1 to 3 sentences, at most 50 words: what you said about it and how it seemed to sit with you"}],
-          "takeaway": "1 or 2 sentences, at most 40 words, on the most important thing to take from this note: a gentle insight about what seems to matter to you here, not a summary and not a to-do list. Starting with \\"You\\" is fine.",
-          "key_points": ["3 to 5 short points, each under 16 words, on the specific things you talked about: events, people by name, decisions, worries, plans. In the order they came up. Write them as short phrases about \\"you\\" (\\"Called your sister on the way back\\"), never with I, me or my."],
-          "quotes": ["2 or 3 phrases copied exactly, word for word, from the transcript (6 to 25 words each) that carried the most feeling or meaning. Copy them exactly; do not fix grammar or join separate sentences."],
-          "intentions": ["0 to 3 things you said you would do, decided, or want to change, each under 12 words and making sense on its own (say who or what it is about), as you put them (\"Call Maya on Sunday\"). Only what you actually said; usually none."]
-        }
-        For a very short or practical note, use fewer points and quotes rather than padding.
-        """
+        """ + "\n" + detailsKeys
 
     /// Writes the takeaway, key points and quotes for one note. Quotes that aren't really in the transcript are dropped.
     static func details(for transcript: String, title: String, cloud: CloudAI.Configuration?? = .none,
