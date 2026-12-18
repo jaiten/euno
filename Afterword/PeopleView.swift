@@ -203,6 +203,7 @@ struct PersonView: View {
                     .padding(.top, 8)
                     .listRowBackground(Color.clear)
                 }
+                summarySection(person)
                 if let about = person.about {
                     Section {
                         Text(about).foregroundStyle(Theme.ink2)
@@ -268,6 +269,7 @@ struct PersonView: View {
                     } label: { Image(systemName: "ellipsis").accessibilityLabel("More") }
                 }
             }
+            .task(id: PersonSummary.fingerprint(for: person)) { await library.summarize(person) }
             .sheet(isPresented: $editing) { PersonEditor(person: person) }
             .sheet(isPresented: $merging) { PersonMerge(person: person) }
             .confirmationDialog("Remove \(person.name)?", isPresented: $confirmRemove, titleVisibility: .visible) {
@@ -277,6 +279,37 @@ struct PersonView: View {
             }
         } else {
             ContentUnavailableView("Not found", systemImage: "person")
+        }
+    }
+
+    /// Afterword AI's short read on them, with a way to ask for a fresh one.
+    @ViewBuilder private func summarySection(_ person: Person) -> some View {
+        let summary = library.personSummaries[person.id]
+        let loading = library.summarizingPeople.contains(person.id)
+        if summary != nil || loading {
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let summary {
+                        Text(summary.text).font(.system(size: 18, design: .serif)).foregroundStyle(Theme.ink)
+                            .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                            .opacity(loading ? 0.5 : 1)
+                    }
+                    HStack(spacing: 8) {
+                        if loading {
+                            ProgressView().controlSize(.mini)
+                            Text(summary == nil ? "Afterword AI is reading your notes about \(person.name)…" : "Updating…")
+                        } else if let summary {
+                            Text("From \(person.notes.count) \(person.notes.count == 1 ? "note" : "notes") · \(summary.generatedAt.formatted(.relative(presentation: .named)))")
+                            Spacer()
+                            Button("Refresh") { Task { await library.summarize(person, force: true) } }.font(.footnote.weight(.semibold))
+                        }
+                    }
+                    .font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+            } header: {
+                HStack(spacing: 6) { Image(systemName: "sparkle").foregroundStyle(Theme.accent); SectionLabel("Afterword AI") }
+            }
         }
     }
 

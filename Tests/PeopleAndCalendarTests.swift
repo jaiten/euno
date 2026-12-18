@@ -121,3 +121,26 @@ final class CombinedDetailsTests: XCTestCase {
         XCTAssertTrue(insight.hasFullDetails)
     }
 }
+
+final class PersonSummaryTests: XCTestCase {
+    func testPromptCarriesWhoTheyAreAndWhereTheyCameUp() {
+        var note = VoiceNote(title: "Walk", filename: "w.m4a", digest: "w", recordedAt: Date(), duration: 30)
+        note.segments = [TranscriptSegment(start: 0, text: "I called Maya on the way back. Then dinner.")]
+        note.insight = NoteInsight(summary: "You talked about a walk.", suggestedMood: nil, feelings: [], observation: "", question: "",
+                                   needsSupport: false, source: .cloudAI)
+        note.insight?.people = [.init(name: "Maya", relation: "sister")]
+        let person = Person.gather(from: [note])[0]
+        let prompt = PersonSummary.prompt(for: person, notes: [note])
+        XCTAssertTrue(prompt.contains("Person: Maya (sister)"))
+        XCTAssertTrue(prompt.contains("About them: I called Maya on the way back."))
+        XCTAssertFalse(prompt.contains("Then dinner"))
+    }
+
+    func testFingerprintChangesWithNotesAndCorrections() {
+        let a = Person(id: "maya", name: "Maya", relation: nil, notes: [UUID()], first: Date(), last: Date(), moods: [:], feelings: [])
+        var b = a; b.relation = "sister"
+        var c = a; c.notes.append(UUID())
+        XCTAssertNotEqual(PersonSummary.fingerprint(for: a), PersonSummary.fingerprint(for: b))
+        XCTAssertNotEqual(PersonSummary.fingerprint(for: a), PersonSummary.fingerprint(for: c))
+    }
+}

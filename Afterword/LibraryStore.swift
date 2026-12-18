@@ -30,6 +30,9 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var checkIns: [CheckIn] = []
     /// Your corrections to People: names, relationships, merges, removals.
     @Published var peopleEdits = PeopleEdits()
+    /// Afterword AI's short read on each person, by person key.
+    @Published var personSummaries: [String: PersonSummary] = [:]
+    @Published var summarizingPeople: Set<String> = []
     /// Whether the companion adds new memories after reflecting. Existing ones are still used.
     @Published var learningEnabled = true { didSet { saveMemories() } }
     /// Send each recording (made small) with its transcript, so Afterword AI can hear how you sounded. Off by default.
@@ -186,6 +189,7 @@ final class LibraryStore: ObservableObject {
         var periods: [String: WeekOverview] = [:]
         var checkIns: [CheckIn] = []
         var peopleEdits = PeopleEdits()
+        var personSummaries: [String: PersonSummary] = [:]
     }
 
     nonisolated static func readDisk(root: URL, audio: URL) throws -> OnDisk {
@@ -219,6 +223,8 @@ final class LibraryStore: ObservableObject {
            let stored = try? JSONDecoder().decode([CheckIn].self, from: data) { disk.checkIns = stored.sorted { $0.date < $1.date } }
         if let data = try? Data(contentsOf: root.appendingPathComponent("people.json")),
            let stored = try? JSONDecoder().decode(PeopleEdits.self, from: data) { disk.peopleEdits = stored }
+        if let data = try? Data(contentsOf: root.appendingPathComponent("person-summaries.json")),
+           let stored = try? JSONDecoder().decode([String: PersonSummary].self, from: data) { disk.personSummaries = stored }
         return disk
     }
 
@@ -231,6 +237,7 @@ final class LibraryStore: ObservableObject {
             periodOverviews = disk.periods
             checkIns = disk.checkIns
             peopleEdits = disk.peopleEdits
+            personSummaries = disk.personSummaries
             canSave = true
         case .failure(let error):
             canSave = false
@@ -291,6 +298,11 @@ final class LibraryStore: ObservableObject {
     // MARK: Companion memory
 
     fileprivate struct StoredMemories: Codable, Sendable { var learning: Bool; var items: [Memory] }
+    func savePersonSummaries() {
+        guard canSave else { return }
+        try? JSONEncoder().encode(personSummaries)
+            .write(to: root.appendingPathComponent("person-summaries.json"), options: [.atomic, .completeFileProtection])
+    }
     func savePeopleEdits() {
         guard canSave else { return }
         try? JSONEncoder().encode(peopleEdits)
