@@ -27,7 +27,13 @@ struct InsightsView: View {
         for note in library.notes {
             for topic in Set(note.topics.map { $0.lowercased() }) where TextAnalysis.isUseful(topic) { counts[topic, default: 0] += 1 }
         }
-        return Array(counts.map { ($0.key, $0.value) }.sorted { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 > $1.1 }.prefix(12))
+        // Most mentioned first, then alphabetically. Spelled out: CI's compiler times out on the one-line version.
+        let pairs: [(String, Int)] = counts.map { (key: String, value: Int) -> (String, Int) in (key, value) }
+        let sorted = pairs.sorted { (a: (String, Int), b: (String, Int)) -> Bool in
+            if a.1 != b.1 { return a.1 > b.1 }
+            return a.0 < b.0
+        }
+        return Array(sorted.prefix(12))
     }
     private var reflected: Int { library.notes.filter { $0.insight?.isDeep == true }.count }
 
