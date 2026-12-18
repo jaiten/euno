@@ -3,7 +3,8 @@ import XCTest
 
 /// The built-in Afterword AI provider, which talks to Afterword's own server instead of using a personal key.
 final class AfterwordAITests: XCTestCase {
-    override func setUp() { MockURLProtocol.reset() }
+    override func setUp() { MockURLProtocol.reset(); AIAllowance.clear() }
+    override func tearDown() { AIAllowance.clear() }
 
     private let config = CloudAI.Configuration(provider: .afterword, baseURL: URL(string: "https://afterword-ai.example.test/api/v1")!,
                                                model: "gemini-flash-latest", apiKey: nil)
@@ -34,6 +35,10 @@ final class AfterwordAITests: XCTestCase {
             XCTAssertEqual(error.localizedDescription, "You've reached today's Afterword AI limit. It resets tomorrow.")
         }
         XCTAssertEqual(MockURLProtocol.sent.count, 1, "No pointless retries for an hour-long limit")
+        // Until it resets, nothing more is sent at all.
+        XCTAssertNotNil(AIAllowance.blockedUntil)
+        do { _ = try await client.chat(system: "s", user: "u", json: false); XCTFail("Expected a limit error") } catch {}
+        XCTAssertEqual(MockURLProtocol.sent.count, 1)
     }
 
     func testADroppedConnectionIsTriedAgain() async throws {
@@ -51,7 +56,8 @@ final class AfterwordAITests: XCTestCase {
         XCTAssertTrue(CloudAIError.server(503, "").isTemporary)
         XCTAssertTrue(CloudAIError.timedOut.isTemporary)
         XCTAssertFalse(CloudAIError.server(401, "").isTemporary)
-        XCTAssertFalse(CloudAIError.limited("today's limit").isTemporary)
+        XCTAssertTrue(CloudAIError.limited("today's limit").isTemporary, "Notes wait for the reset rather than keeping a simple reading")
+        XCTAssertFalse(CloudAIError.unauthorized.isTemporary)
     }
 
     func testRejectedAppIsNotBlamedOnAnAPIKey() async {

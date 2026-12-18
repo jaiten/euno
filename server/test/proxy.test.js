@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handle, sanitize, makeLimiter, settings } from "../lib/proxy.js";
+import { handle, sanitize, makeLimiter, settings, secondsUntilPacificMidnight } from "../lib/proxy.js";
 
 const install = "6F9619FF-8B86-D011-B42D-00C04FC964FF";
 const env = { GEMINI_API_KEY: "server-key", AFTERWORD_APP_TOKEN: "app-token" };
@@ -180,4 +180,18 @@ test("a per-minute limit on the main model moves to the fallback instead of fail
   };
   assert.equal((await handle(request(), env, { fetch, limiter: memory(), pause: async () => {} })).status, 200);
   assert.deepEqual(models, ["gemini-flash-lite-latest", "gemini-flash-latest"]);
+});
+
+test("when both models are out of today's allowance, the app is told to wait until the reset", async () => {
+  const reply = [{ error: { code: 429, message: "You exceeded your current quota.", details: [{ violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }] }] } }];
+  const out = upstream(429, reply);
+  const result = await handle(request(), env, { fetch: out.fetch, limiter: memory(), pause: async () => {} });
+  assert.equal(result.status, 429);
+  assert.ok(Number(result.headers.get("retry-after")) > 300, "Waits for the daily reset, not seconds");
+  assert.equal(out.calls.length, 2, "Tries the fallback model once, then stops");
+});
+
+test("seconds until midnight Pacific", () => {
+  // 23:00 in Los Angeles (07:00 UTC in winter): an hour to go, plus the margin.
+  assert.equal(secondsUntilPacificMidnight(Date.UTC(2026, 11, 18, 7, 0, 0)), 3600 + 300);
 });

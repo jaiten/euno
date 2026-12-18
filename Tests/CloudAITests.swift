@@ -42,7 +42,7 @@ final class MockURLProtocol: URLProtocol {
 }
 
 final class CloudAITests: XCTestCase {
-    override func setUp() { MockURLProtocol.reset() }
+    override func setUp() { MockURLProtocol.reset(); AIAllowance.clear() }
 
     private let config = CloudAI.Configuration(provider: .custom, baseURL: URL(string: "https://ai.example.test/v1")!,
                                                model: "test-model", apiKey: "secret", preferOverApple: true)

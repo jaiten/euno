@@ -204,6 +204,8 @@ export async function handle(request, rawEnv, deps = {}) {
   const fallback = env.AFTERWORD_FALLBACK_MODEL ?? DEFAULTS.fallbackModel;
   let upstream;
   let model = body.model;
+  // Models that said their free daily allowance is used up, so the reply can say "until tomorrow".
+  const outForToday = new Set();
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     const left = DEADLINE_MS - (Date.now() - started);
     if (attempt > 1 && left < 8_000) break;
@@ -215,8 +217,15 @@ export async function handle(request, rawEnv, deps = {}) {
         // The last try gets whatever time is left: the fallback model is slower on long replies.
         signal: AbortSignal.timeout(Math.max(1_000, attempt === ATTEMPTS ? left - 1_000 : Math.min(ATTEMPT_TIMEOUT_MS, left - 1_000))),
       });
+      let quota = "";
+      if (upstream.status === 429) {
+        // Which quota was hit (an ID like "...PerDay..."), never any content: read from a copy of the reply.
+        const text = await upstream.clone().text().catch(() => "");
+        quota = (text.match(/"quotaId"\s*:\s*"([^"]+)"/) || [])[1] || "";
+        if (/PerDay/i.test(quota) || /per day/i.test(text)) outForToday.add(model);
+      }
       if (upstream.status < 500 && !(upstream.status === 429 && attempt < ATTEMPTS && fallback && model !== fallback)) break;
-      log(upstream.status, started, `attempt ${attempt} ${model}`);
+      log(upstream.status, started, `attempt ${attempt} ${model}${quota ? ` ${quota}` : ""}`);
       // Overloaded (503) or out of this model's quota (429): the other model may well have room.
       if (fallback && (upstream.status === 503 || upstream.status === 429)) model = fallback;
     } catch {
@@ -236,12 +245,27 @@ export async function handle(request, rawEnv, deps = {}) {
     try { message = JSON.parse(reply)?.error?.message || JSON.parse(reply)?.[0]?.error?.message || message; } catch {}
     return error(400, String(message).slice(0, 300));
   }
+  if (upstream.status === 429 && outForToday.has(model)) {
+    // Gemini's free daily allowance resets at midnight Pacific time: tell the app to stop asking until then.
+    const wait = secondsUntilPacificMidnight(Date.now());
+    return error(429, "Afterword AI has used today's free allowance. It carries on by itself after it resets overnight.",
+                 { "Retry-After": String(wait) });
+  }
   if (upstream.status === 429) {
     const retry = Math.min(number(upstream.headers.get("retry-after"), 10), 30);
     return error(429, "Afterword AI is busy right now. Try again in a moment.", { "Retry-After": String(retry) });
   }
   // Key or model problems are ours to fix, not the person's.
   return error(upstream.status >= 500 ? 503 : 502, "Afterword AI is having trouble right now. Try again later.");
+}
+
+/// Seconds from `now` until the next midnight in Los Angeles, plus a few minutes' margin.
+export function secondsUntilPacificMidnight(now) {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(new Date(now)).map((p) => [p.type, p.value]));
+  const elapsed = (Number(parts.hour) % 24) * 3600 + Number(parts.minute) * 60 + Number(parts.second);
+  return 86_400 - elapsed + 300;
 }
 
 function log(status, started, note = "") {

@@ -76,6 +76,9 @@ struct ProgressDetailView: View {
     }
 
     private var summaryLine: String {
+        if let until = AIAllowance.blockedUntil {
+            return "Afterword AI has used today's free allowance. It carries on by itself around \(until.formatted(date: .omitted, time: .shortened)); transcribing goes on meanwhile."
+        }
         if library.processing { return library.progress.isEmpty ? "Working…" : library.progress }
         if queued + simple + needDetails == 0 { return "All caught up." }
         return "Afterword works through the rest on its own, in the app and while you're away."

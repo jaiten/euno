@@ -107,6 +107,22 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// When the AI said its allowance is used up for a while (the free daily limit), Afterword stops asking until it resets,
+/// rather than sending request after request that can only fail. Kept across launches.
+enum AIAllowance {
+    private static let untilKey = "aiBlockedUntil", messageKey = "aiBlockedMessage"
+    static var blockedUntil: Date? {
+        guard let until = UserDefaults.standard.object(forKey: untilKey) as? Date, until > Date() else { return nil }
+        return until
+    }
+    static var message: String { UserDefaults.standard.string(forKey: messageKey) ?? "Afterword AI has used today's allowance." }
+    static func block(for seconds: TimeInterval, message: String) {
+        UserDefaults.standard.set(Date().addingTimeInterval(min(seconds, 36 * 3600)), forKey: untilKey)
+        UserDefaults.standard.set(message, forKey: messageKey)
+    }
+    static func clear() { UserDefaults.standard.removeObject(forKey: untilKey) }
+}
+
 enum CloudAIError: LocalizedError, Equatable {
     case notConfigured
     case badURL
@@ -123,7 +139,7 @@ enum CloudAIError: LocalizedError, Equatable {
     /// Out of reach for now (offline, overloaded, the app paused mid-request), rather than set up wrongly.
     var isTemporary: Bool {
         switch self {
-        case .rateLimited, .network, .timedOut: true
+        case .rateLimited, .network, .timedOut, .limited: true
         case .server(let code, _): code >= 500
         default: false
         }
@@ -174,6 +190,7 @@ struct CloudAI: Sendable {
     /// Sends one system + user message pair and returns the reply text.
     /// Retries rate limits and transient server errors, and drops optional parameters a server rejects.
     func chat(system: String, user: String, json: Bool, maxTokens: Int = 2_000, audio: Data? = nil) async throws -> String {
+        if AIAllowance.blockedUntil != nil { throw CloudAIError.limited(AIAllowance.message) }
         var options = RequestOptions(json: json, reasoning: configuration.provider.reasoningEffort)
         var attempt = 0
         while true {
@@ -212,6 +229,7 @@ struct CloudAI: Sendable {
                 // A limit that lasts longer than a minute: say so now instead of retrying.
                 if status == 429, let retryAfter, retryAfter > 60 {
                     let message = Self.errorMessage(from: data)
+                    AIAllowance.block(for: retryAfter, message: message.isEmpty ? CloudAIError.rateLimited.localizedDescription : message)
                     throw message.isEmpty ? CloudAIError.rateLimited : CloudAIError.limited(message)
                 }
                 guard attempt < 3 else { throw status == 429 ? CloudAIError.rateLimited : CloudAIError.server(status, Self.errorMessage(from: data)) }

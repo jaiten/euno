@@ -4,7 +4,7 @@ import XCTest
 final class WeekOverviewTests: XCTestCase {
     private let config = CloudAI.Configuration(provider: .custom, baseURL: URL(string: "https://ai.example.test/v1")!,
                                                model: "test-model", apiKey: "k", preferOverApple: true)
-    override func setUp() { MockURLProtocol.reset() }
+    override func setUp() { MockURLProtocol.reset(); AIAllowance.clear() }
 
     private func note(_ text: String, daysAgo: Double, now: Date) -> VoiceNote {
         var note = VoiceNote(title: "n", filename: "f", digest: UUID().uuidString, recordedAt: now.addingTimeInterval(-daysAgo * 86_400), duration: 30)
