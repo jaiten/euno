@@ -2,11 +2,12 @@ import SwiftUI
 
 @main
 struct AfterwordApp: App {
-    @StateObject private var library = LibraryStore()
+    @StateObject private var library = LibraryStore.app
     @Environment(\.scenePhase) private var phase
     init() {
         Theme.applyAppearance()
         CheckInReminder.shared.activate()
+        Background.register()
     }
     var body: some Scene {
         WindowGroup {
@@ -16,8 +17,12 @@ struct AfterwordApp: App {
                 // Share sheet → Afterword: iOS opens the app with the recording.
                 .onOpenURL { url in Task { await library.open(url) } }
                 .onChange(of: phase) { _, phase in
-                    if phase == .active { Task { await library.drainInbox(); await library.resumeIfNeeded() } }
-                    if phase == .background { library.paused = true }
+                    if phase == .active {
+                        Background.appBecameActive(library)
+                        Task { await library.drainInbox(); await library.resumeIfNeeded() }
+                    }
+                    // Leaving the app no longer stops Afterword AI: it carries on while iOS allows.
+                    if phase == .background { Background.appWentToBackground(library) }
                 }
         }
     }

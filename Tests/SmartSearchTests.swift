@@ -66,3 +66,24 @@ final class IntentionTests: XCTestCase {
         XCTAssertEqual(Companion.clean(raw, transcript: "x")?.intentions, ["Call Maya on Sunday"])
     }
 }
+
+final class FullDetailsTests: XCTestCase {
+    func testStoryAndThreadsAreRead() {
+        let object: [String: Any] = [
+            "story": "You talked about work and the gym.",
+            "threads": [["topic": "Work deadline", "detail": "You felt blindsided."], ["topic": "", "detail": "dropped"]],
+            "takeaway": "t", "key_points": ["a"], "quotes": [], "intentions": ["Talk to Sam about moving in"]]
+        let details = Companion.parseDetails(object, transcript: "x")
+        XCTAssertEqual(details?.story, "You talked about work and the gym.")
+        XCTAssertEqual(details?.threads, [NoteThread(topic: "Work deadline", detail: "You felt blindsided.")])
+    }
+
+    func testOlderDetailsAreNotFull() {
+        var insight = Companion.basicInsight(transcript: "hi", sentiment: 0)
+        insight.keyPoints = ["a"]
+        XCTAssertTrue(insight.hasDetails)
+        XCTAssertFalse(insight.hasFullDetails)
+        insight.story = "s"
+        XCTAssertTrue(insight.hasFullDetails)
+    }
+}

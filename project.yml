@@ -51,7 +51,8 @@ targets:
         NSHealthUpdateUsageDescription: Afterword saves your check-ins to Apple Health as State of Mind, when you turn that on in Settings.
         NSHealthShareUsageDescription: Afterword only saves check-ins to Apple Health; it doesn't read your health data.
         # Keep recording when the screen locks.
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, processing, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.jaiten.afterword.analyse, com.jaiten.afterword.refresh]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         # Lists Afterword in the share sheet for audio (e.g. Voice Memos) so a recording opens straight in the app.

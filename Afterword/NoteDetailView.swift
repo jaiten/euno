@@ -358,9 +358,17 @@ struct NoteDetailView: View {
             if isReflecting {
                 HStack(spacing: 10) { ProgressView(); Text("Reflecting…").foregroundStyle(.secondary) }
             } else if let insight = note.insight {
-                Text(insight.summary).font(.system(size: 20, design: .serif))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 6)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(insight.summary).font(.system(size: 20, design: .serif))
+                        .fixedSize(horizontal: false, vertical: true)
+                    // The whole account, in order, with the specifics.
+                    if let story = insight.story {
+                        Text(story).font(.body).foregroundStyle(Theme.ink2)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.vertical, 6)
                 if let learned = insight.learned, !learned.isEmpty, library.learningEnabled {
                     DisclosureGroup {
                         ForEach(learned, id: \.self) { Text($0).font(.subheadline).foregroundStyle(.secondary) }
@@ -448,10 +456,20 @@ struct NoteDetailView: View {
     @ViewBuilder private func detailSections(_ note: VoiceNote) -> some View {
         if let insight = note.insight, insight.isDeep, !library.reflecting.contains(id) {
             if insight.hasDetails {
-                let points = insight.keyPoints ?? [], intentions = insight.intentions ?? []
-                if !points.isEmpty || !intentions.isEmpty {
+                let threads = insight.threads ?? []
+                let points = threads.isEmpty ? (insight.keyPoints ?? []) : [], intentions = insight.intentions ?? []
+                if !threads.isEmpty || !points.isEmpty || !intentions.isEmpty {
                     Section {
-                        VStack(alignment: .leading, spacing: 10) {
+                        VStack(alignment: .leading, spacing: 14) {
+                            // Each subject, and what you said about it.
+                            ForEach(threads, id: \.self) { thread in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(thread.topic).font(.body.weight(.semibold)).foregroundStyle(Theme.ink)
+                                    Text(thread.detail).font(.body).foregroundStyle(Theme.ink2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
                             ForEach(points, id: \.self) { point in
                                 HStack(alignment: .top, spacing: 10) {
                                     Circle().fill(Theme.ink3).frame(width: 5, height: 5).padding(.top, 9)

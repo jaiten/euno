@@ -4,6 +4,8 @@ import SwiftUI
 
 @MainActor
 final class LibraryStore: ObservableObject {
+    /// The app's library, shared with the background tasks that run while the app is closed.
+    static let app = LibraryStore()
     @Published var notes: [VoiceNote] = []
     @Published var message: String?
     /// Why the AI couldn't write the last reflection. Shown as a small warning icon, not a banner.
@@ -50,8 +52,24 @@ final class LibraryStore: ObservableObject {
     /// Rewrites this week's overview if its notes or check-ins changed or it's over 12 hours old.
     /// Waits while notes are being analysed, so it's written once with their reflections.
     func refreshWeekOverview(force: Bool = false) async {
-        guard !processing else { return }
         await refreshOverview(for: currentWeek, force: force)
+    }
+
+    private var fillingWeeks = false
+    /// Writes the summary for every week on Home that doesn't have one yet (or whose notes changed), newest first,
+    /// one at a time. Runs alongside the note backlog rather than waiting for it, and stops when the AI says no.
+    func fillWeekSummaries() async {
+        await untilLoaded()
+        guard !fillingWeeks, deepReflectionAvailable else { return }
+        fillingWeeks = true
+        defer { fillingWeeks = false }
+        for period in recentWeeks.reversed() {
+            if Task.isCancelled || paused { break }
+            let before = periodOverviews[period.id]?.generatedAt
+            while !periodsLoading.isEmpty { try? await Task.sleep(for: .milliseconds(300)) }
+            await refreshOverview(for: period)
+            if overviewFailedAt[period.id] != nil, periodOverviews[period.id]?.generatedAt == before { break }
+        }
     }
 
     /// Weeks worth showing on Home, oldest first, ending with this week: ones with something recorded.
@@ -105,10 +123,15 @@ final class LibraryStore: ObservableObject {
         if !force, let failed = overviewFailedAt[period.id], Date().timeIntervalSince(failed) < Self.overviewRetryAfter { return }
         periodsLoading.insert(period.id)
         defer { periodsLoading.remove(period.id) }
-        guard var overview = await WeekOverview.generate(notes: notes, checkIns: found.checkIns,
-                                                         memories: MemoryBook.promptLines(memories, at: period.end),
-                                                         period: period.promptName, cloud: companionCloud,
-                                                         session: companionSession, now: min(Date(), period.end)) else {
+        // Its own task: the card that asked may be redrawn or scrolled away, and that mustn't cancel the request
+        // (it used to, every time, and each cancel counted as a failure and waited ten minutes).
+        let memoryLines = MemoryBook.promptLines(memories, at: period.end)
+        let cloud = companionCloud, session = companionSession, name = period.promptName, end = min(Date(), period.end)
+        let checkIns = found.checkIns
+        guard var overview = await Task(operation: {
+            await WeekOverview.generate(notes: notes, checkIns: checkIns, memories: memoryLines, period: name,
+                                        cloud: cloud, session: session, now: end)
+        }).value else {
             overviewFailedAt[period.id] = Date()
             return
         }
@@ -410,14 +433,19 @@ final class LibraryStore: ObservableObject {
     /// The takeaway, key points and quotes for one note, written once its reflection exists.
     func addDetails(_ id: UUID) async {
         guard !detailing.contains(id), let note = notes.first(where: { $0.id == id }),
-              let insight = note.insight, insight.isDeep, !insight.hasDetails, note.hasWords else { return }
+              let insight = note.insight, insight.isDeep, !insight.hasFullDetails, note.hasWords else { return }
         detailing.insert(id)
         defer { detailing.remove(id) }
-        guard let details = await Companion.details(for: note.transcript, title: note.title,
-                                                    cloud: companionCloud, session: companionSession),
+        let transcript = note.transcript, title = note.title, cloud = companionCloud, session = companionSession
+        // Its own task, so closing the note or a redraw doesn't throw the answer away.
+        guard let details = await Task(operation: {
+                  await Companion.details(for: transcript, title: title, cloud: cloud, session: session)
+              }).value,
               let index = notes.firstIndex(where: { $0.id == id }), notes[index].insight != nil else { return }
         notes[index].insight?.takeaway = details.takeaway.isEmpty ? nil : details.takeaway
         notes[index].insight?.keyPoints = details.keyPoints
+        notes[index].insight?.story = details.story.isEmpty ? nil : details.story
+        notes[index].insight?.threads = details.threads.isEmpty ? nil : details.threads
         notes[index].insight?.quotes = details.quotes
         notes[index].insight?.intentions = details.intentions.isEmpty ? nil : details.intentions
         save()
@@ -426,14 +454,15 @@ final class LibraryStore: ObservableObject {
     private var backfillingDetails = false
     /// Notes reflected on before details existed get them, newest first, a few at a time between other work.
     func addDetailsIfNeeded(limit: Int = 25) async {
-        guard !backfillingDetails, !processing else { return }
+        await untilLoaded()
+        guard !backfillingDetails, deepReflectionAvailable else { return }
         let missing = notes.filter { $0.insight?.isDeep == true && $0.insight?.hasDetails == false && $0.hasWords }
             .sorted { $0.recordedAt > $1.recordedAt }.prefix(limit).map(\.id)
         guard !missing.isEmpty else { return }
         backfillingDetails = true
         defer { backfillingDetails = false }
         for id in missing {
-            guard !processing, !Task.isCancelled else { break }
+            guard !paused, !Task.isCancelled else { break }
             await addDetails(id)
             if notes.first(where: { $0.id == id })?.insight?.hasDetails != true { break } // AI unavailable; try later
         }
@@ -711,7 +740,7 @@ final class LibraryStore: ObservableObject {
     /// The order notes are analysed in: this week's first, newest first, so the week card fills in quickly;
     /// then everything older from the oldest up, so memories build in the order you lived them.
     func nextInQueue(now: Date = Date()) -> VoiceNote? {
-        let queued = notes.filter { $0.status == .queued }
+        let queued = notes.filter { $0.status == .queued && (!inBackground || !$0.segments.isEmpty) }
         let week = currentWeek
         if let recent = queued.filter({ week.contains($0.recordedAt) }).max(by: { $0.recordedAt < $1.recordedAt }) { return recent }
         return queued.min { $0.recordedAt < $1.recordedAt }
@@ -798,6 +827,36 @@ final class LibraryStore: ObservableObject {
         await group.waitForAll()
         }
     }
+    /// True while iOS gives Afterword time with the app closed. Only the AI's work happens then:
+    /// transcribing on the phone waits until the app is open again.
+    @Published var inBackground = false
+
+    /// Everything Afterword AI still has to do, done while iOS allows: the queue, simple readings,
+    /// details for older notes, and week summaries. Stops when `paused` is set (iOS taking the time back).
+    func backgroundWork() async {
+        await untilLoaded()
+        guard autoProcess, !pausedByYou else { return }
+        inBackground = true
+        defer { inBackground = false }
+        paused = false
+        await processQueue()
+        while processing && !paused { try? await Task.sleep(for: .seconds(1)) }
+        guard !paused else { return }
+        await deepenReflections(quietly: true)
+        guard !paused else { return }
+        await addDetailsIfNeeded(limit: 200)
+        guard !paused else { return }
+        await fillWeekSummaries()
+    }
+
+    /// Whether there's anything left for the AI to do, so the app asks iOS for background time only when it helps.
+    var hasAIWork: Bool {
+        notes.contains { ($0.status == .queued && !$0.segments.isEmpty)
+            || ($0.insight?.isDeep == true && $0.insight?.hasDetails == false && $0.hasWords) }
+            || !notesWithSimpleReflections.isEmpty
+            || recentWeeks.contains { periodOverviews[$0.id] == nil }
+    }
+
     /// How many notes the AI reads at once. Requests are paced to the free tier's per-minute limit
     /// (see `AIProvider.minimumInterval`); four notes keep that pace full without each one taking longer.
     static let analysesAtOnce = 4

@@ -248,7 +248,7 @@ struct WeekCard: View {
         .contentShape(Rectangle())
         .onTapGesture { if overview != nil { open() } }
         .accessibilityAddTraits(overview != nil ? .isButton : [])
-        .task(id: "\(period.id)|\(library.periodsLoading.isEmpty)|\(library.processing)") { if !library.processing { await library.refreshOverview(for: period) } }
+        .task(id: "\(period.id)|\(library.periodsLoading.isEmpty)") { await library.refreshOverview(for: period) }
     }
 }
 

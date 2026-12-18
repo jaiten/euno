@@ -149,7 +149,15 @@ struct LibraryView: View {
             .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showProgress) { ProgressDetailView() }
             .fullScreenCover(isPresented: $recording, onDismiss: { recordingPrompt = nil }) { RecorderView(prompt: recordingPrompt) }
-            .task(id: "\(library.weekFingerprint)|\(library.processing)") { library.purge(); await library.refreshWeekOverview(); await library.deepenIfNeeded(); await library.nameNotesIfNeeded(); await library.addDetailsIfNeeded(); await library.compactAudioIfNeeded() }
+            .task(id: "\(library.weekFingerprint)|\(library.processing)") {
+                // In its own task: this re-runs whenever analysis starts or stops, and that must not cancel
+                // work already under way (it used to, turning AI readings into simple ones). Each step guards
+                // against running twice.
+                await Task {
+                    library.purge(); await library.refreshWeekOverview(); await library.deepenIfNeeded(); await library.nameNotesIfNeeded()
+                    await library.addDetailsIfNeeded(); await library.compactAudioIfNeeded(); await library.fillWeekSummaries()
+                }.value
+            }
             .sheet(isPresented: $checkingIn) { CheckInView() }
             .sheet(item: $editingCheckIn) { CheckInView(editing: $0) }
             .onChange(of: reminder.recordRequested, initial: true) { _, requested in

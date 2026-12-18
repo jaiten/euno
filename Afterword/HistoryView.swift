@@ -194,7 +194,7 @@ struct PeriodCard: View {
             }
         }
         .padding(.vertical, 6)
-        .task(id: "\(period.id)|\(library.periodsLoading.isEmpty)|\(library.processing)") { if !library.processing { await library.refreshOverview(for: period) } }
+        .task(id: "\(period.id)|\(library.periodsLoading.isEmpty)") { await library.refreshOverview(for: period) }
     }
 }
 
