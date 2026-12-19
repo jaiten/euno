@@ -86,9 +86,9 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .gemini: 6
         case .groq: 2.5
-        // Afterword AI runs on Gemini's free tier: 15 requests a minute and 500 a day. 12 a minute leaves room for
-        // the server's own retries when Gemini is overloaded, so nothing gets turned away; the daily 500 is the real ceiling.
-        case .afterword: 5
+        // Afterword's server shares the work between two free Gemini models, each with 15 requests a minute.
+        // 24 a minute leaves room for its retries when one of them is overloaded.
+        case .afterword: 2.5
         default: 0
         }
     }
@@ -111,7 +111,8 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
 /// When the AI said its allowance is used up for a while (the free daily limit), Afterword stops asking until it resets,
 /// rather than sending request after request that can only fail. Kept across launches.
 enum AIAllowance {
-    private static let untilKey = "aiBlockedUntil", messageKey = "aiBlockedMessage"
+    // "2": blocks saved by 1.0.26 and earlier could be wrong (a small backup model running out counted as everything), so they're ignored.
+    private static let untilKey = "aiBlockedUntil2", messageKey = "aiBlockedMessage"
     static var blockedUntil: Date? {
         guard let until = UserDefaults.standard.object(forKey: untilKey) as? Date, until > Date() else { return nil }
         return until
@@ -122,6 +123,32 @@ enum AIAllowance {
         UserDefaults.standard.set(message, forKey: messageKey)
     }
     static func clear() { UserDefaults.standard.removeObject(forKey: untilKey) }
+
+    // MARK: Today's use
+
+    /// Free requests a day across the server's two quick models (500 each).
+    static let dailyRequests = 1_000
+    private static let usedKey = "aiRequestsUsed", usedDayKey = "aiRequestsDay"
+    private static let lock = NSLock()
+    /// Google's day, which starts at midnight Pacific time.
+    private static func day(_ date: Date) -> Double {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .current
+        return calendar.startOfDay(for: date).timeIntervalSince1970
+    }
+    /// Requests this iPhone has used of today's allowance, counting the server's retries.
+    static func usedToday(now: Date = Date(), defaults: UserDefaults = .standard) -> Int {
+        lock.withLock { defaults.double(forKey: usedDayKey) == day(now) ? defaults.integer(forKey: usedKey) : 0 }
+    }
+    static func count(_ requests: Int, now: Date = Date(), defaults: UserDefaults = .standard) {
+        guard requests > 0 else { return }
+        lock.withLock {
+            let today = day(now)
+            let before = defaults.double(forKey: usedDayKey) == today ? defaults.integer(forKey: usedKey) : 0
+            defaults.set(today, forKey: usedDayKey)
+            defaults.set(before + requests, forKey: usedKey)
+        }
+    }
 }
 
 enum CloudAIError: LocalizedError, Equatable {
@@ -207,6 +234,7 @@ struct CloudAI: Sendable {
                 continue
             }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if let used = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Afterword-Requests").flatMap(Int.init) { AIAllowance.count(used) }
             switch status {
             case 200..<300:
                 return try Self.content(from: data)

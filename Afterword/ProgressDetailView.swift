@@ -46,6 +46,10 @@ struct ProgressDetailView: View {
                     stat("Quiet or too short", quiet, "speaker.slash", Theme.ink3)
                 } header: { SectionLabel("Notes") }
 
+                Section {
+                    stat("AI requests used today", AIAllowance.usedToday(), "gauge.with.dots.needle.33percent", Theme.ink3, total: AIAllowance.dailyRequests)
+                }
+
                 if queued + simple + needDetails > 0 { awaySection }
 
                 Section {

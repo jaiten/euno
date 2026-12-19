@@ -147,7 +147,8 @@ let defaultLimiter;
 export function makeState() {
   return { turn: 0, outUntil: new Map(), today: new Map() };
 }
-const sharedState = makeState();
+// A random first turn, so several server instances started together don't all begin with the same model.
+const sharedState = { ...makeState(), turn: Math.floor(Math.random() * 1000) };
 
 const list = (value) => String(value ?? "").split(",").map((m) => m.trim()).filter(Boolean);
 

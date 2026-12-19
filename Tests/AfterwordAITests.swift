@@ -41,6 +41,36 @@ final class AfterwordAITests: XCTestCase {
         XCTAssertEqual(MockURLProtocol.sent.count, 1)
     }
 
+    func testRequestsUsedTodayAreCountedAndStartAgainEachPacificDay() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "used-today-test"))
+        defaults.removePersistentDomain(forName: "used-today-test")
+        defer { defaults.removePersistentDomain(forName: "used-today-test") }
+        // 11 pm and, two hours later, 1 am in Los Angeles.
+        let late = Date(timeIntervalSince1970: 1_797_663_600), next = late.addingTimeInterval(7_200)
+        AIAllowance.count(3, now: late, defaults: defaults)
+        AIAllowance.count(1, now: late, defaults: defaults)
+        XCTAssertEqual(AIAllowance.usedToday(now: late, defaults: defaults), 4)
+        XCTAssertEqual(AIAllowance.usedToday(now: next, defaults: defaults), 0)
+        AIAllowance.count(2, now: next, defaults: defaults)
+        XCTAssertEqual(AIAllowance.usedToday(now: next, defaults: defaults), 2)
+    }
+
+    func testTheServersCountOfRequestsIsAdded() async throws {
+        let before = AIAllowance.usedToday()
+        MockURLProtocol.handler = { _, _ in
+            (200, ["X-Afterword-Requests": "3"], try! JSONSerialization.data(withJSONObject: ["choices": [["message": ["content": "Hi"]]]]))
+        }
+        _ = try await client.chat(system: "s", user: "u", json: false)
+        // At least: the app hosting the tests may make requests of its own.
+        XCTAssertGreaterThanOrEqual(AIAllowance.usedToday(), before + 3)
+    }
+
+    func testABlockSavedByAnOlderVersionIsIgnored() {
+        UserDefaults.standard.set(Date().addingTimeInterval(3600), forKey: "aiBlockedUntil")
+        defer { UserDefaults.standard.removeObject(forKey: "aiBlockedUntil") }
+        XCTAssertNil(AIAllowance.blockedUntil)
+    }
+
     func testADroppedConnectionIsTriedAgain() async throws {
         MockURLProtocol.dropFirst = 1
         MockURLProtocol.handler = { _, _ in

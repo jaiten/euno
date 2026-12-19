@@ -906,8 +906,8 @@ final class LibraryStore: ObservableObject {
     }
 
     /// How many notes the AI reads at once. Requests are paced to the free tier's per-minute limit
-    /// (see `AIProvider.minimumInterval`); four notes keep that pace full without each one taking longer.
-    static let analysesAtOnce = 4
+    /// (see `AIProvider.minimumInterval`); six notes keep that pace full without each one taking longer.
+    static let analysesAtOnce = 6
     @Published var reflecting: Set<UUID> = []
     /// Generate (or regenerate) the companion's reflection for one note on request.
     func reflect(_ id: UUID) async {
