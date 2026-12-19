@@ -86,6 +86,7 @@ struct SettingsView: View {
                             if !library.trash.isEmpty { Text("\(library.trash.count)").foregroundStyle(.secondary) }
                         }
                     }
+                    NavigationLink { DuplicatesView() } label: { Label("Duplicates", systemImage: "square.on.square") }
                     NavigationLink { StorageView() } label: { Label("Storage", systemImage: "internaldrive") }
                 } footer: { Text("Recently deleted keeps notes for 30 days.").foregroundStyle(.secondary) }
             }

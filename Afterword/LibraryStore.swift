@@ -366,6 +366,9 @@ final class LibraryStore: ObservableObject {
         if changed { save() }
     }
 
+    /// What recordings sound like, to recognise the same one in a different file.
+    let soundPrints = SoundPrints()
+
     @Published private(set) var compacting = false
     /// Once a note has been transcribed and measured, its audio is re-encoded at voice quality so 800 imports
     /// don't take gigabytes. It doesn't wait for the AI: that can be days behind on the free allowance.
@@ -620,17 +623,39 @@ final class LibraryStore: ObservableObject {
                 for await (offset, result) in group { collected[offset] = result }
                 return collected.compactMap { $0 }
             }
+            // The same recording in a different file (renamed, transcribed or re-encoded since) is found by its sound.
+            let known = notes + trash   // notes first: a copy of one you have shouldn't bring back a deleted one
+            var sameAs = [UUID?](repeating: nil, count: batch.count), sameInBatch = Set<Int>()
+            var fresh: [SoundPrints.Recording] = []
+            for (k, result) in results.enumerated() {
+                guard case .success(let imported) = result, !known.contains(where: { $0.has(digest: imported.digest) }) else { continue }
+                let new = SoundPrints.Recording(url: directory.appendingPathComponent(imported.filename), duration: imported.duration, key: imported.digest)
+                let near = known.filter { abs($0.duration - new.duration) <= SoundPrint.lengthTolerance }
+                if let found = await soundPrints.match(for: new, in: near.map(recording)) { sameAs[k] = near[found].id }
+                else if await soundPrints.match(for: new, in: fresh) != nil { sameInBatch.insert(k) }
+                else { fresh.append(new) }
+            }
             let before = notes.count
             var batchIndexed: [URL] = []
-            for (url, result) in zip(batch, results) {
+            var learned = false, restoredNow: [UUID] = []
+            for (k, (url, result)) in zip(batch, results).enumerated() {
                 guard case .success(let imported) = result else { failures += 1; continue }
-                if let existing = (notes + trash).first(where: { $0.digest == imported.digest }), existing.filename != imported.filename {
-                    // Its audio was made smaller since, under another name: drop the fresh full-size copy.
-                    try? FileManager.default.removeItem(at: directory.appendingPathComponent(imported.filename))
+                let isSame = { (note: VoiceNote) in note.has(digest: imported.digest) || note.id == sameAs[k] }
+                if sameInBatch.contains(k) || notes.contains(where: isSame) || trash.contains(where: isSame) {
+                    // Already here, perhaps made smaller or under another name: drop the fresh copy unless a note uses it.
+                    if !(notes + trash).contains(where: { $0.filename == imported.filename }) {
+                        try? FileManager.default.removeItem(at: directory.appendingPathComponent(imported.filename))
+                    }
+                    indexed.insert(url)
+                    if let i = notes.firstIndex(where: isSame) {
+                        if !notes[i].has(digest: imported.digest) { notes[i].otherDigests = (notes[i].otherDigests ?? []) + [imported.digest]; learned = true }
+                        duplicates += 1
+                    } else if let deleted = trash.first(where: isSame) {
+                        // Importing a recording that's in Recently deleted brings that note back, reflections and all.
+                        restoredNow.append(deleted.id)
+                    } else { duplicates += 1 }
+                    continue
                 }
-                if notes.contains(where: { $0.digest == imported.digest }) { duplicates += 1; indexed.insert(url); continue }
-                // Importing a recording that's in Recently deleted brings that note back, reflections and all.
-                if let deleted = trash.first(where: { $0.digest == imported.digest }) { restore(deleted.id); indexed.insert(url); continue }
                 var note = VoiceNote(title: VoiceNote.title(forImported: url),
                                      filename: imported.filename, digest: imported.digest,
                                      recordedAt: imported.date, duration: imported.duration)
@@ -644,6 +669,7 @@ final class LibraryStore: ObservableObject {
                 notes.append(note)
                 batchIndexed.append(url)
             }
+            if learned { save() }
             if notes.count > before {
                 guard save() else {
                     failures += notes.count - before
@@ -653,6 +679,7 @@ final class LibraryStore: ObservableObject {
                 added += notes.count - before
                 indexed.formUnion(batchIndexed)
             }
+            for id in restoredNow { restore(id) }
             done += batch.count
             progress = "Importing \(done) of \(urls.count)"
         }
@@ -1007,6 +1034,44 @@ final class LibraryStore: ObservableObject {
         return true
     }
 
+    /// Keeps one note per recording and moves the extra copies to Recently deleted. What you added to a copy
+    /// (reflection, feeling, follow-ups) and what the AI learned from it carry over to the one that stays.
+    /// Returns how many copies were moved.
+    @discardableResult func mergeDuplicates(_ groups: [DuplicateGroup]) -> Int {
+        guard canSave else { return 0 }
+        let (oldNotes, oldTrash, oldMemories) = (notes, trash, memories)
+        var moved = 0
+        for group in groups {
+            for id in group.extras where id != group.keep {
+                guard let keep = notes.firstIndex(where: { $0.id == group.keep }), notes[keep].status != .processing, !reflecting.contains(group.keep),
+                      var extra = notes.first(where: { $0.id == id }), extra.status != .processing, !reflecting.contains(id) else { continue }
+                var note = notes[keep]
+                let theirs = extra.reflection.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !theirs.isEmpty, !note.reflection.contains(theirs) { note.reflection = note.reflection.isEmpty ? extra.reflection : note.reflection + "\n\n" + theirs }
+                if note.mood == .unassigned { note.mood = extra.mood }
+                if note.prompt == nil { note.prompt = extra.prompt }
+                if note.replyTo == nil, extra.replyTo != note.id { note.replyTo = extra.replyTo }
+                if note.replyTo == id { note.replyTo = nil }
+                // A file without its own date gets the day it was shared, so the earlier one is when it was recorded.
+                // (Exactly midnight UTC means the file only knew the day, not the time.)
+                if extra.recordedAt < note.recordedAt, extra.recordedAt.timeIntervalSince1970.truncatingRemainder(dividingBy: 86_400) != 0 { note.recordedAt = extra.recordedAt }
+                note.otherDigests = Array(Set((note.otherDigests ?? []) + [extra.digest] + (extra.otherDigests ?? [])).subtracting([note.digest])).sorted()
+                notes[keep] = note
+                for i in notes.indices where notes[i].replyTo == id && notes[i].id != note.id { notes[i].replyTo = note.id }
+                for i in memories.indices where memories[i].sourceNote == id { memories[i].sourceNote = note.id }
+                extra.deletedAt = Date()
+                notes.removeAll { $0.id == id }
+                trash.insert(extra, at: 0)
+                moved += 1
+            }
+        }
+        guard moved > 0 else { return 0 }
+        // Recently deleted first: if it can't be written, nothing has left the library.
+        guard saveTrash() else { (notes, trash, memories) = (oldNotes, oldTrash, oldMemories); return 0 }
+        save(); saveMemories()
+        return moved
+    }
+
     func restore(_ id: UUID) {
         guard var note = trash.first(where: { $0.id == id }) else { return }
         note.deletedAt = nil
@@ -1021,7 +1086,9 @@ final class LibraryStore: ObservableObject {
             ids.map { $0.contains(note.id) } ?? (now.timeIntervalSince(note.deletedAt ?? now) > Self.keepDeletedFor)
         }
         guard !gone.isEmpty else { return }
-        for note in gone { try? FileManager.default.removeItem(at: audioURL(note)) }
+        // Never the audio of a note that's staying.
+        let inUse = Set(notes.map(\.filename))
+        for note in gone where !inUse.contains(note.filename) { try? FileManager.default.removeItem(at: audioURL(note)) }
         let removed = Set(gone.map(\.id))
         trash.removeAll { removed.contains($0.id) }
         saveTrash()

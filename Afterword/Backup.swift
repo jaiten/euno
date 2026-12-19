@@ -91,7 +91,7 @@ extension LibraryStore {
             message = "That folder isn't an Afterword backup. Choose the folder named “Afterword” and a date."
             return nil
         }
-        let have = Set(notes.map(\.digest) + trash.map(\.digest))
+        let have = Set((notes + trash).flatMap { [$0.digest] + ($0.otherDigests ?? []) })
         var added = 0
         for var note in saved where !have.contains(note.digest) {
             let source = folder.appendingPathComponent("Audio").appendingPathComponent(note.filename)

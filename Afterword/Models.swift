@@ -65,6 +65,8 @@ struct VoiceNote: Codable, Identifiable {
     var compacted: Bool? = nil
     /// The name the recording came in with ("New Recording 12"), kept after the AI gives it a real title.
     var originalName: String? = nil
+    /// Digests of other files that hold this same recording, so they're recognised straight away next time.
+    var otherDigests: [String]? = nil
     /// When it was moved to Recently deleted.
     var deletedAt: Date? = nil
     var transcript: String { segments.map(\.text).joined(separator: " ") }
