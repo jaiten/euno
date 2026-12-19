@@ -1,6 +1,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handle, sanitize, makeLimiter, settings, secondsUntilPacificMidnight } from "../lib/proxy.js";
+import { handle as serve, sanitize, makeLimiter, makeState, modelsFor, quotaIn, settings, secondsUntilPacificMidnight } from "../lib/proxy.js";
+
+// Each test starts with a server that knows nothing about the models yet, unless it passes its own state.
+const handle = (request, env, deps) => serve(request, env, { state: makeState(), ...deps });
+const LITE = "gemini-flash-lite-latest", LITE2 = "gemini-3.1-flash-lite", FLASH = "gemini-flash-latest", FLASH2 = "gemini-3.6-flash";
+const perDay = [{ error: { code: 429, message: "You exceeded your current quota.", details: [{ violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }] }] } }];
+const perMinute = [{ error: { code: 429, message: "You exceeded your current quota.", details: [{ violations: [{ quotaId: "GenerateRequestsPerMinutePerProjectPerModel-FreeTier" }] }, { retryDelay: "23s" }] } }];
+/** A pretend Gemini: `reply(model)` gives [status, body]. Records the models asked. */
+function gemini(reply) {
+  const models = [];
+  const fetch = async (url, init) => {
+    const model = JSON.parse(init.body).model;
+    models.push(model);
+    const [status, body] = reply(model);
+    return new Response(JSON.stringify(body ?? { choices: [{ message: { content: "ok" } }] }), { status });
+  };
+  return { fetch, models };
+}
 
 const install = "6F9619FF-8B86-D011-B42D-00C04FC964FF";
 const env = { GEMINI_API_KEY: "server-key", AFTERWORD_APP_TOKEN: "app-token" };
@@ -89,7 +106,7 @@ test("upstream problems become messages about Afterword, not about the person's 
   }
   const busy = await handle(request(), env, { fetch: upstream(429, {}, { "retry-after": "120" }).fetch, limiter: memory() });
   assert.equal(busy.status, 429);
-  assert.equal(busy.headers.get("retry-after"), "30");
+  assert.equal(busy.headers.get("retry-after"), "30", "Never more than half a minute for a brief limit");
   const bad = await handle(request(), env, { fetch: upstream(400, [{ error: { message: "reasoning_effort unsupported" } }]).fetch, limiter: memory() });
   assert.equal(bad.status, 400);
   assert.match((await bad.json()).error.message, /reasoning_effort/);
@@ -127,9 +144,7 @@ test("retries once when the model stalls or has a brief server error", async () 
   const down = upstream(503, { error: { message: "overloaded" } });
   const failed = await handle(request(), env, { fetch: down.fetch, limiter: memory(), pause: async () => {} });
   assert.equal(failed.status, 503);
-  assert.equal(down.calls.length, 3);
-  assert.notEqual(down.calls[0].body.model, "gemini-flash-latest");
-  assert.equal(down.calls[1].body.model, "gemini-flash-latest", "After an overload the fallback model is tried");
+  assert.deepEqual(down.calls.map((c) => c.body.model), [LITE, LITE2, LITE, LITE2, FLASH, FLASH2], "Both quick models twice, then the slow ones");
 
   const rejected = upstream(401, { error: { message: "bad" } });
   await handle(request(), env, { fetch: rejected.fetch, limiter: memory(), pause: async () => {} });
@@ -157,38 +172,60 @@ test("sanitize lets one recording through with the text, and nothing else", () =
   assert.ok(sanitize({ messages: [{ role: "user", content: [{ type: "input_audio", input_audio: { data: "UklGRg==", format: "flac" } }] }] }, "m").error);
 });
 
-test("an overloaded model is retried on the fallback model, which answers", async () => {
-  const models = [];
-  const fetch = async (url, init) => {
-    const model = JSON.parse(init.body).model;
-    models.push(model);
-    const status = model === "gemini-flash-latest" ? 200 : 503;
-    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status });
-  };
-  const result = await handle(request(), env, { fetch, limiter: memory(), pause: async () => {} });
+test("the quick models take turns, and an overloaded one hands over to the other", async () => {
+  const state = makeState();
+  const fine = gemini(() => [200]);
+  for (let i = 0; i < 4; i++) await handle(request(), env, { fetch: fine.fetch, limiter: memory(), state });
+  assert.deepEqual(fine.models, [LITE, LITE2, LITE, LITE2]);
+
+  const half = gemini((model) => [model === LITE2 ? 200 : 503]);
+  const result = await handle(request(), env, { fetch: half.fetch, limiter: memory() });
   assert.equal(result.status, 200);
-  assert.deepEqual(models, ["gemini-flash-lite-latest", "gemini-flash-latest"]);
+  assert.deepEqual(half.models, [LITE, LITE2]);
+  assert.equal(result.headers.get("x-afterword-requests"), "2");
 });
 
-test("a per-minute limit on the main model moves to the fallback instead of failing", async () => {
-  const models = [];
-  const fetch = async (url, init) => {
-    const model = JSON.parse(init.body).model;
-    models.push(model);
-    const status = model === "gemini-flash-latest" ? 200 : 429;
-    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status, headers: { "retry-after": "20" } });
-  };
-  assert.equal((await handle(request(), env, { fetch, limiter: memory(), pause: async () => {} })).status, 200);
-  assert.deepEqual(models, ["gemini-flash-lite-latest", "gemini-flash-latest"]);
+test("a backup model running out for the day doesn't stop the quick ones", async () => {
+  // What really happened: Flash Lite busy for a moment, Flash out of its 20 a day.
+  const state = makeState();
+  const busy = gemini((model) => (model === FLASH || model === FLASH2 ? [429, perDay] : [429, perMinute]));
+  const result = await handle(request(), env, { fetch: busy.fetch, limiter: memory(), pause: async () => {}, state });
+  assert.equal(result.status, 429);
+  assert.ok(Number(result.headers.get("retry-after")) <= 30, "Back in seconds, not tomorrow");
+  assert.deepEqual(busy.models, [LITE, LITE2, FLASH, FLASH2], "A model that's out isn't asked again");
+  // Within that minute nothing more is sent.
+  const again = await handle(request(), env, { fetch: busy.fetch, limiter: memory(), pause: async () => {}, state });
+  assert.equal(again.status, 429);
+  assert.ok(Number(again.headers.get("retry-after")) <= 30);
+  assert.equal(busy.models.length, 4);
 });
 
-test("when both models are out of today's allowance, the app is told to wait until the reset", async () => {
-  const reply = [{ error: { code: 429, message: "You exceeded your current quota.", details: [{ violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }] }] } }];
-  const out = upstream(429, reply);
+test("one quick model out for the day leaves the work to the other", async () => {
+  const state = makeState();
+  const up = gemini((model) => (model === LITE ? [429, perDay] : [200]));
+  for (let i = 0; i < 3; i++) assert.equal((await handle(request(), env, { fetch: up.fetch, limiter: memory(), state })).status, 200);
+  assert.deepEqual(up.models, [LITE, LITE2, LITE2, LITE2]);
+});
+
+test("a retired model is skipped", async () => {
+  const up = gemini((model) => (model === LITE ? [404, { error: { message: "gone" } }] : [200]));
+  assert.equal((await handle(request(), env, { fetch: up.fetch, limiter: memory() })).status, 200);
+});
+
+test("only when every model is out of today's allowance is the app told to wait until the reset", async () => {
+  const out = gemini(() => [429, perDay]);
   const result = await handle(request(), env, { fetch: out.fetch, limiter: memory(), pause: async () => {} });
   assert.equal(result.status, 429);
   assert.ok(Number(result.headers.get("retry-after")) > 300, "Waits for the daily reset, not seconds");
-  assert.equal(out.calls.length, 2, "Tries the fallback model once, then stops");
+  assert.match((await result.json()).error.message, /today's free allowance/);
+  assert.equal(out.models.length, 4, "Asks each model once, then stops");
+});
+
+test("quota replies and model settings are read correctly", () => {
+  assert.equal(quotaIn(JSON.stringify(perDay), null).daily, true);
+  assert.deepEqual(quotaIn(JSON.stringify(perMinute), null), { daily: false, id: "GenerateRequestsPerMinutePerProjectPerModel-FreeTier", seconds: 23 });
+  assert.deepEqual(modelsFor({ AFTERWORD_MODEL: LITE }), { quick: [LITE, LITE2], backups: [FLASH, FLASH2] });
+  assert.deepEqual(modelsFor({ AFTERWORD_FALLBACK_MODEL: "" }).backups, []);
 });
 
 test("seconds until midnight Pacific", () => {

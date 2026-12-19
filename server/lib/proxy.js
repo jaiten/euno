@@ -5,10 +5,11 @@ import { timingSafeEqual } from "node:crypto";
 
 const DEFAULTS = {
   upstream: "https://generativelanguage.googleapis.com/v1beta/openai",
-  model: "gemini-flash-lite-latest",
-  // When the main model is overloaded (Gemini's 503s come in spells), the next attempt goes to this one:
-  // a different model with its own capacity and its own free-tier limits.
-  fallbackModel: "gemini-flash-latest",
+  // The quick models share the work in turn. Each has its own free allowance (15 requests a minute, 500 a day),
+  // so two of them do twice as much, and one being overloaded rarely means both are.
+  models: "gemini-flash-lite-latest,gemini-3.1-flash-lite",
+  // Only when the quick ones can't answer: slower, often stalls, and just 20 free requests a day each.
+  backups: "gemini-flash-latest,gemini-3.6-flash",
   // Generous while there's a single user working through a backlog; Gemini's own free-tier limits
   // (requests per minute and per day) are the real ceiling, and the app backs off when it says so.
   perInstallHourly: 1000,
@@ -24,10 +25,9 @@ const MAX_AUDIO_CHARS = 4_200_000;
 const AUDIO_FORMATS = new Set(["wav", "mp3"]);
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 // Every attempt must fit inside the function's 60-second limit.
-const ATTEMPT_TIMEOUT_MS = 27_000;
+const ATTEMPT_TIMEOUT_MS = 25_000;
 const DEADLINE_MS = 55_000;
-const ATTEMPTS = 3;
-const PAUSES_MS = [1_000, 2_500];
+const SECOND_ROUND_PAUSE_MS = 1_500;
 const MAX_MESSAGES = 4;
 const MAX_CHARS = 80_000;
 const MAX_TOKENS = 4_000;
@@ -143,6 +143,29 @@ export function makeLimiter(env, fetchImpl = fetch) {
 
 let defaultLimiter;
 
+/** What this server instance has learned about each model: when one that ran out can be used again. */
+export function makeState() {
+  return { turn: 0, outUntil: new Map(), today: new Map() };
+}
+const sharedState = makeState();
+
+const list = (value) => String(value ?? "").split(",").map((m) => m.trim()).filter(Boolean);
+
+/** The models to use: AFTERWORD_MODEL goes first if set, then the built-in ones. Backups can be turned off with "". */
+export function modelsFor(env) {
+  const quick = [...new Set([...list(env.AFTERWORD_MODEL), ...list(DEFAULTS.models)])];
+  const backups = list(env.AFTERWORD_FALLBACK_MODEL ?? DEFAULTS.backups).filter((m) => !quick.includes(m));
+  return { quick, backups };
+}
+
+/** Reads a 429: whether it's the daily allowance, and otherwise how many seconds to leave the model alone. */
+export function quotaIn(text, retryAfter) {
+  const ids = [...text.matchAll(/"quotaId"\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
+  const daily = ids.length ? ids.some((id) => /PerDay/i.test(id)) : /per day/i.test(text);
+  const delay = Number((text.match(/"retryDelay"\s*:\s*"([\d.]+)s"/) || [])[1]);
+  return { daily, id: ids[0] ?? "", seconds: Math.min(Math.max(1, Math.ceil(number(retryAfter, number(delay, 20)))), 60) };
+}
+
 /**
  * Handles one chat request. `deps` lets tests replace the network, the limiter and the clock.
  */
@@ -194,69 +217,83 @@ export async function handle(request, rawEnv, deps = {}) {
   if (text.length > limit) return error(413, "This note is too long for Afterword AI.");
   let input;
   try { input = JSON.parse(text); } catch { return error(400, "The request isn't valid JSON."); }
-  const { body, error: invalid } = sanitize(input, env.AFTERWORD_MODEL || DEFAULTS.model);
+  const { body, error: invalid } = sanitize(input, "");
   if (invalid) return error(400, invalid);
 
-  // Gemini sometimes stalls or is overloaded for a while. Retry with short pauses, and after an
-  // overload switch to the fallback model, which has its own capacity.
+  // Take turns between the quick models; if one is overloaded or out, go straight to the next. After both
+  // have failed, pause briefly and try them once more before falling back to the slow ones.
   const url = `${(env.UPSTREAM_BASE_URL || DEFAULTS.upstream).replace(/\/$/, "")}/chat/completions`;
   const pause = deps.pause ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-  const fallback = env.AFTERWORD_FALLBACK_MODEL ?? DEFAULTS.fallbackModel;
-  let upstream;
-  let model = body.model;
-  // Models that said their free daily allowance is used up, so the reply can say "until tomorrow".
-  const outForToday = new Set();
-  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+  const state = deps.state ?? sharedState;
+  const { quick, backups } = modelsFor(env);
+  const first = state.turn++ % quick.length;
+  const round = [...quick.slice(first), ...quick.slice(0, first)];
+  const plan = [...round, ...round, ...backups];
+  const isOut = (model) => (state.outUntil.get(model) ?? 0) > Date.now();
+  let upstream, model, attempts = 0;
+  for (const [index, candidate] of plan.entries()) {
+    if (isOut(candidate)) continue;
     const left = DEADLINE_MS - (Date.now() - started);
-    if (attempt > 1 && left < 8_000) break;
+    if (attempts > 0 && left < 8_000) break;
+    if (attempts > 0 && index === round.length) await pause(SECOND_ROUND_PAUSE_MS);
+    model = candidate;
+    attempts += 1;
     try {
       upstream = await fetchImpl(url, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
         body: JSON.stringify({ ...body, model }),
-        // The last try gets whatever time is left: the fallback model is slower on long replies.
-        signal: AbortSignal.timeout(Math.max(1_000, attempt === ATTEMPTS ? left - 1_000 : Math.min(ATTEMPT_TIMEOUT_MS, left - 1_000))),
+        signal: AbortSignal.timeout(Math.max(1_000, Math.min(ATTEMPT_TIMEOUT_MS, left - 1_000))),
       });
-      let quota = "";
-      if (upstream.status === 429) {
-        // Which quota was hit (an ID like "...PerDay..."), never any content: read from a copy of the reply.
-        const text = await upstream.clone().text().catch(() => "");
-        quota = (text.match(/"quotaId"\s*:\s*"([^"]+)"/) || [])[1] || "";
-        if (/PerDay/i.test(quota) || /per day/i.test(text)) outForToday.add(model);
-      }
-      if (upstream.status < 500 && !(upstream.status === 429 && attempt < ATTEMPTS && fallback && model !== fallback)) break;
-      log(upstream.status, started, `attempt ${attempt} ${model}${quota ? ` ${quota}` : ""}`);
-      // Overloaded (503) or out of this model's quota (429): the other model may well have room.
-      if (fallback && (upstream.status === 503 || upstream.status === 429)) model = fallback;
     } catch {
       upstream = undefined;
-      log(504, started, `attempt ${attempt} ${model} unreachable`);
+      log(504, started, `attempt ${attempts} ${model} unreachable`);
+      continue;
     }
-    if (attempt < ATTEMPTS) await pause(PAUSES_MS[attempt - 1]);
+    let note = "";
+    if (upstream.status === 429) {
+      // Which quota was hit (an ID like "...PerDay..."), never any content: read from a copy of the reply.
+      const quota = quotaIn(await upstream.clone().text().catch(() => ""), upstream.headers.get("retry-after"));
+      note = quota.id;
+      const seconds = quota.daily ? secondsUntilPacificMidnight(Date.now()) : quota.seconds;
+      state.outUntil.set(model, Date.now() + seconds * 1000);
+      if (quota.daily) state.today.set(model, Date.now() + seconds * 1000);
+    } else if (upstream.status === 404) {
+      // Google retired this model: leave it out for an hour and use the others.
+      state.outUntil.set(model, Date.now() + 3_600_000);
+    } else if (upstream.status < 500) {
+      break;
+    }
+    log(upstream.status, started, `attempt ${attempts} ${model}${note ? ` ${note}` : ""}`);
   }
-  if (!upstream) return error(504, "Afterword AI took too long to answer. Try again.");
+
+  // How many requests this used of the free allowance, so the app can show it.
+  const used = { "X-Afterword-Requests": String(attempts) };
+  const all = [...quick, ...backups];
+  if (!upstream?.ok && all.every((m) => (state.today.get(m) ?? 0) > Date.now())) {
+    // Every model is out until midnight Pacific time: tell the app to stop asking until then.
+    return error(429, "Afterword AI has used today's free allowance. It carries on by itself after it resets overnight.",
+                 { ...used, "Retry-After": String(secondsUntilPacificMidnight(Date.now())) });
+  }
+  if (attempts === 0 || upstream?.status === 429) {
+    // A per-minute limit: back as soon as the first quick model is.
+    const soonest = Math.min(...quick.map((m) => state.outUntil.get(m) ?? 0)) - Date.now();
+    const retry = Math.min(Math.max(1, Math.ceil(soonest / 1000)), 30);
+    return error(429, "Afterword AI is busy right now. Try again in a moment.", { ...used, "Retry-After": String(retry) });
+  }
+  if (!upstream) return error(504, "Afterword AI took too long to answer. Try again.", used);
 
   const reply = await upstream.text();
-  log(upstream.status, started);
-  if (upstream.ok) return new Response(reply, { status: 200, headers: { "Content-Type": "application/json" } });
+  log(upstream.status, started, model);
+  if (upstream.ok) return new Response(reply, { status: 200, headers: { ...used, "Content-Type": "application/json" } });
   if (upstream.status === 400) {
     // Pass the model's own message on, so the app can retry without optional settings.
     let message = "The AI couldn't handle this request.";
     try { message = JSON.parse(reply)?.error?.message || JSON.parse(reply)?.[0]?.error?.message || message; } catch {}
-    return error(400, String(message).slice(0, 300));
-  }
-  if (upstream.status === 429 && outForToday.has(model)) {
-    // Gemini's free daily allowance resets at midnight Pacific time: tell the app to stop asking until then.
-    const wait = secondsUntilPacificMidnight(Date.now());
-    return error(429, "Afterword AI has used today's free allowance. It carries on by itself after it resets overnight.",
-                 { "Retry-After": String(wait) });
-  }
-  if (upstream.status === 429) {
-    const retry = Math.min(number(upstream.headers.get("retry-after"), 10), 30);
-    return error(429, "Afterword AI is busy right now. Try again in a moment.", { "Retry-After": String(retry) });
+    return error(400, String(message).slice(0, 300), used);
   }
   // Key or model problems are ours to fix, not the person's.
-  return error(upstream.status >= 500 ? 503 : 502, "Afterword AI is having trouble right now. Try again later.");
+  return error(upstream.status >= 500 ? 503 : 502, "Afterword AI is having trouble right now. Try again later.", used);
 }
 
 /// Seconds from `now` until the next midnight in Los Angeles, plus a few minutes' margin.

@@ -50,7 +50,8 @@ hold across all server instances instead of per instance.
 | --- | --- | --- |
 | `GEMINI_API_KEY` | required | Your Gemini key (or `UPSTREAM_API_KEY` for another OpenAI-compatible provider) |
 | `AFTERWORD_APP_TOKEN` | none | Requests must carry it; keeps casual callers out |
-| `AFTERWORD_MODEL` | `gemini-flash-lite-latest` | The model every request uses. Flash-Lite answers in a few seconds; `gemini-flash-latest` often stalls on the free tier |
+| `AFTERWORD_MODEL` | none | Tried first, ahead of the built-in quick models (`gemini-flash-lite-latest` and `gemini-3.1-flash-lite`), which take turns because each has its own free allowance |
+| `AFTERWORD_FALLBACK_MODEL` | `gemini-flash-latest,gemini-3.6-flash` | Slow backups, used only when the quick ones cannot answer. Empty turns them off |
 | `UPSTREAM_BASE_URL` | Gemini's OpenAI endpoint | Point at Groq, OpenRouter, etc. instead |
 | `AFTERWORD_PER_INSTALL_HOURLY` / `_DAILY` | 40 / 300 | Requests per app install |
 | `AFTERWORD_PER_IP_HOURLY` | 120 | Requests per network address |
