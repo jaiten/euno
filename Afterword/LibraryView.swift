@@ -155,9 +155,11 @@ struct LibraryView: View {
                 // against running twice.
                 await Task {
                     library.purge(); await library.refreshWeekOverview(); await library.deepenIfNeeded(); await library.nameNotesIfNeeded()
-                    await library.addDetailsIfNeeded(); await library.compactAudioIfNeeded(); await library.fillWeekSummaries()
+                    await library.addDetailsIfNeeded(); await library.fillWeekSummaries()
                 }.value
             }
+            // On its own, not behind the AI's backlog: tidying up and shrinking recordings needs no AI.
+            .task(id: "\(library.shrinkable)|\(library.reflecting.count)") { await Task { await library.compactAudioIfNeeded() }.value }
             .sheet(isPresented: $checkingIn) { CheckInView() }
             .sheet(item: $editingCheckIn) { CheckInView(editing: $0) }
             .onChange(of: reminder.recordRequested, initial: true) { _, requested in

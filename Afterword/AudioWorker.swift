@@ -8,7 +8,7 @@ struct ImportedAudio {
     var transcript: [TranscriptSegment]? = nil
 }
 struct PreparedAudio {
-    let chunks: [URL]; let rmsDB: Double; let pauseFraction: Double
+    let rmsDB: Double; let pauseFraction: Double
     var pitch: (median: Double, rangeSemitones: Double)? = nil
 }
 
@@ -98,40 +98,51 @@ actor AudioWorker {
     static let compactRate = 24_000.0
     static let compactBitRate = 40_000
 
-    func prepare(_ url: URL, temporary: URL) throws -> PreparedAudio {
+    /// Measures loudness, pauses and pitch in one pass. Writes nothing to disk.
+    func prepare(_ url: URL) throws -> PreparedAudio {
         let file = try AVAudioFile(forReading: url)
         let format = file.processingFormat
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else { throw CocoaError(.fileReadCorruptFile) }
-        try FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-        var chunks: [URL] = []
         var pitch = PitchTracker(sampleRate: format.sampleRate)
         var squares = 0.0, samples = 0.0, quietFrames = 0.0, totalFrames = 0.0
-        let chunkLength = AVAudioFramePosition(format.sampleRate * 45)
         while file.framePosition < file.length {
-            let end = min(file.length, file.framePosition + chunkLength)
-            let target = temporary.appendingPathComponent("\(chunks.count).caf")
-            // Scope closes the output before speech recognition consumes it.
-            do {
-                let output = try AVAudioFile(forWriting: target, settings: format.settings)
-                while file.framePosition < end {
-                    try file.read(into: buffer, frameCount: AVAudioFrameCount(min(8192, end - file.framePosition)))
-                    guard buffer.frameLength > 0, let channels = buffer.floatChannelData else { throw CocoaError(.fileReadCorruptFile) }
-                    try output.write(from: buffer)
-                    pitch.add(buffer)
-                    var energy = 0.0
-                    for c in 0..<Int(format.channelCount) {
-                        for i in 0..<Int(buffer.frameLength) { let v = Double(channels[c][i]); energy += v * v }
-                    }
-                    let count = Double(buffer.frameLength) * Double(format.channelCount)
-                    squares += energy; samples += count
-                    totalFrames += Double(buffer.frameLength)
-                    if sqrt(energy / count) < 0.01 { quietFrames += Double(buffer.frameLength) }
-                }
+            try file.read(into: buffer, frameCount: AVAudioFrameCount(min(8192, file.length - file.framePosition)))
+            guard buffer.frameLength > 0, let channels = buffer.floatChannelData else { throw CocoaError(.fileReadCorruptFile) }
+            pitch.add(buffer)
+            var energy = 0.0
+            for c in 0..<Int(format.channelCount) {
+                for i in 0..<Int(buffer.frameLength) { let v = Double(channels[c][i]); energy += v * v }
             }
-            chunks.append(target)
+            let count = Double(buffer.frameLength) * Double(format.channelCount)
+            squares += energy; samples += count
+            totalFrames += Double(buffer.frameLength)
+            if sqrt(energy / count) < 0.01 { quietFrames += Double(buffer.frameLength) }
         }
-        return PreparedAudio(chunks: chunks, rmsDB: 20 * log10(max(sqrt(squares / max(samples, 1)), 0.000001)),
+        return PreparedAudio(rmsDB: 20 * log10(max(sqrt(squares / max(samples, 1)), 0.000001)),
                              pauseFraction: quietFrames / max(totalFrames, 1), pitch: pitch.summary)
+    }
+
+    static let chunkSeconds = 45.0
+    nonisolated static func chunkCount(_ url: URL) throws -> Int {
+        let file = try AVAudioFile(forReading: url)
+        return Int((Double(file.length) / (file.processingFormat.sampleRate * chunkSeconds)).rounded(.up))
+    }
+
+    /// Writes one 45-second piece for the older recognizer. Pieces are uncompressed (about 690 MB an hour),
+    /// so only one exists at a time and the caller deletes it straight after.
+    nonisolated static func writeChunk(_ index: Int, of url: URL, to target: URL) throws {
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8192) else { throw CocoaError(.fileReadCorruptFile) }
+        let length = AVAudioFramePosition(format.sampleRate * chunkSeconds)
+        file.framePosition = min(file.length, AVAudioFramePosition(index) * length)
+        let end = min(file.length, file.framePosition + length)
+        let output = try AVAudioFile(forWriting: target, settings: format.settings)
+        while file.framePosition < end {
+            try file.read(into: buffer, frameCount: AVAudioFrameCount(min(8192, end - file.framePosition)))
+            guard buffer.frameLength > 0 else { throw CocoaError(.fileReadCorruptFile) }
+            try output.write(from: buffer)
+        }
     }
 }
 

@@ -40,4 +40,60 @@ final class AudioCompactionTests: XCTestCase {
         let pitch = try XCTUnwrap(PitchTracker.measure(output))
         XCTAssertEqual(pitch.median, 180, accuracy: 30)
     }
+
+    private func folder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("storage-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+
+    func testLeftoverPiecesGoButUnsavedRecordingsAndNotesStay() throws {
+        let temporary = try folder(), audio = try folder(), fm = FileManager.default
+        let pieces = temporary.appendingPathComponent(UUID().uuidString), recording = temporary.appendingPathComponent(UUID().uuidString)
+        for d in [pieces, recording] { try fm.createDirectory(at: d, withIntermediateDirectories: true) }
+        let data = Data(count: 50_000)
+        try data.write(to: pieces.appendingPathComponent("0.caf"))
+        let unsaved = recording.appendingPathComponent("Recording.m4a"); try data.write(to: unsaved)
+        let note = audio.appendingPathComponent("abc.m4a"); try data.write(to: note)
+        let half = audio.appendingPathComponent("abc.compact.m4a"); try data.write(to: half)
+
+        XCTAssertEqual(StorageUse.removeLeftovers(temporary: temporary, audio: audio), 0, "may still be in use")
+        XCTAssertGreaterThanOrEqual(StorageUse.removeLeftovers(temporary: temporary, audio: audio, olderThan: 0), 100_000)
+
+        XCTAssertFalse(fm.fileExists(atPath: pieces.path))
+        XCTAssertFalse(fm.fileExists(atPath: half.path))
+        XCTAssertTrue(fm.fileExists(atPath: unsaved.path))
+        XCTAssertTrue(fm.fileExists(atPath: note.path))
+    }
+
+    func testPiecesCoverTheWholeRecording() throws {
+        let folder = try folder(), source = folder.appendingPathComponent("a.wav"), piece = folder.appendingPathComponent("p.caf")
+        try makeRecording(at: source)
+        XCTAssertEqual(try AudioWorker.chunkCount(source), 1)
+        try AudioWorker.writeChunk(0, of: source, to: piece)
+        XCTAssertEqual(try AVAudioFile(forReading: piece).length, try AVAudioFile(forReading: source).length)
+    }
+
+    /// A note with no AI reading, or nothing said at all, still gets smaller, and the index follows the file.
+    @MainActor func testNotesShrinkWithoutWaitingForTheAI() async throws {
+        let root = try folder()
+        let store = LibraryStore(root: root, inboxes: [], autoProcess: false)
+        let source = store.audioDirectory.appendingPathComponent("abc.wav")
+        try makeRecording(at: source)
+        var note = VoiceNote(title: "Quiet", filename: "abc.wav", digest: "abc", recordedAt: Date(), duration: 6)
+        note.originalName = "Quiet"; note.status = .ready
+        store.notes = [note]
+        let before = await store.storageUse().recordings
+
+        await store.compactAudioIfNeeded()
+
+        XCTAssertEqual(store.notes[0].filename, "abc.m4a")
+        XCTAssertEqual(store.shrinkable, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+        let after = await store.storageUse().recordings
+        XCTAssertLessThan(after, before / 5)
+        let reopened = LibraryStore(root: root, inboxes: [], autoProcess: false)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: reopened.audioURL(reopened.notes[0]).path))
+    }
 }

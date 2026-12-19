@@ -21,8 +21,8 @@ final class SpeechService {
     }
 
     /// Transcribes a recording: the newer transcriber on the whole file when it's available, otherwise
-    /// (or if it fails) the older recognizer on 45-second chunks. `status` reports progress to show.
-    func transcribe(file: URL, chunks: [URL], status: (String) -> Void) async throws -> [TranscriptSegment] {
+    /// (or if it fails) the older recognizer on 45-second chunks, written and deleted one at a time. `status` reports progress to show.
+    func transcribe(file: URL, status: (String) -> Void) async throws -> [TranscriptSegment] {
         #if compiler(>=6.2)
         if #available(iOS 26, *), Self.modernAvailable {
             do {
@@ -37,10 +37,14 @@ final class SpeechService {
         #endif
         if !authorized { try await authorize(); authorized = true }
         var segments: [TranscriptSegment] = []
-        for (index, chunk) in chunks.enumerated() {
+        let count = try AudioWorker.chunkCount(file)
+        for index in 0..<count {
             try Task.checkCancellation()
-            status("part \(index + 1)/\(chunks.count)")
-            segments += try await recognize(chunk, offset: Double(index) * 45)
+            status("part \(index + 1)/\(count)")
+            let chunk = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).caf")
+            defer { try? FileManager.default.removeItem(at: chunk) }
+            try await Task.detached(priority: .utility) { try AudioWorker.writeChunk(index, of: file, to: chunk) }.value
+            segments += try await recognize(chunk, offset: Double(index) * AudioWorker.chunkSeconds)
         }
         return segments
     }

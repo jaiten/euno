@@ -367,44 +367,64 @@ final class LibraryStore: ObservableObject {
     }
 
     @Published private(set) var compacting = false
-    /// Once a note is fully analysed, its audio is re-encoded at voice quality so 800 imports don't take
-    /// gigabytes. Runs on notes analysed before this existed too. Stops whenever the queue has work.
+    /// Once a note has been transcribed and measured, its audio is re-encoded at voice quality so 800 imports
+    /// don't take gigabytes. It doesn't wait for the AI: that can be days behind on the free allowance.
     func compactAudioIfNeeded() async {
-        guard !compacting, !processing else { return }
+        await untilLoaded()
+        guard !compacting, canSave else { return }
         compacting = true
         defer { compacting = false }
         await recoverOriginalNames()
-        let eligible = notes.filter {
-            $0.originalName != nil && $0.status == .ready && $0.compacted != true && ($0.features?.analysisVersion ?? 0) >= VoiceAnalysis.version
-        }.map(\.id)
-        for id in eligible {
-            guard !processing, !Task.isCancelled, let note = notes.first(where: { $0.id == id }) else { break }
-            let source = audioURL(note)
-            let temporary = audioDirectory.appendingPathComponent("\(note.digest).compact.m4a")
-            let target = audioDirectory.appendingPathComponent("\(note.digest).m4a")
-            let done: Bool = await Task.detached(priority: .background) {
-                let fm = FileManager.default
-                guard (try? AudioWorker.compact(source, to: temporary)) != nil else { try? fm.removeItem(at: temporary); return false }
-                let before = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-                let after = (try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? .max
-                // Already small (or the encode failed quietly): keep the original.
-                guard after > 0, after < before else { try? fm.removeItem(at: temporary); return true }
-                do {
-                    if fm.fileExists(atPath: target.path) {
-                        _ = try fm.replaceItemAt(target, withItemAt: temporary)
-                    } else {
-                        try fm.moveItem(at: temporary, to: target)
-                    }
-                    if source.standardizedFileURL != target.standardizedFileURL { try? fm.removeItem(at: source) }
-                    return true
-                } catch { try? fm.removeItem(at: temporary); return false }
+        // Notes that become ready while this runs are picked up too; each is tried once.
+        var tried = Set<UUID>()
+        while let id = notes.first(where: { $0.canShrink && !reflecting.contains($0.id) && !tried.contains($0.id) })?.id {
+            tried.insert(id)
+            guard !Task.isCancelled, !(inBackground && paused) else { break }
+            // Notes measured by an older version are measured again first, from the original.
+            await measurePitchIfNeeded(id)
+            // While the AI is reading a note it may be listening to the file, so leave it for the next pass.
+            guard let note = notes.first(where: { $0.id == id }), note.canShrink, !reflecting.contains(id) else { continue }
+            await shrink(note)
+        }
+    }
+
+    private func shrink(_ note: VoiceNote) async {
+        let source = audioURL(note)
+        let temporary = audioDirectory.appendingPathComponent("\(note.digest).compact.m4a")
+        let target = audioDirectory.appendingPathComponent("\(note.digest).m4a")
+        let done: Bool = await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            guard (try? AudioWorker.compact(source, to: temporary)) != nil else { try? fm.removeItem(at: temporary); return false }
+            let before = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            let after = (try? temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? .max
+            // Already small (or the encode failed quietly): keep the original.
+            guard after > 0, after < before else { try? fm.removeItem(at: temporary); return true }
+            do {
+                if fm.fileExists(atPath: target.path) {
+                    _ = try fm.replaceItemAt(target, withItemAt: temporary)
+                } else {
+                    try fm.moveItem(at: temporary, to: target)
+                }
+                return true
+            } catch { try? fm.removeItem(at: temporary); return false }
+        }.value
+        guard done else { return }
+        let replaced = source.standardizedFileURL != target.standardizedFileURL && FileManager.default.fileExists(atPath: target.path)
+        if let index = notes.firstIndex(where: { $0.id == note.id }) {
+            if replaced { notes[index].filename = target.lastPathComponent }
+            notes[index].compacted = true
+            save()
+        } else if let index = trash.firstIndex(where: { $0.id == note.id }) {
+            if replaced { trash[index].filename = target.lastPathComponent }
+            trash[index].compacted = true
+            saveTrash()
+        } else { return }
+        // The index names the small copy now; only then is the original let go.
+        if replaced {
+            await Task.detached(priority: .utility) {
+                Self.flushSaves()
+                try? FileManager.default.removeItem(at: source)
             }.value
-            guard let index = notes.firstIndex(where: { $0.id == id }) else { continue }
-            if done {
-                if FileManager.default.fileExists(atPath: target.path) { notes[index].filename = target.lastPathComponent }
-                notes[index].compacted = true
-                save()
-            }
         }
     }
 
@@ -666,6 +686,13 @@ final class LibraryStore: ObservableObject {
         return directories
     }
 
+    func storageUse() async -> StorageUse {
+        let root = self.root, audio = audioDirectory, inboxes = inboxDirectories(), deleted = Set(trash.map(\.filename))
+        return await Task.detached(priority: .userInitiated) {
+            StorageUse.measure(root: root, audio: audio, inboxes: inboxes, temporary: FileManager.default.temporaryDirectory, trashFiles: deleted)
+        }.value
+    }
+
     /// Recordings waiting in an inbox: loose files, or files inside a per-recording staging folder.
     /// Hidden entries are copies still being written; ones abandoned for a day are removed.
     nonisolated static func pendingFiles(in inbox: URL) -> [URL] {
@@ -797,24 +824,22 @@ final class LibraryStore: ObservableObject {
             let url = audioURL(note)
             edit(id) { $0.status = .processing; $0.error = nil }
             guard save() else { edit(id) { $0.status = .queued }; break }
-            let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             do {
-                let prepared = try await AudioWorker.shared.prepare(url, temporary: temporary)
+                let prepared = try await AudioWorker.shared.prepare(url)
                 if !hasTranscript {
                     let title = note.title
-                    let segments = try await speech.transcribe(file: url, chunks: prepared.chunks) { [weak self] step in
+                    let segments = try await speech.transcribe(file: url) { [weak self] step in
                         self?.progress = "\(title) · \(step)"
                     }
                     edit(id) { $0.segments = segments }
                 } else {
                     progress = "Analysing \(note.title)"
                 }
-                guard let current = notes.first(where: { $0.id == id }) else { try? FileManager.default.removeItem(at: temporary); continue }
+                guard let current = notes.first(where: { $0.id == id }) else { continue }
                 let text = current.transcript
                 // Nothing said (a pocket tap, a second of silence): not a failure, just a quiet note.
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     edit(id) { $0.status = .ready }
-                    try? FileManager.default.removeItem(at: temporary)
                     guard save() else { paused = true; break }
                     continue
                 }
@@ -843,7 +868,6 @@ final class LibraryStore: ObservableObject {
                     else { note.status = .failed; note.error = error.localizedDescription }
                 }
             }
-            try? FileManager.default.removeItem(at: temporary)
             guard save() else { paused = true; break }
         }
         await group.waitForAll()
@@ -863,6 +887,8 @@ final class LibraryStore: ObservableObject {
         paused = false
         await processQueue()
         while processing && !paused { try? await Task.sleep(for: .seconds(1)) }
+        guard !paused else { return }
+        await compactAudioIfNeeded()
         guard !paused else { return }
         await deepenReflections(quietly: true)
         guard !paused else { return }

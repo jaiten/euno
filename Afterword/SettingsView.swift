@@ -86,7 +86,8 @@ struct SettingsView: View {
                             if !library.trash.isEmpty { Text("\(library.trash.count)").foregroundStyle(.secondary) }
                         }
                     }
-                } footer: { Text("Deleted notes stay here for 30 days.").foregroundStyle(.secondary) }
+                    NavigationLink { StorageView() } label: { Label("Storage", systemImage: "internaldrive") }
+                } footer: { Text("Recently deleted keeps notes for 30 days.").foregroundStyle(.secondary) }
             }
             .listStyle(.insetGrouped)
             .edgeFades()
