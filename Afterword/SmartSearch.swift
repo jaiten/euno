@@ -129,15 +129,14 @@ enum SmartSearch {
         return parts.joined(separator: " ").lowercased()
     }
 
-    /// Every note's feelings added up, each note counting once; the five biggest.
+    /// Every note's feelings added up, each note counting once; the five biggest, as shares of everything felt.
     static func combinedMix(_ notes: [VoiceNote]) -> [FeelingShare] {
         var totals: [String: Double] = [:]
         for note in notes { for part in note.insight?.mix ?? [] { totals[part.feeling, default: 0] += part.share } }
         let sum = totals.values.reduce(0, +)
         guard sum > 0 else { return [] }
         let top = totals.sorted { $0.value > $1.value }.prefix(5)
-        let topSum = top.reduce(0) { $0 + $1.value }
-        return top.map { FeelingShare(feeling: $0.key, share: $0.value / topSum) }
+        return top.map { FeelingShare(feeling: $0.key, share: $0.value / sum) }
     }
 
     static let recapSystem = """

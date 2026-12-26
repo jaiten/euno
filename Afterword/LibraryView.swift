@@ -220,7 +220,7 @@ struct LibraryView: View {
                 Picker("Feeling", selection: $moodFilter) {
                     Label("All notes", systemImage: "tray.full").tag(FeelingArea?.none)
                     ForEach([FeelingArea.highPleasant, .lowPleasant, .lowUnpleasant, .highUnpleasant]) { area in
-                        Label { Text(area.plainName) } icon: { Image(systemName: "circle.fill").foregroundStyle(area.color) }
+                        Label { Text(area.plainName) } icon: { Image(uiImage: area.menuDot) }
                             .tag(FeelingArea?.some(area))
                     }
                 }
@@ -277,10 +277,10 @@ struct LibraryView: View {
                 if !result.mix.isEmpty {
                     FeelingStrip(mix: result.mix).frame(height: 8)
                     FeelingWords(mix: result.mix, separator: "  ·  ", showPercent: true)
-                        .font(.system(size: 17, design: .serif)).italic()
+                        .font(.system(.headline, design: .serif, weight: .regular)).italic()
                 }
                 if let recap {
-                    Text(recap).font(.system(size: 18, design: .serif))
+                    Text(recap).font(.system(.headline, design: .serif, weight: .regular))
                         .fixedSize(horizontal: false, vertical: true)
                 } else if recapping {
                     HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Looking back…").foregroundStyle(.secondary) }
@@ -336,10 +336,11 @@ struct LibraryView: View {
 
     private var headerLine: String {
         let calendar = Calendar.current
-        let thisWeek = library.notes.filter { $0.recordedAt >= Date().addingTimeInterval(-7 * 86_400) }.count
+        let week = Calendar.weeks.dateInterval(of: .weekOfYear, for: Date())
+        let thisWeek = library.notes.filter { week?.contains($0.recordedAt) == true }.count
         if library.notes.isEmpty { return "Say what's on your mind. Afterword listens." }
         if library.notes.contains(where: { calendar.isDateInToday($0.recordedAt) }) { return "\(thisWeek) \(thisWeek == 1 ? "note" : "notes") this week. Nice to hear from you." }
-        return thisWeek == 0 ? "It's been a little while. How are things?" : "\(thisWeek) \(thisWeek == 1 ? "note" : "notes") this week. What's on your mind today?"
+        return thisWeek == 0 ? "Nothing yet this week. How are things?" : "\(thisWeek) \(thisWeek == 1 ? "note" : "notes") this week. What's on your mind today?"
     }
 
     private var emptyState: some View {

@@ -333,7 +333,9 @@ final class LibraryStore: ObservableObject {
     func editMemory(_ id: UUID, text: String) {
         guard let i = memories.firstIndex(where: { $0.id == id }) else { return }
         let text = MemoryBook.clean(text)
-        if text.isEmpty { memories.remove(at: i) } else { memories[i].text = text; memories[i].addedByYou = true }
+        // Clearing the text isn't a way to delete one; Forget is.
+        guard !text.isEmpty, text != memories[i].text else { return }
+        memories[i].text = text; memories[i].addedByYou = true
         saveMemories()
     }
     func forgetMemory(_ id: UUID) { memories.removeAll { $0.id == id }; saveMemories() }

@@ -138,6 +138,7 @@ struct RecorderView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var recorder = VoiceRecorder()
     @State private var confirmDiscard = false
+    @State private var confirmCancel = false
     /// A question being answered, shown while recording (from the week overview).
     var prompt: String? = nil
     /// The note this recording answers, for a follow-up to its reflection.
@@ -178,7 +179,10 @@ struct RecorderView: View {
             .navigationTitle(active ? "" : "New recording").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { recorder.state == .idle ? dismiss() : (confirmDiscard = true) }
+                    Button("Cancel") { recorder.state == .idle ? dismiss() : (confirmCancel = true) }
+                        .confirmationDialog("Discard this recording?", isPresented: $confirmCancel, titleVisibility: .visible) {
+                            Button("Discard", role: .destructive) { recorder.discard(); dismiss() }
+                        }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if active {
@@ -186,9 +190,6 @@ struct RecorderView: View {
                             .foregroundStyle(Theme.onFill).tint(Theme.accentFill).buttonStyle(.borderedProminent)
                     }
                 }
-            }
-            .confirmationDialog("Discard this recording?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-                Button("Discard", role: .destructive) { recorder.discard(); dismiss() }
             }
             .interactiveDismissDisabled(recorder.state != .idle)
             // Opening the recorder (the Record button or the voice check-in reminder) starts recording
@@ -232,6 +233,9 @@ struct RecorderView: View {
                     .font(.title3).frame(width: 52, height: 52)
                     .foregroundStyle(Theme.ink2)
                     .background(Theme.well, in: Circle())
+            }
+            .confirmationDialog("Discard this recording?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("Discard", role: .destructive) { recorder.discard(); dismiss() }
             }
             .buttonStyle(.plain)
             .opacity(active ? 1 : 0).disabled(!active)

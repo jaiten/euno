@@ -83,7 +83,7 @@ struct VoiceNote: Codable, Identifiable {
     /// which the AI may replace with a real heading. Titles the person typed are never replaced.
     var hasDefaultTitle: Bool {
         let t = title.trimmingCharacters(in: .whitespaces)
-        return t.isEmpty || t.hasPrefix("Recording ") || t.hasPrefix("New Recording")
+        return t.isEmpty || t.range(of: #"^(New Recording( \d+)?|Recording .*\d.*)$"#, options: .regularExpression) != nil
     }
 
     /// A second or so: too short to hold anything worth transcribing.

@@ -123,6 +123,10 @@ final class WeekOverviewFitTests: XCTestCase {
         XCTAssertTrue(note.hasDefaultTitle)
         note.title = "Evening walk"
         XCTAssertFalse(note.hasDefaultTitle)
+        note.title = "New Recording 12"
+        XCTAssertTrue(note.hasDefaultTitle)
+        note.title = "Recording ideas for the band"
+        XCTAssertFalse(note.hasDefaultTitle, "a title someone typed is theirs")
         XCTAssertEqual(Companion.cleanTitle("  \"nerves before the call.\" "), "Nerves before the call")
     }
 }

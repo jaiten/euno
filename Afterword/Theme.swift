@@ -59,14 +59,14 @@ enum Theme {
         static let taupeText = dynamic(light: 0x6E5C4F, dark: 0xC7B2A1)
     }
 
-    /// The type scale. New York for headings and the AI's words; SF for the interface.
+    /// The type scale, which grows with the text size set in iOS. New York for headings and the AI's words; SF for the interface.
     enum Fonts {
-        static let display = Font.system(size: 34, weight: .bold, design: .serif)
-        static let title = Font.system(size: 28, weight: .bold, design: .serif)
-        static let reflection = Font.system(size: 22, weight: .regular, design: .serif)
-        static let question = Font.system(size: 21, weight: .regular, design: .serif).italic()
-        static let rowTitle = Font.system(size: 17, weight: .semibold, design: .serif)
-        static let eyebrow = Font.system(size: 13, weight: .semibold)
+        static let display = Font.system(.largeTitle, design: .serif, weight: .bold)
+        static let title = Font.system(.title, design: .serif, weight: .bold)
+        static let reflection = Font.system(.title2, design: .serif)
+        static let question = Font.system(.title3, design: .serif).italic()
+        static let rowTitle = Font.system(.headline, design: .serif, weight: .semibold)
+        static let eyebrow = Font.system(.footnote, weight: .semibold)
     }
 
     /// The spacing scale, in points.

@@ -68,6 +68,7 @@ struct NoteDetailView: View {
     /// The search match that opened this note, shown at the top with a way to play from that moment.
     var match: NoteSearch.Hit? = nil
     @EnvironmentObject private var library: LibraryStore
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @StateObject private var player = AudioPlayer()
     @State private var draft: VoiceNote?
@@ -127,7 +128,7 @@ struct NoteDetailView: View {
                                 .accessibilityLabel("Share recording")
                         }
                     }
-                    ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { editing = false } }
+                    ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { editing = false; keepEdits() } }
                 }
                 .onAppear {
                     // Coming back from the transcript keeps anything you were in the middle of typing.
@@ -151,7 +152,18 @@ struct NoteDetailView: View {
                 ContentUnavailableView("Note unavailable", systemImage: "waveform")
             }
         }
-        .onDisappear { player.stop() }
+        .onDisappear { player.stop(); keepEdits() }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { keepEdits() } }
+    }
+
+    /// Going back, leaving the app or closing the keyboard keeps whatever you typed.
+    private func keepEdits() {
+        guard let note = library.notes.first(where: { $0.id == id }), hasChanges(note) else { return }
+        save(note)
+    }
+
+    private func openSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
     }
 
     // MARK: Sections
@@ -163,7 +175,7 @@ struct NoteDetailView: View {
             Section {
                 if let prompt = note.prompt, !prompt.isEmpty {
                     Text(prompt.prefix(1).uppercased() + prompt.dropFirst())
-                        .font(.system(size: 19, design: .serif)).italic()
+                        .font(.system(.title3, design: .serif, weight: .regular)).italic()
                         .padding(.vertical, 4)
                 }
                 if let parent {
@@ -199,7 +211,7 @@ struct NoteDetailView: View {
                             } else if let answer = reply.insight, answer.isDeep {
                                 Label {
                                     Text(answer.observation.isEmpty ? answer.summary : answer.observation)
-                                        .font(.system(size: 16, design: .serif)).foregroundStyle(.secondary).lineLimit(4)
+                                        .font(.system(.callout, design: .serif, weight: .regular)).foregroundStyle(.secondary).lineLimit(4)
                                 } icon: { Image(systemName: "sparkles").foregroundStyle(Theme.ember) }
                             }
                         }
@@ -230,11 +242,11 @@ struct NoteDetailView: View {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             if !feelings.isEmpty, let mix = note.insight?.mix {
                                 FeelingWords(mix: mix, separator: ",  ", showPercent: note.insight?.feelingMix != nil)
-                                    .font(.system(size: 19, design: .serif)).italic()
+                                    .font(.system(.title3, design: .serif, weight: .regular)).italic()
                             } else if mood != .unassigned {
-                                Text(mood.label.lowercased()).font(.system(size: 19, design: .serif)).italic().foregroundStyle(mood.textColor)
+                                Text(mood.label.lowercased()).font(.system(.title3, design: .serif, weight: .regular)).italic().foregroundStyle(mood.textColor)
                             } else if !note.isQuiet {
-                                Text("How did this feel?").font(.system(size: 19, design: .serif)).italic().foregroundStyle(.secondary)
+                                Text("How did this feel?").font(.system(.title3, design: .serif, weight: .regular)).italic().foregroundStyle(.secondary)
                             }
                             if !note.isQuiet || !feelings.isEmpty {
                                 Image(systemName: "pencil").font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent)
@@ -329,11 +341,17 @@ struct NoteDetailView: View {
         Section {
             VStack(alignment: .leading, spacing: 8) {
                 WarningLine(text: "Couldn't make out this one")
-                Text(note.error.map { $0 + " " } ?? "").font(.footnote).foregroundStyle(.secondary)
-                + Text("Try again, or type what you said.").font(.footnote).foregroundStyle(.secondary)
+                if SpeechService.isDenied {
+                    Text("Speech recognition is off for Afterword. Turn it on in Settings, or type what you said.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Text(note.error.map { $0 + " " } ?? "").font(.footnote).foregroundStyle(.secondary)
+                    + Text("Try again, or type what you said.").font(.footnote).foregroundStyle(.secondary)
+                }
             }
             .padding(.vertical, 4)
-            NoteActions(onRetry: { library.retry(id); Task { await library.processQueue() } },
+            NoteActions(onSettings: SpeechService.isDenied ? { openSettings() } : nil,
+                        onRetry: SpeechService.isDenied ? nil : { library.retry(id); Task { await library.processQueue() } },
                         onType: { typing = true }, onDelete: { deleting = true })
         }
     }
@@ -343,7 +361,7 @@ struct NoteDetailView: View {
         Section {
             VStack(alignment: .leading, spacing: 6) {
                 Text(note.isTooShortToHear ? "Too short to hear anything" : "No words in this one")
-                    .font(.system(size: 19, design: .serif))
+                    .font(.system(.title3, design: .serif, weight: .regular))
                 Text(note.isTooShortToHear ? "Probably a stray tap. You can delete it, or keep it if it matters."
                                            : "Afterword didn't hear anyone talking. If there was, type what was said.")
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -360,7 +378,7 @@ struct NoteDetailView: View {
                 HStack(spacing: 10) { ProgressView(); Text("Reflecting…").foregroundStyle(.secondary) }
             } else if let insight = note.insight {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(insight.summary).font(.system(size: 20, design: .serif))
+                    Text(insight.summary).font(.system(.title3, design: .serif, weight: .regular))
                         .fixedSize(horizontal: false, vertical: true)
                     // The whole account, in order, with the specifics.
                     if let story = insight.story, insight.threads?.isEmpty ?? true || showRetelling {
@@ -515,7 +533,7 @@ struct NoteDetailView: View {
                             } label: {
                                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                                     Text("\u{201C}\(quote)\u{201D}")
-                                        .font(.system(size: 18, design: .serif)).italic()
+                                        .font(.system(.headline, design: .serif, weight: .regular)).italic()
                                         .foregroundStyle(Theme.ink)
                                         .multilineTextAlignment(.leading)
                                         .fixedSize(horizontal: false, vertical: true)
@@ -581,7 +599,7 @@ struct NoteDetailView: View {
                         Button { player.play(library.audioURL(note), at: max(0, (time ?? 0) - 0.5)) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
                                 Image(systemName: "play.fill").font(.caption).foregroundStyle(Theme.accent)
-                                Text("\u{201C}\(quote)\u{201D}").font(.system(size: 16, design: .serif)).italic().foregroundStyle(Theme.ink)
+                                Text("\u{201C}\(quote)\u{201D}").font(.system(.callout, design: .serif, weight: .regular)).italic().foregroundStyle(Theme.ink)
                                 if let time, note.segments.count > 1 {
                                     Text(time.clock).font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(Theme.accent)
                                 }
@@ -612,7 +630,7 @@ struct NoteDetailView: View {
             Section {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(notice)
-                        .font(.system(size: 19, design: .serif).weight(.medium))
+                        .font(.system(.title3, design: .serif, weight: .regular).weight(.medium))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 14)
                         .overlay(alignment: .leading) { Capsule().fill(Theme.ember).frame(width: 3) }
@@ -656,7 +674,7 @@ struct NoteDetailView: View {
             .padding(.vertical, 2)
             DisclosureGroup("Audio details") {
                 if let sentiment = note.sentiment {
-                    LabeledContent("Wording", value: sentiment > 0.2 ? "More positive" : sentiment < -0.2 ? "More negative" : "Mixed or neutral")
+                    LabeledContent("Wording", value: sentiment > 0.2 ? "More positive" : sentiment < -0.2 ? "More negative" : "Even")
                 }
                 if let features = note.features {
                     LabeledContent("Overall pace", value: "\(Int(features.wordsPerMinute)) wpm")
@@ -714,35 +732,46 @@ struct NoteDetailView: View {
     private func save(_ current: VoiceNote) {
         guard let draft, let original else { return }
         var value = current
-        if draft.title != original.title { value.title = draft.title }
+        if draft.title != original.title, !draft.title.trimmingCharacters(in: .whitespaces).isEmpty { value.title = draft.title }
         if draft.recordedAt != original.recordedAt { value.recordedAt = draft.recordedAt }
         if draft.reflection != original.reflection { value.reflection = draft.reflection }
         if topics != original.topics.filter(TextAnalysis.isUseful).joined(separator: ", ") {
+            // The filler topics the page hides stay on the note.
             value.topics = topics.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                + current.topics.filter { !TextAnalysis.isUseful($0) }
         }
         library.update(value)
         self.draft = value; self.original = value
         topics = value.topics.filter(TextAnalysis.isUseful).joined(separator: ", ")
-        editing = false
     }
 }
 
 /// The ways forward for a note Afterword couldn't hear: try again, type it, or let it go.
 struct NoteActions: View {
+    var onSettings: (() -> Void)? = nil
     var onRetry: (() -> Void)?
     var onType: () -> Void
     var onDelete: () -> Void
     var body: some View {
-        HStack(spacing: 10) {
-            if let onRetry { pill("Try again", "arrow.clockwise", action: onRetry) }
-            pill("Type it", "keyboard", action: onType)
-            pill("Delete", "trash", action: onDelete)
+        // Side by side when they fit, stacked when the text is large.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { pills }
+            VStack(alignment: .leading, spacing: 8) { pills }
         }
         .padding(.vertical, 2)
     }
+    @ViewBuilder private var pills: some View {
+            if let onSettings { pill("Open Settings", "gear", action: onSettings) }
+            if let onRetry { pill("Try again", "arrow.clockwise", action: onRetry) }
+            pill("Type it", "keyboard", action: onType)
+            pill("Delete", "trash", action: onDelete)
+    }
     private func pill(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: symbol).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+            // Not a Label: list rows line up a Label's icon and squeeze its words out.
+            HStack(spacing: 6) { Image(systemName: symbol); Text(title) }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                .lineLimit(1).fixedSize()
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(Theme.accent.opacity(0.1), in: Capsule())
         }

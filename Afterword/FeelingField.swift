@@ -162,7 +162,7 @@ struct RatingBar: View {
             Text(value == nil ? measure.question : measure.label).font(.body.weight(.medium)).foregroundStyle(Theme.ink)
             Spacer(minLength: 8)
             if let value {
-                Text(measure.levelWords[value - 1]).font(.system(size: 18, weight: .semibold, design: .serif))
+                Text(measure.levelWords[value - 1]).font(.system(.headline, design: .serif, weight: .semibold))
                     .foregroundStyle(Theme.ink).contentTransition(.opacity)
             }
         }

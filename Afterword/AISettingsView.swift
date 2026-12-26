@@ -132,7 +132,7 @@ private struct MemoryRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             TextField("Memory", text: $text, axis: .vertical)
-                .onSubmit { library.editMemory(memory.id, text: text) }
+                .onSubmit { library.editMemory(memory.id, text: text); if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = memory.text } }
                 .onChange(of: text) { _, value in if value.hasSuffix("\n") { library.editMemory(memory.id, text: value) } }
             HStack(spacing: 6) {
                 if memory.isStale() {

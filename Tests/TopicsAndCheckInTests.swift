@@ -115,4 +115,27 @@ final class TopicsAndCheckInTests: XCTestCase {
         await Pacer.$urgent.withValue(true) { await pacer.wait(for: .afterword) }
         XCTAssertLessThan(Date().timeIntervalSince(start), 1)
     }
+
+    func testSearchFeelingsAreSharesOfEverythingFelt() {
+        let words = ["happy", "calm", "sad", "tired", "anxious", "proud", "lonely", "angry"]
+        var note = VoiceNote(title: "A", filename: "a.m4a", digest: "a", recordedAt: Date(), duration: 10)
+        var insight = NoteInsight(summary: "s", suggestedMood: nil, feelings: words, observation: "", question: "", needsSupport: false, source: .cloudAI)
+        insight.feelingMix = words.map { FeelingShare(feeling: $0, share: 0.125) }
+        note.insight = insight
+        let mix = SmartSearch.combinedMix([note])
+        XCTAssertEqual(mix.count, 5)
+        for part in mix { XCTAssertEqual(part.share, 0.125, accuracy: 0.001, "not stretched to fill 100%") }
+    }
+
+    @MainActor func testClearingAMemorysTextKeepsIt() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryStore(root: root)
+        store.addMemory("Training for a 10K in May")
+        let id = try XCTUnwrap(store.memories.last?.id)
+        store.editMemory(id, text: "  ")
+        XCTAssertEqual(store.memories.last?.text, "Training for a 10K in May")
+        store.editMemory(id, text: "Training for a half marathon")
+        XCTAssertEqual(store.memories.last?.text, "Training for a half marathon")
+    }
 }

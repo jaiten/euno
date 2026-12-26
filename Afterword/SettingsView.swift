@@ -127,7 +127,7 @@ struct RecentlyDeletedView: View {
                 Section {
                     ForEach(library.trash) { note in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(note.title).font(.system(size: 17, weight: .medium, design: .serif)).lineLimit(2)
+                            Text(note.title).font(.system(.headline, design: .serif, weight: .medium)).lineLimit(2)
                             Text(daysLeft(note) + " · " + note.recordedAt.formatted(date: .abbreviated, time: .shortened))
                                 .font(.footnote).foregroundStyle(.secondary)
                         }

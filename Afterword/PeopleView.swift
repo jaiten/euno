@@ -290,7 +290,7 @@ struct PersonView: View {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
                     if let summary {
-                        Text(summary.text).font(.system(size: 18, design: .serif)).foregroundStyle(Theme.ink)
+                        Text(summary.text).font(.system(.headline, design: .serif, weight: .regular)).foregroundStyle(Theme.ink)
                             .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                             .opacity(loading ? 0.5 : 1)
                     }
@@ -340,7 +340,7 @@ struct PersonNoteRow: View {
                 Text(note.recordedAt.formatted(.dateTime.month(.abbreviated).day().year())).font(.caption).foregroundStyle(.secondary)
             }
             ForEach(snippets, id: \.self) { snippet in
-                Text(highlighted(snippet)).font(.system(size: 15, design: .serif).italic()).foregroundStyle(Theme.ink2)
+                Text(highlighted(snippet)).font(.system(.subheadline, design: .serif, weight: .regular).italic()).foregroundStyle(Theme.ink2)
                     .padding(.leading, 10)
                     .overlay(alignment: .leading) { Capsule().fill(Theme.line).frame(width: 2) }
             }
@@ -366,7 +366,7 @@ struct PersonNoteRow: View {
                   let lower = AttributedString.Index(range.lowerBound, within: result),
                   let upper = AttributedString.Index(range.upperBound, within: result) else { continue }
             result[lower..<upper].foregroundColor = Theme.ink
-            result[lower..<upper].font = .system(size: 15, weight: .semibold, design: .serif).italic()
+            result[lower..<upper].font = .system(.subheadline, design: .serif, weight: .semibold).italic()
         }
         return result
     }
@@ -380,6 +380,7 @@ struct PersonEditor: View {
     @State private var name = ""
     @State private var relation = ""
     @State private var about = ""
+    @State private var separating: Set<String> = []
 
     var body: some View {
         NavigationStack {
@@ -402,9 +403,9 @@ struct PersonEditor: View {
                     Section {
                         ForEach(person.otherNames, id: \.self) { alias in
                             HStack {
-                                Text(alias.localizedCapitalized)
+                                Text(alias.localizedCapitalized).strikethrough(separating.contains(alias))
                                 Spacer()
-                                Button("Separate") { library.splitName(alias) }.font(.subheadline)
+                                Button(separating.contains(alias) ? "Keep" : "Separate") { separating.formSymmetricDifference([alias]) }.font(.subheadline)
                             }
                         }
                     } header: { Text("Also called") } footer: { Text("Separate a name to make it its own person again.") }
@@ -419,6 +420,7 @@ struct PersonEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
+                        separating.forEach(library.splitName)
                         library.setRelation(person.id, to: relation)
                         library.setAbout(person.id, about)
                         if name.trimmingCharacters(in: .whitespaces) != person.name { library.renamePerson(person.id, to: name) }

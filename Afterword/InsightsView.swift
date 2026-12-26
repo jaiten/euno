@@ -100,11 +100,15 @@ struct InsightsView: View {
         .frame(height: 12)
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .accessibilityElement()
-        .accessibilityLabel(families.map { "\($0.0.plainName) \(Int($0.1 * 100)) percent" }.joined(separator: ", "))
+        .accessibilityLabel(families.map { "\($0.0.plainName) \(Int(($0.1 * 100).rounded())) percent" }.joined(separator: ", "))
     }
 }
 
 extension FeelingArea {
+    /// A dot for menus, which tint ordinary symbols one colour.
+    var menuDot: UIImage {
+        (UIImage(systemName: "circle.fill") ?? UIImage()).withTintColor(UIColor(color), renderingMode: .alwaysOriginal)
+    }
     /// The family a note mostly felt like: its strongest feeling, or the mood you gave it.
     static func of(_ note: VoiceNote) -> FeelingArea? {
         if let top = note.insight?.mix.first, let area = FeelingColor.area(of: top.feeling) { return area }

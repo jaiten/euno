@@ -179,6 +179,8 @@ struct HistoryView: View {
     @State private var mode: Mode = .month
     @State private var anchor = Date()
     @State private var selected: Date? = Calendar.weeks.startOfDay(for: Date())
+    /// In Week: the one day being shown, or nil for all seven.
+    @State private var weekDay: Date?
     @State private var picking = false
     @State private var editing: CheckIn?
     @State private var newCheckIn = false
@@ -201,6 +203,7 @@ struct HistoryView: View {
                         header(period)
                         Picker("View", selection: $mode) { ForEach(Mode.allCases, id: \.self) { Text($0.rawValue) } }
                             .pickerStyle(.segmented)
+                            .onChange(of: mode) { followDay() }
                         if mode == .month { monthGrid(days) } else { weekStrip(days) }
                     }
                     .padding(.vertical, 6)
@@ -214,8 +217,8 @@ struct HistoryView: View {
                     if let selected, let entries = days[selected] { daySection(selected, entries) }
                     else if let selected { emptyDay(selected) }
                 } else {
-                    let weekDays = CalendarGrid.days(inWeekOf: anchor, calendar: calendar).filter { days[$0] != nil }
-                    if weekDays.isEmpty, let selected { emptyDay(selected) }
+                    let weekDays = CalendarGrid.days(inWeekOf: anchor, calendar: calendar).filter { days[$0] != nil && (weekDay == nil || weekDay == $0) }
+                    if weekDays.isEmpty { if let weekDay { emptyDay(weekDay) } else { emptyWeek } }
                     ForEach(weekDays.reversed(), id: \.self) { day in daySection(day, days[day]!) }
                 }
                 Section {
@@ -244,13 +247,14 @@ struct HistoryView: View {
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    if !isShowingToday { Button("Today") { withAnimation { anchor = Date(); selected = calendar.startOfDay(for: Date()) } } }
+                    if !isShowingToday { Button("Today") { withAnimation { anchor = Date(); weekDay = nil; selected = calendar.startOfDay(for: Date()) } } }
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.fontWeight(.semibold) }
             }
             .sheet(isPresented: $picking) {
                 MonthPicker(month: anchor) { chosen in
                     mode = .month
+                    weekDay = nil
                     anchor = chosen
                     selected = lastDayWithEntries(inMonthOf: chosen) ?? calendar.startOfDay(for: chosen)
                 }
@@ -271,7 +275,7 @@ struct HistoryView: View {
         HStack {
             Button { picking = true } label: {
                 HStack(spacing: 6) {
-                    Text(title).font(.system(size: 22, weight: .semibold, design: .serif)).foregroundStyle(Theme.ink)
+                    Text(title).font(.system(.title2, design: .serif, weight: .semibold)).foregroundStyle(Theme.ink)
                     Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent)
                 }
             }
@@ -299,9 +303,21 @@ struct HistoryView: View {
         guard let next = calendar.date(byAdding: component, value: step, to: anchor) else { return }
         withAnimation(.snappy) {
             anchor = next
+            weekDay = nil
             if mode == .month { selected = lastDayWithEntries(inMonthOf: next) ?? calendar.startOfDay(for: min(next, Date())) }
             else { selected = nil }
         }
+    }
+
+    /// Switching between Month and Week stays on the day you were looking at.
+    private func followDay() {
+        let day = weekDay ?? selected ?? lastDayWithEntries(inWeekOf: anchor) ?? calendar.startOfDay(for: min(anchor, Date()))
+        anchor = day; selected = day; weekDay = nil
+    }
+
+    private func lastDayWithEntries(inWeekOf date: Date) -> Date? {
+        guard let week = calendar.dateInterval(of: .weekOfYear, for: date) else { return nil }
+        return DayEntries.index(notes: library.notes, checkIns: library.checkIns, in: week).keys.max()
     }
 
     private func lastDayWithEntries(inMonthOf date: Date) -> Date? {
@@ -371,18 +387,29 @@ struct HistoryView: View {
             ForEach(CalendarGrid.days(inWeekOf: anchor, calendar: calendar), id: \.self) { day in
                 let entries = days[day]
                 let isToday = calendar.isDateInToday(day)
-                VStack(spacing: 4) {
+                let isSelected = weekDay == day
+                Button { withAnimation(.snappy(duration: 0.2)) { weekDay = isSelected ? nil : day } } label: { VStack(spacing: 4) {
                     Text(day.formatted(.dateTime.weekday(.narrow))).font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink3)
                     Text(day.formatted(.dateTime.day()))
-                        .font(.system(size: 16, weight: isToday ? .semibold : .regular))
-                        .foregroundStyle(day > Date() ? Theme.ink3.opacity(0.5) : isToday ? Theme.accent : Theme.ink)
+                        .font(.system(size: 16, weight: isToday || isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? Color(uiColor: .systemBackground) : day > Date() ? Theme.ink3.opacity(0.5) : isToday ? Theme.accent : Theme.ink)
                         .frame(width: 32, height: 32)
-                        .overlay { if let ring = entries?.checkInColor { Circle().strokeBorder(ring, lineWidth: 2) } }
+                        .background { if isSelected { Circle().fill(isToday ? Theme.accent : Theme.ink) } }
+                        .overlay { if let ring = entries?.checkInColor, !isSelected { Circle().strokeBorder(ring, lineWidth: 2) } }
                     DayDots(colors: entries?.colors ?? []).frame(height: 6)
                 }
                 .frame(maxWidth: .infinity)
+                .contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .disabled(day > Date())
+                .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day()) + dayDescription(entries))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
+    }
+
+    private var emptyWeek: some View {
+        Section { Text("Nothing recorded this week.").font(.subheadline).foregroundStyle(.secondary) }
     }
 
     // MARK: A day
@@ -448,7 +475,7 @@ struct MonthPicker: View {
                 HStack {
                     Button { year -= 1 } label: { Image(systemName: "chevron.left") }.disabled(year <= earliest).opacity(year <= earliest ? 0.25 : 1)
                     Spacer()
-                    Text(String(year)).font(.system(size: 24, weight: .semibold, design: .serif)).monospacedDigit()
+                    Text(String(year)).font(.system(.title2, design: .serif, weight: .semibold)).monospacedDigit()
                     Spacer()
                     Button { year += 1 } label: { Image(systemName: "chevron.right") }.disabled(year >= thisYear).opacity(year >= thisYear ? 0.25 : 1)
                 }
@@ -510,7 +537,7 @@ struct PeriodCard: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(period.title).font(.system(size: 20, weight: .semibold, design: .serif))
+                    Text(period.title).font(.system(.title3, design: .serif, weight: .semibold))
                     if period.isCurrent { Eyebrow(period.scope == .week ? "This week" : "This month") }
                 }
                 Text(PeriodDetailView.counts(found)).font(.caption).foregroundStyle(.secondary)
@@ -520,7 +547,7 @@ struct PeriodCard: View {
                 FeelingWords(mix: Array(mix.prefix(3)), showPercent: true).font(.footnote.weight(.medium))
             }
             if let overview {
-                Text(overview.feeling).font(.system(size: 16, design: .serif)).foregroundStyle(Theme.ink2)
+                Text(overview.feeling).font(.system(.callout, design: .serif, weight: .regular)).foregroundStyle(Theme.ink2)
                     .lineLimit(3)
             } else if library.periodsLoading.contains(period.id) {
                 HStack(spacing: 8) { ProgressView().controlSize(.mini); Text("Looking back…").font(.footnote).foregroundStyle(.secondary) }

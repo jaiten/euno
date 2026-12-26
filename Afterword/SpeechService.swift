@@ -49,6 +49,9 @@ final class SpeechService {
         return segments
     }
 
+    /// Transcribing needs a permission that was refused; only iOS Settings can turn it back on.
+    static var isDenied: Bool { !modernAvailable && [.denied, .restricted].contains(SFSpeechRecognizer.authorizationStatus()) }
+
     func authorize() async throws {
         let status = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }

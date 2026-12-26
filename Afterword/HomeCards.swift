@@ -41,7 +41,7 @@ struct CheckInCard: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Eyebrow("Today's check-in")
                         (today.coloredFeelingText ?? Text(words.lowercased()).foregroundColor(color))
-                            .font(.system(size: 22, weight: .semibold, design: .serif))
+                            .font(.system(.title2, design: .serif, weight: .semibold))
                             .multilineTextAlignment(.leading)
                         let context = ([today.intensityWord.map { "Felt it \($0 == "quite" ? "quite a bit" : $0 == "very" ? "strongly" : $0)" }].compactMap { $0 }
                                        + CheckIn.Measure.allCases.compactMap { m in today.ratings[m].map { "\(m.label): \(m.levelWords[$0 - 1].lowercased())" } }.prefix(2)).joined(separator: " · ")
@@ -55,7 +55,7 @@ struct CheckInCard: View {
                 HStack(spacing: 16) {
                     MiniMoodGrid().frame(width: 52, height: 52)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("How are you feeling?").font(.system(size: 20, weight: .semibold, design: .serif)).foregroundStyle(.primary)
+                        Text("How are you feeling?").font(.system(.title3, design: .serif, weight: .semibold)).foregroundStyle(.primary)
                         Text(streak > 0 ? "Keep your \(streak)-day streak going." : "Thirty seconds. No recording needed.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
@@ -93,7 +93,9 @@ struct StreakBadge: View {
             Text("\(days)").font(.system(.title3, design: .rounded, weight: .bold)).foregroundStyle(color)
             Text("days").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
         }
-        .frame(width: 50, height: 50)
+        .fixedSize()
+        .padding(4)
+        .frame(minWidth: 50, minHeight: 50)
         .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityLabel("\(days)-day streak")
     }

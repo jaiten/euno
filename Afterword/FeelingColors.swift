@@ -160,6 +160,8 @@ struct FeelingStrip: View {
             }
         }
         .frame(height: 6)
+        // Whatever the listed feelings don't cover shows as plain track.
+        .background(Theme.line)
         .clipShape(RoundedRectangle(cornerRadius: 3))
         .accessibilityHidden(true)
     }

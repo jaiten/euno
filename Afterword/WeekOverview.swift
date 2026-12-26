@@ -239,6 +239,8 @@ struct WeekCard: View {
                 .foregroundStyle(Theme.accent)
             }
         }
+        // The card keeps one size, so its text stops growing where four lines would no longer fit.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {
@@ -295,7 +297,7 @@ struct PeriodDetailView: View {
                     if let overview {
                         Text(overview.feeling).font(Theme.Fonts.reflection).fixedSize(horizontal: false, vertical: true)
                         if let story = overview.story {
-                            Text(story).font(.system(size: 18, design: .serif)).foregroundStyle(Theme.ink2)
+                            Text(story).font(.system(.headline, design: .serif, weight: .regular)).foregroundStyle(Theme.ink2)
                                 .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                         }
                         if !overview.helped.isEmpty { TopicGroup(title: "Helped", kind: .helped, items: overview.helped) }
