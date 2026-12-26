@@ -22,8 +22,10 @@ struct Memory: Codable, Identifiable, Equatable {
 }
 
 enum MemoryBook {
-    /// More than this and Afterword asks the model to merge overlapping memories.
-    static let consolidateAbove = 60
+    /// More lasting facts than this and Afterword asks the model to merge overlapping ones (into 40 at most)…
+    static let consolidateAbove = 45
+    /// …but only once this many have been learned since the last merge, so it can't repeat after every note.
+    static let consolidateEvery = 10
     /// Hard ceiling if consolidation isn't possible; the oldest learned memories go first.
     static let hardLimit = 80
 
@@ -41,6 +43,20 @@ enum MemoryBook {
             }
             result.append(Memory(text: text, createdAt: now, sourceNote: source, temporary: temporary ? true : nil, asOf: asOf))
         }
+        return trimmed(result)
+    }
+
+    /// Puts merged facts in place of the ones that were sent to be merged. Anything learned meanwhile stays, and a
+    /// fact that came back unchanged keeps its date and the note it came from.
+    static func replace(_ sent: [Memory], with merged: [String], in memories: [Memory]) -> [Memory] {
+        let ids = Set(sent.map(\.id)), newest = sent.map(\.date).max()
+        var left = sent, result = memories.filter { !ids.contains($0.id) }
+        var facts: [Memory] = []
+        for text in merged.map(clean) where !text.isEmpty {
+            if let same = left.firstIndex(where: { isDuplicate($0.text, text) }) { facts.append(left.remove(at: same)) }
+            else { facts.append(Memory(text: text, sourceNote: nil, asOf: newest)) }
+        }
+        result.insert(contentsOf: facts, at: 0)
         return trimmed(result)
     }
 

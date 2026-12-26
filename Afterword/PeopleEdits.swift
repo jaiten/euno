@@ -145,9 +145,11 @@ enum PersonMentions {
         guard let insight, !words.isEmpty else { return [] }
         let regex = pattern(words)
         func mentions(_ text: String) -> Bool { text.range(of: regex, options: [.regularExpression, .caseInsensitive]) != nil }
-        var lines = (insight.threads ?? []).filter { mentions($0.topic) || mentions($0.detail) }.map(\.detail)
-        lines += (insight.keyPoints ?? []).filter(mentions)
-        lines += (insight.intentions ?? []).filter(mentions)
+        // The specific that names them says more than the gist of the whole subject.
+        var lines = (insight.threads ?? []).compactMap { thread in
+            thread.points?.first(where: mentions) ?? (mentions(thread.topic) || mentions(thread.detail) ? thread.detail : nil)
+        }
+        for line in (insight.keyPoints ?? []) + (insight.intentions ?? []) where mentions(line) && !lines.contains(line) { lines.append(line) }
         return Array(lines.prefix(2))
     }
 }

@@ -15,6 +15,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private var meter: Timer?
     private(set) var fileURL: URL?
     private var interruptions: NSObjectProtocol?
+    private let presence = RecordingPresence()
 
     override init() {
         super.init()
@@ -28,6 +29,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 guard let self, began, self.state == .recording else { return }
                 self.recorder?.pause()
                 self.state = .paused
+                self.presence.update(elapsed: self.elapsed, paused: true, levels: self.levels)
                 self.error = "Paused because something else needed the microphone. Tap play to carry on."
             }
         }
@@ -68,6 +70,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             fileURL = url
             state = .recording
             startMeter()
+            presence.begin()
         } catch {
             self.error = "Couldn't start recording: \(error.localizedDescription)"
             state = .idle
@@ -81,6 +84,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             try? AVAudioSession.sharedInstance().setActive(true)
             if recorder.record() { state = .recording; error = nil }
         }
+        presence.update(elapsed: elapsed, paused: state == .paused, levels: levels)
     }
 
     /// Stops and returns the finished file, or nil if nothing was recorded.
@@ -88,6 +92,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         guard let recorder else { return nil }
         recorder.stop()
         stopMeter()
+        presence.end()
         state = .idle
         self.recorder = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -99,6 +104,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         recorder?.deleteRecording()
         if let folder = fileURL?.deletingLastPathComponent() { try? FileManager.default.removeItem(at: folder) }
         recorder = nil; fileURL = nil
+        presence.end()
         stopMeter(); state = .idle; elapsed = 0; level = 0
         levels = Array(repeating: 0, count: Self.waveformLength)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -113,6 +119,10 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 // Map −50…0 dBFS to 0…1 for the level ring.
                 self.level = self.state == .recording ? max(0, min(1, (recorder.averagePower(forChannel: 0) + 50) / 50)) : 0
                 if self.state == .recording { self.levels.append(self.level); self.levels.removeFirst() }
+                if self.state == .recording {
+                    self.presence.tick(elapsed: self.elapsed, levels: self.levels,
+                                       visible: UIApplication.shared.applicationState == .active)
+                }
             }
         }
     }
@@ -185,6 +195,9 @@ struct RecorderView: View {
             // straight away; the big button then stops and saves. If the microphone isn't allowed yet,
             // iOS asks first, and a refusal leaves the "Tap to record" state with an explanation.
             .task { if recorder.state == .idle, recorder.fileURL == nil { await recorder.start() } }
+            // The Stop button on the lock screen and in the Dynamic Island.
+            .onAppear { StopRecordingIntent.stop = { await stopFromOutside() } }
+            .onDisappear { StopRecordingIntent.stop = nil }
             .sensoryFeedback(.impact, trigger: recorder.state)
         }
     }
@@ -243,10 +256,22 @@ struct RecorderView: View {
         }
     }
 
-    private func save() {
+    private func save() { Task { await saveRecording() } }
+
+    private func saveRecording() async {
         guard let url = recorder.finish() else { recorder.discard(); dismiss(); return }
-        Task { await library.addRecording(url, prompt: prompt, replyTo: replyTo) }
         dismiss()
+        await library.addRecording(url, prompt: prompt, replyTo: replyTo)
+    }
+
+    /// Stopped without opening the app: file it away now, and leave the transcribing for when the app is open.
+    private func stopFromOutside() async {
+        guard active else { return }
+        let app = UIApplication.shared
+        if app.applicationState != .active { library.inBackground = true }
+        let time = app.beginBackgroundTask(withName: "Save recording")
+        await saveRecording()
+        app.endBackgroundTask(time)
     }
 }
 

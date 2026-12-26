@@ -11,7 +11,8 @@ struct PersonSummary: Codable, Equatable {
     var generatedAt = Date()
 
     static func fingerprint(for person: Person) -> String {
-        ([person.name, person.relation ?? "", person.about ?? ""] + person.notes.map(\.uuidString).sorted()).joined(separator: "|")
+        // "v2": summaries before this could stop mid-sentence, so they're written again.
+        (["v2", person.name, person.relation ?? "", person.about ?? ""] + person.notes.map(\.uuidString).sorted()).joined(separator: "|")
     }
 
     static let system = """
@@ -54,7 +55,7 @@ struct PersonSummary: Codable, Equatable {
         }
         #endif
         guard let cloud,
-              let reply = try? await CloudAI(configuration: cloud, session: session).chat(system: system, user: user, json: false, maxTokens: 500)
+              let reply = try? await CloudAI(configuration: cloud, session: session).chat(system: system, user: user, json: false, maxTokens: 500, effort: "minimal")
         else { return nil }
         let text = SmartSearch.tidy(reply)
         return text.isEmpty ? nil : text

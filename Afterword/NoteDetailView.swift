@@ -82,6 +82,7 @@ struct NoteDetailView: View {
     @State private var editingDate = false
     @State private var typing = false
     @State private var showRetelling = false
+    @State private var openTopics: Set<String> = []
     @FocusState private var editing: Bool
 
     var body: some View {
@@ -134,7 +135,7 @@ struct NoteDetailView: View {
                     draft = note; original = note
                     topics = note.topics.filter(TextAnalysis.isUseful).joined(separator: ", ")
                 }
-                .task(id: note.insight?.generatedAt) { await library.addDetails(id) }
+                .task(id: note.insight?.generatedAt) { await Pacer.$urgent.withValue(true) { await library.addDetails(id) } }
                 .fullScreenCover(isPresented: $replying) {
                     RecorderView(prompt: note.insight?.notice, replyTo: note.id)
                 }
@@ -362,13 +363,21 @@ struct NoteDetailView: View {
                     Text(insight.summary).font(.system(size: 20, design: .serif))
                         .fixedSize(horizontal: false, vertical: true)
                     // The whole account, in order, with the specifics.
-                    if let story = insight.story {
+                    if let story = insight.story, insight.threads?.isEmpty ?? true || showRetelling {
                         Text(story).font(.body).foregroundStyle(Theme.ink2)
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(.vertical, 6)
+                // With topics below, the long version waits until it's asked for.
+                if insight.story != nil, !(insight.threads ?? []).isEmpty {
+                    Button { withAnimation(.snappy) { showRetelling.toggle() } } label: {
+                        Text(showRetelling ? "Show less" : "Read the full account")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
                 if let learned = insight.learned, !learned.isEmpty, library.learningEnabled {
                     DisclosureGroup {
                         ForEach(learned, id: \.self) { Text($0).font(.subheadline).foregroundStyle(.secondary) }
@@ -458,36 +467,44 @@ struct NoteDetailView: View {
             if insight.hasDetails {
                 let threads = insight.threads ?? []
                 let points = threads.isEmpty ? (insight.keyPoints ?? []) : [], intentions = insight.intentions ?? []
-                if !threads.isEmpty || !points.isEmpty || !intentions.isEmpty {
+                if !threads.isEmpty {
                     Section {
-                        VStack(alignment: .leading, spacing: 14) {
-                            // Each subject, and what you said about it.
-                            ForEach(threads, id: \.self) { thread in
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(thread.topic).font(.body.weight(.semibold)).foregroundStyle(Theme.ink)
-                                    Text(thread.detail).font(.body).foregroundStyle(Theme.ink2)
-                                        .fixedSize(horizontal: false, vertical: true)
+                        ForEach(threads, id: \.topic) { thread in topicRow(thread, note: note) }
+                    } header: {
+                        HStack {
+                            SectionLabel("Topics")
+                            Spacer()
+                            if library.detailing.contains(id) { ProgressView().controlSize(.mini) }
+                            else if threads.count > 1, threads.contains(where: { !$0.more.isEmpty }) {
+                                let all = openTopics.count == threads.count
+                                Button(all ? "Close all" : "Open all") {
+                                    withAnimation(.snappy) { openTopics = all ? [] : Set(threads.map(\.topic)) }
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent).textCase(nil)
                             }
-                            ForEach(points, id: \.self) { point in
-                                HStack(alignment: .top, spacing: 10) {
-                                    Circle().fill(Theme.ink3).frame(width: 5, height: 5).padding(.top, 9)
-                                    Text(point).fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                            // Things you said you'd do, set apart so they're easy to find again.
+                        }
+                    }
+                }
+                if !points.isEmpty {
+                    Section {
+                        VStack(alignment: .leading, spacing: 14) { ForEach(points, id: \.self) { bullet($0) } }
+                            .padding(.vertical, 6)
+                    } header: { SectionLabel("What you said") }
+                }
+                // Things you said you'd do, set apart so they're easy to find again.
+                if !intentions.isEmpty {
+                    Section {
+                        VStack(alignment: .leading, spacing: 12) {
                             ForEach(intentions, id: \.self) { intention in
                                 HStack(alignment: .top, spacing: 8) {
                                     Image(systemName: "arrow.turn.down.right").font(.footnote.weight(.semibold))
                                         .foregroundStyle(Theme.accent).padding(.top, 3)
                                     Text(intention).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
                                 }
-                                .accessibilityLabel("You said you'd: \(intention)")
                             }
                         }
                         .padding(.vertical, 6)
-                    } header: { SectionLabel("What you said") }
+                    } header: { SectionLabel("You said you\u{2019}d") }
                 }
                 if let quotes = insight.quotes, !quotes.isEmpty {
                     Section {
@@ -522,6 +539,69 @@ struct NoteDetailView: View {
                     HStack(spacing: 10) { ProgressView(); Text("Pulling out the details…").foregroundStyle(.secondary) }
                 }
             }
+        }
+    }
+
+    /// A subject and its gist; tapping opens the specifics and the moment you talked about it.
+    private func topicRow(_ thread: NoteThread, note: VoiceNote) -> some View {
+        let open = openTopics.contains(thread.topic)
+        let time = thread.quote.flatMap { QuoteFinder.time(of: $0, in: note.segments) }
+        let canOpen = !thread.more.isEmpty || thread.quote != nil
+        return VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(.snappy) { if open { openTopics.remove(thread.topic) } else { openTopics.insert(thread.topic) } }
+            } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(thread.topic).font(Theme.Fonts.rowTitle).foregroundStyle(Theme.ink)
+                            if let feeling = thread.feeling {
+                                Text(feeling).font(.footnote.weight(.medium)).foregroundStyle(FeelingColor.textColor(for: feeling))
+                            }
+                        }
+                        Text(thread.gist).font(.subheadline).foregroundStyle(Theme.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    if canOpen {
+                        Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink3)
+                            .rotationEffect(.degrees(open ? 180 : 0)).padding(.top, 5)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canOpen)
+            .accessibilityHint(canOpen ? (open ? "Closes the details" : "Opens the details") : "")
+            if open {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(thread.more, id: \.self) { bullet($0) }
+                    if let quote = thread.quote {
+                        Button { player.play(library.audioURL(note), at: max(0, (time ?? 0) - 0.5)) } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Image(systemName: "play.fill").font(.caption).foregroundStyle(Theme.accent)
+                                Text("\u{201C}\(quote)\u{201D}").font(.system(size: 16, design: .serif)).italic().foregroundStyle(Theme.ink)
+                                if let time, note.segments.count > 1 {
+                                    Text(time.clock).font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(Theme.accent)
+                                }
+                            }
+                            .multilineTextAlignment(.leading)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Plays the recording from this moment")
+                    }
+                }
+                .transition(.opacity)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func bullet(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Circle().fill(Theme.ink3).frame(width: 5, height: 5).padding(.top, 8)
+            Text(text).font(.subheadline).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
         }
     }
 

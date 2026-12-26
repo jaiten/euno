@@ -57,7 +57,9 @@ struct WeekOverview: Codable, Equatable {
     static func fingerprint(notes: [VoiceNote], checkIns: [CheckIn]) -> String {
         let parts = notes.map { "\($0.id)|\($0.mood.rawValue)|\($0.transcriptLength)|\($0.insight?.generatedAt.timeIntervalSince1970 ?? 0)" }
             + checkIns.map { "\($0.id)|\($0.mood.rawValue)|\($0.ratings.count)|\($0.note.count)" }
-        return "v3-" + String(parts.joined(separator: ";").hashValue, radix: 36) + "-\(parts.count)"
+        // FNV-1a: the same in every launch. Swift's hashValue isn't, which rewrote every week's summary each time the app opened.
+        let hash = parts.joined(separator: ";").utf8.reduce(UInt64(14_695_981_039_346_656_037)) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
+        return "v4-" + String(hash, radix: 36) + "-\(parts.count)"
     }
 
     /// Whether `existing` should be rewritten for the current window.
@@ -84,7 +86,7 @@ struct WeekOverview: Codable, Equatable {
         #endif
         guard let cloud,
               let reply = try? await CloudAI(configuration: cloud, session: session)
-                .chat(system: system + "\n\n" + format, user: prompt, json: true, maxTokens: 1_500),
+                .chat(system: system + "\n\n" + format, user: prompt, json: true, maxTokens: 2_500),
               let object = CloudAI.jsonObject(in: reply) else { return nil }
         return parse(object, model: cloud.displayName)
     }

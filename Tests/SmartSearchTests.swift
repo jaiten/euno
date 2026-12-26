@@ -75,7 +75,7 @@ final class FullDetailsTests: XCTestCase {
             "takeaway": "t", "key_points": ["a"], "quotes": [], "intentions": ["Talk to Sam about moving in"]]
         let details = Companion.parseDetails(object, transcript: "x")
         XCTAssertEqual(details?.story, "You talked about work and the gym.")
-        XCTAssertEqual(details?.threads, [NoteThread(topic: "Work deadline", detail: "You felt blindsided.")])
+        XCTAssertEqual(details?.threads, [NoteThread(topic: "Work deadline", detail: "You felt blindsided.", points: [])])
     }
 
     func testOlderDetailsAreNotFull() {

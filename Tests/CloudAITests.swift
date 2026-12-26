@@ -77,7 +77,7 @@ final class CloudAITests: XCTestCase {
         XCTAssertEqual(sent.request.value(forHTTPHeaderField: "Authorization"), "Bearer secret")
         XCTAssertEqual(sent.body?["model"] as? String, "test-model")
         XCTAssertEqual((sent.body?["response_format"] as? [String: String])?["type"], "json_object")
-        XCTAssertEqual(sent.body?["reasoning_effort"] as? String, "medium")
+        XCTAssertEqual(sent.body?["reasoning_effort"] as? String, "low")
         let messages = try XCTUnwrap(sent.body?["messages"] as? [[String: String]])
         XCTAssertEqual(messages.map { $0["role"] }, ["system", "user"])
     }
@@ -297,5 +297,31 @@ final class CloudAITests: XCTestCase {
         XCTAssertFalse(insight.summary.isEmpty)
         XCTAssertNotNil(insight.suggestedMood)
         XCTAssertFalse(insight.needsSupport)
+    }
+
+    /// Reads one invented note through Afterword's real server: TEST_RUNNER_AFTERWORD_LIVE=1 xcodebuild test …
+    func testLiveAfterwordTopics() async throws {
+        guard ProcessInfo.processInfo.environment["AFTERWORD_LIVE"] == "1", let live = CloudAI.Configuration.current() else {
+            throw XCTSkip("Set TEST_RUNNER_AFTERWORD_LIVE=1 to run against Afterword's server")
+        }
+        let transcript = """
+            Okay so I'm out walking, it's cold but it's nice. Work was a lot today. Priya told me the launch moved up to Monday and \
+            honestly I just sat there, I didn't say anything. I'm annoyed at myself because I knew we weren't ready, the payments part \
+            still breaks, and I should have said that in the meeting. I think I'll message her tonight. Um, then Mom called. She sounded \
+            really good actually, she's been doing the physio every day and she walked to the lake by herself. I almost cried, I was so \
+            relieved. I want to go see her in January, maybe the second weekend, I haven't looked at flights yet. The other thing is I \
+            started running again. Just twenty minutes, but I slept properly for the first time in like two weeks. I forget every time \
+            that it helps this much. And I don't know, I've been thinking about whether I even want the lead role if it comes up. Part of \
+            me does, and part of me thinks I just want to be good at my actual job. I haven't decided.
+            """
+        let started = Date()
+        let insight = try await Companion.cloudInsight(title: "Walk", transcript: transcript, recordedAt: Date(), context: CompanionContext(),
+                                                       client: CloudAI(configuration: live))
+        print("LIVE SECONDS", Date().timeIntervalSince(started))
+        print("LIVE JSON " + String(decoding: try JSONEncoder().encode(insight), as: UTF8.self))
+        let threads = try XCTUnwrap(insight.threads)
+        XCTAssertGreaterThanOrEqual(threads.count, 3)
+        XCTAssertTrue(threads.contains { !($0.points ?? []).isEmpty })
+        XCTAssertTrue(threads.contains { $0.quote != nil })
     }
 }

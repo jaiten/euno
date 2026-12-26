@@ -126,6 +126,10 @@ final class LibraryStore: ObservableObject {
         // A look-back that just failed (AI busy or offline) waits before trying again. Without this, every
         // card on screen retried the moment the last one gave up: a tight loop of requests and redraws.
         if !force, let failed = overviewFailedAt[period.id], Date().timeIntervalSince(failed) < Self.overviewRetryAfter { return }
+        // Its notes are still being read: wait and write it once, not after every note. One that has no summary
+        // at all only waits for the notes in hand, so a long backlog doesn't hold it up.
+        if !force, notes.contains(where: { $0.status == .processing || reflecting.contains($0.id)
+            || ($0.status == .queued && periodOverviews[period.id] != nil) }) { return }
         periodsLoading.insert(period.id)
         defer { periodsLoading.remove(period.id) }
         // Its own task: the card that asked may be redrawn or scrolled away, and that mustn't cancel the request
@@ -459,6 +463,7 @@ final class LibraryStore: ObservableObject {
         guard let index = notes.firstIndex(where: { $0.id == id }) else { return nil }
         // Briefly out of reach: keep what the note had (or nothing) and try again later, without a warning.
         if insight.retryLater == true { return insight }
+        notes[index].aiFailures = insight.isDeep || !deepReflectionAvailable ? nil : (notes[index].aiFailures ?? 0) + 1
         var stored = insight
         if !learningEnabled { stored.learned = nil }
         notes[index].insight = stored
@@ -483,7 +488,7 @@ final class LibraryStore: ObservableObject {
     /// The takeaway, key points and quotes for one note, written once its reflection exists.
     func addDetails(_ id: UUID) async {
         guard !detailing.contains(id), let note = notes.first(where: { $0.id == id }),
-              let insight = note.insight, insight.isDeep, !insight.hasFullDetails, note.hasWords else { return }
+              let insight = note.insight, insight.isDeep, !insight.hasOpenTopics, note.hasWords else { return }
         detailing.insert(id)
         defer { detailing.remove(id) }
         let transcript = note.transcript, title = note.title, cloud = companionCloud, session = companionSession
@@ -525,28 +530,30 @@ final class LibraryStore: ObservableObject {
         notes[index].status = .queued
         notes[index].error = nil
         notes[index].insight = nil
+        notes[index].aiFailures = nil
         notes[index].topics = TextAnalysis.topics(trimmed)
         save()
         if !trimmed.isEmpty { Task { await processQueue() } }
     }
 
     private var consolidating = false
+    private var factsAfterMerge = 0
     private func consolidateMemoriesIfNeeded() async {
-        guard memories.count > MemoryBook.consolidateAbove, !consolidating else { return }
-        consolidating = true
-        defer { consolidating = false }
         // Only lasting facts are merged; situations expire on their own and keep their dates.
         let learned = memories.filter { !$0.addedByYou && !$0.isSituation }
+        guard !consolidating, learned.count > MemoryBook.consolidateAbove,
+              learned.count >= factsAfterMerge + MemoryBook.consolidateEvery else { return }
+        consolidating = true
+        defer { consolidating = false }
         guard let merged = await Companion.consolidate(learned.map(\.text), cloud: companionCloud, session: companionSession) else { return }
-        // Consolidated facts can't be traced to one note, so they're kept until the person removes them.
-        let kept = memories.filter { $0.addedByYou || $0.isSituation }
-        memories = MemoryBook.merge(merged, into: kept, source: nil)
+        memories = MemoryBook.replace(learned, with: merged, in: memories)
+        factsAfterMerge = memories.filter { !$0.addedByYou && !$0.isSituation }.count
         saveMemories()
     }
 
     /// Notes whose reflection is a simple suggestion and could now get a deeper one.
     var notesWithSimpleReflections: [VoiceNote] {
-        notes.filter { $0.status == .ready && $0.hasWords && $0.insight?.isDeep != true }
+        notes.filter { $0.status == .ready && $0.hasWords && $0.insight?.isDeep != true && ($0.aiFailures ?? 0) < VoiceNote.aiFailureLimit }
     }
 
     /// Re-reflects every note that only has a simple suggestion, oldest first so memories build up in order.
@@ -942,7 +949,7 @@ final class LibraryStore: ObservableObject {
         reflecting.insert(id)
         defer { reflecting.remove(id) }
         _ = note
-        await generateInsight(for: id)
+        await Pacer.$urgent.withValue(true) { _ = await generateInsight(for: id) }
         save()
     }
     // MARK: People

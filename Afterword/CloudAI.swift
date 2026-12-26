@@ -73,10 +73,11 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// Reasoning models think before answering; "medium" is a good balance of care and speed for a journal note.
+    /// Reasoning models think before answering. "low" reads a note as well as "medium" did in our tests, about a third
+    /// faster, and rarely spends the reply's length on thinking. Small jobs ask for "minimal" themselves.
     var reasoningEffort: String? {
         switch self {
-        case .gemini, .groq, .afterword: "medium"
+        case .gemini, .groq, .afterword: "low"
         default: nil
         }
     }
@@ -99,7 +100,7 @@ enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     var privacyNote: String {
         switch self {
         case .off: "Nothing leaves your iPhone."
-        case .afterword: "Each note's transcript and title, what Afterword remembers about you, and summaries of related notes are sent through Afterword's server to Google's Gemini model to write the reflection. Afterword's server doesn't store or log them. Audio never leaves your iPhone."
+        case .afterword: "Each note's transcript and title, what Afterword remembers about you, and summaries of related notes are sent through Afterword's server to Google's Gemini model to write the reflection. Afterword's server doesn't store or log them. Audio stays on your iPhone unless you turn on Hear my voice."
         case .gemini: "Each note's transcript and title, what Afterword remembers about you, and summaries of related notes are sent to Google to write the reflection. On the free tier Google may use this data to improve its products and people may review it. Audio never leaves your iPhone."
         case .groq: "Each note's transcript and title, what Afterword remembers about you, and summaries of related notes are sent to Groq to write the reflection. Groq may keep requests for up to 30 days for troubleshooting. Audio never leaves your iPhone."
         case .ollama: "Transcripts and memories go only to your Mac over your Wi-Fi. Nothing reaches the internet."
@@ -217,9 +218,10 @@ struct CloudAI: Sendable {
 
     /// Sends one system + user message pair and returns the reply text.
     /// Retries rate limits and transient server errors, and drops optional parameters a server rejects.
-    func chat(system: String, user: String, json: Bool, maxTokens: Int = 2_000, audio: Data? = nil) async throws -> String {
+    /// `effort` overrides how much the model thinks first, for small jobs that don't need it.
+    func chat(system: String, user: String, json: Bool, maxTokens: Int = 2_000, audio: Data? = nil, effort: String? = nil) async throws -> String {
         if AIAllowance.blockedUntil != nil { throw CloudAIError.limited(AIAllowance.message) }
-        var options = RequestOptions(json: json, reasoning: configuration.provider.reasoningEffort)
+        var options = RequestOptions(json: json, reasoning: configuration.provider.reasoningEffort.map { effort ?? $0 })
         var attempt = 0
         while true {
             attempt += 1
@@ -237,6 +239,12 @@ struct CloudAI: Sendable {
             if let used = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Afterword-Requests").flatMap(Int.init) { AIAllowance.count(used) }
             switch status {
             case 200..<300:
+                if Self.wasCutOff(data) {
+                    // Thinking used up the room for the answer: ask once more without it. Half an answer is never kept.
+                    guard let effort = options.reasoning, effort != "minimal" else { throw CloudAIError.unreadable }
+                    options.reasoning = "minimal"
+                    continue
+                }
                 return try Self.content(from: data)
             case 400:
                 let message = Self.errorMessage(from: data)
@@ -331,6 +339,12 @@ struct CloudAI: Sendable {
         }
     }
 
+    /// The reply hit its length limit before it was finished.
+    static func wasCutOff(_ data: Data) -> Bool {
+        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return ((object?["choices"] as? [[String: Any]])?.first?["finish_reason"] as? String) == "length"
+    }
+
     static func content(from data: Data) throws -> String {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = object["choices"] as? [[String: Any]],
@@ -404,10 +418,17 @@ enum AfterwordAI {
 actor Pacer {
     static let shared = Pacer()
     private var next: [AIProvider: Date] = [:]
+    /// Set around work someone is looking at (a search, a note they just opened), so it doesn't queue behind the backlog.
+    @TaskLocal static var urgent = false
     func wait(for provider: AIProvider) async {
         let interval = provider.minimumInterval
         guard interval > 0 else { return }
         let now = Date()
+        if Self.urgent {
+            // Goes now; the backlog's next free slot moves back by one to make up for it.
+            next[provider] = max(now, next[provider] ?? now).addingTimeInterval(interval)
+            return
+        }
         let start = max(now, next[provider] ?? now)
         next[provider] = start.addingTimeInterval(interval)
         let delay = start.timeIntervalSince(now)

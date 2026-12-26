@@ -25,7 +25,14 @@ const MAX_AUDIO_CHARS = 4_200_000;
 const AUDIO_FORMATS = new Set(["wav", "mp3"]);
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 // Every attempt must fit inside the function's 60-second limit.
+// A quick model answers a note in about 5 seconds; one that hasn't by now has stalled, so try the other.
+const QUICK_TIMEOUT_MS = 15_000;
+// Long notes, recordings and the slower backups get longer.
 const ATTEMPT_TIMEOUT_MS = 25_000;
+const LONG_CHARS = 30_000;
+// A model that fails this many times in a row is left alone for a while instead of slowing every request down.
+const FAILURES_BEFORE_REST = 2;
+const REST_MS = 30_000;
 const DEADLINE_MS = 55_000;
 const SECOND_ROUND_PAUSE_MS = 1_500;
 const MAX_MESSAGES = 4;
@@ -145,7 +152,7 @@ let defaultLimiter;
 
 /** What this server instance has learned about each model: when one that ran out can be used again. */
 export function makeState() {
-  return { turn: 0, outUntil: new Map(), today: new Map() };
+  return { turn: 0, outUntil: new Map(), today: new Map(), retired: new Map(), failures: new Map() };
 }
 // A random first turn, so several server instances started together don't all begin with the same model.
 const sharedState = { ...makeState(), turn: Math.floor(Math.random() * 1000) };
@@ -231,6 +238,11 @@ export async function handle(request, rawEnv, deps = {}) {
   const round = [...quick.slice(first), ...quick.slice(0, first)];
   const plan = [...round, ...round, ...backups];
   const isOut = (model) => (state.outUntil.get(model) ?? 0) > Date.now();
+  const failed = (m) => {
+    const count = (state.failures.get(m) ?? 0) + 1;
+    state.failures.set(m, count);
+    if (count >= FAILURES_BEFORE_REST) { state.failures.delete(m); state.outUntil.set(m, Date.now() + REST_MS); }
+  };
   let upstream, model, attempts = 0;
   for (const [index, candidate] of plan.entries()) {
     if (isOut(candidate)) continue;
@@ -238,16 +250,18 @@ export async function handle(request, rawEnv, deps = {}) {
     if (attempts > 0 && left < 8_000) break;
     if (attempts > 0 && index === round.length) await pause(SECOND_ROUND_PAUSE_MS);
     model = candidate;
+    const patience = quick.includes(model) && text.length < LONG_CHARS ? QUICK_TIMEOUT_MS : ATTEMPT_TIMEOUT_MS;
     attempts += 1;
     try {
       upstream = await fetchImpl(url, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
         body: JSON.stringify({ ...body, model }),
-        signal: AbortSignal.timeout(Math.max(1_000, Math.min(ATTEMPT_TIMEOUT_MS, left - 1_000))),
+        signal: AbortSignal.timeout(Math.max(1_000, Math.min(patience, left - 1_000))),
       });
     } catch {
       upstream = undefined;
+      failed(model);
       log(504, started, `attempt ${attempts} ${model} unreachable`);
       continue;
     }
@@ -262,8 +276,12 @@ export async function handle(request, rawEnv, deps = {}) {
     } else if (upstream.status === 404) {
       // Google retired this model: leave it out for an hour and use the others.
       state.outUntil.set(model, Date.now() + 3_600_000);
+      state.retired.set(model, Date.now() + 3_600_000);
     } else if (upstream.status < 500) {
+      state.failures.delete(model);
       break;
+    } else {
+      failed(model);
     }
     log(upstream.status, started, `attempt ${attempts} ${model}${note ? ` ${note}` : ""}`);
   }
@@ -271,10 +289,13 @@ export async function handle(request, rawEnv, deps = {}) {
   // How many requests this used of the free allowance, so the app can show it.
   const used = { "X-Afterword-Requests": String(attempts) };
   const all = [...quick, ...backups];
-  if (!upstream?.ok && all.every((m) => (state.today.get(m) ?? 0) > Date.now())) {
-    // Every model is out until midnight Pacific time: tell the app to stop asking until then.
+  const until = (map, m) => map.get(m) ?? 0;
+  const spent = all.filter((m) => until(state.today, m) > Date.now());
+  if (!upstream?.ok && spent.length && all.every((m) => spent.includes(m) || until(state.retired, m) > Date.now())) {
+    // Every model still offered is out until midnight Pacific time: tell the app to stop asking until then.
+    const wait = Math.min(...spent.map((m) => until(state.today, m))) - Date.now();
     return error(429, "Afterword AI has used today's free allowance. It carries on by itself after it resets overnight.",
-                 { ...used, "Retry-After": String(secondsUntilPacificMidnight(Date.now())) });
+                 { ...used, "Retry-After": String(Math.max(61, Math.ceil(wait / 1000))) });
   }
   if (attempts === 0 || upstream?.status === 429) {
     // A per-minute limit: back as soon as the first quick model is.

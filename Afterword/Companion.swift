@@ -60,6 +60,8 @@ struct NoteInsight: Codable, Equatable {
     var hasDetails: Bool { keyPoints != nil }
     /// Details written since the fuller breakdown (the account and the subjects) existed.
     var hasFullDetails: Bool { hasDetails && (story != nil || threads != nil) }
+    /// Its topics open up into specifics, or it has none to open.
+    var hasOpenTopics: Bool { hasFullDetails && (threads ?? []).allSatisfy { $0.points != nil } }
 
     /// The one thing worth noticing. Reflections from before the mirror carried a question and a longer,
     /// gentler observation; for those the takeaway is the closer fit.
@@ -72,10 +74,33 @@ struct NoteInsight: Codable, Equatable {
     var isDeep: Bool { source != .basic }
 }
 
-/// One subject a note covered: "Work deadline", and what was said about it.
+/// One subject a note covered: "Work deadline", the gist of what was said about it, and more to open up.
 struct NoteThread: Codable, Equatable, Hashable {
     var topic: String
+    /// The gist, in a sentence. Notes read before topics opened up hold the whole passage here instead.
     var detail: String
+    /// The specifics behind the gist. Nil for notes read before topics had them; empty when there was nothing to add.
+    var points: [String]? = nil
+    /// The person's own words where the subject comes up, to play it from there.
+    var quote: String? = nil
+    /// The feeling that went with it, one of the app's own words.
+    var feeling: String? = nil
+
+    /// What to show folded: the first sentence, for older notes whose passage is longer.
+    var gist: String { sentences.first ?? detail }
+    /// What opening it adds.
+    var more: [String] {
+        if let points, !points.isEmpty { return points }
+        return Array(sentences.dropFirst())
+    }
+    private var sentences: [String] {
+        guard points?.isEmpty ?? true else { return [detail] }
+        var found: [String] = []
+        detail.enumerateSubstrings(in: detail.startIndex..., options: .bySentences) { sentence, _, _, _ in
+            if let sentence = sentence?.trimmingCharacters(in: .whitespacesAndNewlines), !sentence.isEmpty { found.append(sentence) }
+        }
+        return found
+    }
 }
 
 /// A note's recording, made small to send to the AI.
@@ -283,7 +308,7 @@ enum Companion {
         // The in-depth breakdown comes in the same reply: one request per note instead of two, which
         // doubles how many notes fit in the free tier's per-minute limit.
         let reply = try await client.chat(system: system + "\n\n" + combinedDetailsFormat, user: prompt, json: true,
-                                          maxTokens: 5_000, audio: audio?.wav)
+                                          maxTokens: 4_000, audio: audio?.wav)
         if let object = CloudAI.jsonObject(in: reply), var insight = try? parseCloudInsight(object, model: client.configuration.displayName) {
             if let details = parseDetails(object, transcript: transcript) { insight.apply(details) }
             return insight
@@ -303,13 +328,14 @@ enum Companion {
     static let detailsKeys = """
         {
           "story": "a full account of what you talked about, in the order it came up, in 3 to 7 sentences (60 to 140 words; fewer for a short note). Keep the specifics: names, places, events, numbers, what happened, what you decided, what you are unsure about. Address the person as you. Plain retelling, no interpretation or advice.",
-          "threads": [{"topic": "2 to 5 words naming one subject, e.g. Deadline at work", "detail": "1 to 3 sentences, at most 50 words: what you said about it and how it seemed to sit with you"}],
+          "threads": [{"topic": "2 to 5 words naming one subject, e.g. Deadline at work", "gist": "one sentence, at most 18 words: the heart of what you said about it", "points": ["2 to 4 specifics behind the gist that it doesn't already say, each under 22 words: what happened, who was involved, what you think, what's undecided"], "quote": "4 to 15 words copied exactly from the transcript, from where this subject comes up", "feeling": "one lowercase feeling word that went with it, or empty if it was neutral"}],
           "takeaway": "1 or 2 sentences, at most 40 words, on the most important thing to take from this note: a gentle insight about what seems to matter to you here, not a summary and not a to-do list. Starting with \\"You\\" is fine.",
-          "key_points": ["3 to 5 short points, each under 16 words, on the specific things you talked about: events, people by name, decisions, worries, plans. In the order they came up. Write them as short phrases about \\"you\\" (\\"Called your sister on the way back\\"), never with I, me or my."],
           "quotes": ["2 or 3 phrases copied exactly, word for word, from the transcript (6 to 25 words each) that carried the most feeling or meaning. Copy them exactly; do not fix grammar or join separate sentences."],
           "intentions": ["0 to 3 things you said you would do, decided, or want to change, each under 12 words and making sense on its own (say who or what it is about), as you put them (\\"Call Maya on Sunday\\"). Only what you actually said; usually none."]
         }
-        For a very short or practical note, use fewer points and quotes rather than padding.
+        Give each distinct subject its own thread, in the order they came up: usually 2 to 5, one for a note about one thing, \
+        never more than 6. Write gists and points about "you" ("You haven't told Sam yet"), never with I, me or my. \
+        For a very short or practical note, use fewer threads, points and quotes rather than padding.
         """
 
     static func parseCloudInsight(_ object: [String: Any], model: String) throws -> NoteInsight {
@@ -401,7 +427,7 @@ enum Companion {
         }
         #endif
         guard let cloud,
-              let reply = try? await CloudAI(configuration: cloud, session: session).chat(system: system, user: user, json: true, maxTokens: 800),
+              let reply = try? await CloudAI(configuration: cloud, session: session).chat(system: system, user: user, json: true, maxTokens: 800, effort: "minimal"),
               let object = CloudAI.jsonObject(in: reply) else { return nil }
         return parsePeople(object["people"])
     }
@@ -450,7 +476,7 @@ enum Companion {
         }
         #endif
         guard let cloud,
-              let reply = try? await CloudAI(configuration: cloud, session: session).chat(system: system, user: user, json: true, maxTokens: 200),
+              let reply = try? await CloudAI(configuration: cloud, session: session).chat(system: system, user: user, json: true, maxTokens: 400, effort: "minimal"),
               let object = CloudAI.jsonObject(in: reply) else { return nil }
         return (cleanTitle(object["title"] as? String), NoteInsight.parseMix(object["feeling_mix"]))
     }
@@ -490,7 +516,7 @@ enum Companion {
                 .respond(to: user, generating: GeneratedDetails.self).content {
                 return clean(Details(takeaway: result.takeaway, keyPoints: result.keyPoints, quotes: result.quotes,
                                      intentions: result.intentions, story: result.story,
-                                     threads: zip(result.threadTopics, result.threadDetails).map { NoteThread(topic: $0, detail: $1) }),
+                                     threads: result.threads.map { NoteThread(topic: $0.topic, detail: $0.gist, points: $0.points) }),
                              transcript: text)
             }
         }
@@ -498,7 +524,7 @@ enum Companion {
         guard let cloud else { return nil }
         let user = "Title: \(title)\nTranscript:\n\"\"\"\n\(text.prefix(24_000))\n\"\"\""
         guard let reply = try? await CloudAI(configuration: cloud, session: session)
-                .chat(system: detailsSystem + "\n\n" + detailsFormat, user: user, json: true, maxTokens: 2_500),
+                .chat(system: detailsSystem + "\n\n" + detailsFormat, user: user, json: true, maxTokens: 3_500),
               let object = CloudAI.jsonObject(in: reply) else { return nil }
         return parseDetails(object, transcript: text)
     }
@@ -508,7 +534,9 @@ enum Companion {
         let takeaway = (object["takeaway"] as? String) ?? ""
         let threads = (object["threads"] as? [Any] ?? []).compactMap { item -> NoteThread? in
             guard let dict = item as? [String: Any] else { return nil }
-            return NoteThread(topic: dict["topic"] as? String ?? "", detail: dict["detail"] as? String ?? "")
+            return NoteThread(topic: dict["topic"] as? String ?? "", detail: (dict["gist"] ?? dict["detail"]) as? String ?? "",
+                              points: (dict["points"] as? [Any])?.compactMap { $0 as? String },
+                              quote: dict["quote"] as? String, feeling: dict["feeling"] as? String)
         }
         return clean(Details(takeaway: takeaway, keyPoints: list("key_points"), quotes: list("quotes"),
                              intentions: list("intentions"), story: object["story"] as? String ?? "", threads: threads),
@@ -521,14 +549,25 @@ enum Companion {
             return t.prefix(1).uppercased() + t.dropFirst()
         }
         let takeaway = tidy(raw.takeaway)
-        let points = raw.keyPoints.map(tidy).filter { !$0.isEmpty }.prefix(5)
         // Only words the person really said: a quote must be found in the transcript.
         let quotes = raw.quotes.map(tidy).filter { !$0.isEmpty && QuoteFinder.contains($0, in: transcript) }.prefix(3)
         // Models sometimes fill an empty list with "None" or "Nothing stated"; that's no intention at all.
         let intentions = raw.intentions.map(tidy).filter { !$0.isEmpty && !isPlaceholder($0) }.prefix(3)
         let story = raw.story.trimmingCharacters(in: .whitespacesAndNewlines)
-        let threads = raw.threads.map { NoteThread(topic: tidy($0.topic), detail: tidy($0.detail)) }
-            .filter { !$0.topic.isEmpty && !$0.detail.isEmpty && $0.topic.count <= 50 }.prefix(6)
+        let threads = raw.threads.map { thread in
+            let quote = thread.quote.map(tidy).flatMap { QuoteFinder.contains($0, in: transcript) ? $0 : nil }
+            let feeling = thread.feeling?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return NoteThread(topic: tidy(thread.topic), detail: tidy(thread.detail),
+                              points: (thread.points ?? []).map(tidy).filter { !$0.isEmpty && !isPlaceholder($0) }.prefix(5).map { $0 },
+                              quote: quote, feeling: feeling.flatMap { FeelingColor.area(of: $0) == nil ? nil : $0 })
+        }
+            .filter { !$0.topic.isEmpty && !$0.detail.isEmpty && $0.topic.count <= 50 }
+            .reduce(into: [NoteThread]()) { kept, thread in
+                if !kept.contains(where: { $0.topic.lowercased() == thread.topic.lowercased() }) { kept.append(thread) }
+            }.prefix(6)
+        // The topics' gists stand in for the short points search and backups use, so the AI isn't asked twice.
+        let listed = raw.keyPoints.map(tidy).filter { !$0.isEmpty }
+        let points = (listed.isEmpty ? threads.map(\.gist) : listed).prefix(6)
         guard !takeaway.isEmpty || !points.isEmpty || !story.isEmpty else { return nil }
         return Details(takeaway: takeaway, keyPoints: Array(points), quotes: Array(quotes), intentions: Array(intentions),
                        story: story, threads: Array(threads))
@@ -669,13 +708,22 @@ enum Companion {
 #if canImport(FoundationModels)
 @available(iOS 26, *)
 @Generable
+struct GeneratedThread {
+    @Guide(description: "Two to five words naming the subject, e.g. Deadline at work.")
+    var topic: String
+    @Guide(description: "One sentence, at most 18 words: the heart of what the person said about this subject. Speak to them as you.")
+    var gist: String
+    @Guide(description: "One to four specifics about this same subject that the gist doesn't already say, each under 22 words, about \"you\".", .maximumCount(4))
+    var points: [String]
+}
+
+@available(iOS 26, *)
+@Generable
 struct GeneratedDetails {
     @Guide(description: "A full account of what the person talked about, in order, in 3 to 7 sentences, keeping names, events and specifics. Speak to them as you. No advice.")
     var story: String
-    @Guide(description: "Two to five subjects the note covered, each 2 to 5 words, e.g. Deadline at work.", .maximumCount(5))
-    var threadTopics: [String]
-    @Guide(description: "For each subject above, in the same order, 1 to 3 sentences on what the person said about it and how it sat with them.", .maximumCount(5))
-    var threadDetails: [String]
+    @Guide(description: "Each distinct subject the note covered, in the order they came up.", .maximumCount(5))
+    var threads: [GeneratedThread]
     @Guide(description: "One or two sentences, at most 40 words: the most important thing to take from this note, a gentle insight about what seems to matter to the person. Not a summary or a to-do list.")
     var takeaway: String
     @Guide(description: "Three to five short points, each under 16 words, on the specific things the person talked about: events, people by name, decisions, worries, plans, in the order they came up. Short phrases about \"you\" (\"Called your sister on the way back\"), never with I, me or my.", .maximumCount(5))

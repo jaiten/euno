@@ -28,7 +28,12 @@ enum Backup {
                 if let takeaway = insight.takeaway { out += "> \(takeaway)\n\n" }
                 out += insight.summary + "\n\n"
                 if !insight.question.isEmpty { out += "*\(insight.question)*\n\n" }
-                if let points = insight.keyPoints, !points.isEmpty { out += points.map { "- \($0)" }.joined(separator: "\n") + "\n\n" }
+                if let threads = insight.threads, !threads.isEmpty {
+                    for thread in threads {
+                        out += "**\(thread.topic).** \(thread.detail)\n\n"
+                        if let points = thread.points, !points.isEmpty { out += points.map { "- \($0)" }.joined(separator: "\n") + "\n\n" }
+                    }
+                } else if let points = insight.keyPoints, !points.isEmpty { out += points.map { "- \($0)" }.joined(separator: "\n") + "\n\n" }
             }
             if !note.reflection.isEmpty { out += "**Your thoughts:** \(note.reflection)\n\n" }
             if note.hasWords { out += "### Transcript\n\n\(note.transcript)\n" }
@@ -46,10 +51,12 @@ enum Backup {
 
     static func csv(_ checkIns: [CheckIn]) -> String {
         func field(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
-        var rows = ["date,feelings,how strongly,doing,with,note"]
+        var rows = ["date,feelings,how strongly,energy,sleep,stress,connection,doing,with,note"]
         for c in checkIns.sorted(by: { $0.date < $1.date }) {
-            rows.append([c.date.formatted(.iso8601), (c.emotions ?? []).joined(separator: "; "), c.intensityWord ?? "",
-                         (c.doing ?? []).joined(separator: "; "), (c.with ?? []).joined(separator: "; "), c.note].map(field).joined(separator: ","))
+            let felt = [c.date.formatted(.iso8601), (c.emotions ?? []).joined(separator: "; "), c.intensityWord ?? ""].map(field)
+            let ratings = CheckIn.Measure.allCases.map { m in c.ratings[m].map(String.init) ?? "" }
+            let rest = [(c.doing ?? []).joined(separator: "; "), (c.with ?? []).joined(separator: "; "), c.note].map(field)
+            rows.append((felt + ratings + rest).joined(separator: ","))
         }
         return rows.joined(separator: "\n") + "\n"
     }

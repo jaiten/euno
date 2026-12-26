@@ -123,6 +123,7 @@ enum SmartSearch {
         var parts = [note.title, note.transcript, note.topics.joined(separator: " "), note.reflection]
         if let insight = note.insight {
             parts += [insight.summary, insight.feelings.joined(separator: " "), (insight.keyPoints ?? []).joined(separator: " "),
+                      (insight.threads ?? []).map { "\($0.topic) \(($0.points ?? []).joined(separator: " "))" }.joined(separator: " "),
                       (insight.people ?? []).map { "\($0.name) \($0.relation ?? "")" }.joined(separator: " ")]
         }
         return parts.joined(separator: " ").lowercased()
@@ -169,7 +170,7 @@ enum SmartSearch {
         }
         #endif
         guard let cloud,
-              let reply = try? await CloudAI(configuration: cloud, session: session).chat(system: recapSystem, user: user, json: false, maxTokens: 600)
+              let reply = try? await CloudAI(configuration: cloud, session: session).chat(system: recapSystem, user: user, json: false, maxTokens: 1_500)
         else { return nil }
         return tidy(reply)
     }

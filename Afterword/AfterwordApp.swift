@@ -8,6 +8,7 @@ struct AfterwordApp: App {
         Theme.applyAppearance()
         CheckInReminder.shared.activate()
         Background.register()
+        RecordingPresence.clearLeftovers()
     }
     var body: some Scene {
         WindowGroup {

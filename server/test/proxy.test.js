@@ -232,3 +232,30 @@ test("seconds until midnight Pacific", () => {
   // 23:00 in Los Angeles (07:00 UTC in winter): an hour to go, plus the margin.
   assert.equal(secondsUntilPacificMidnight(Date.UTC(2026, 11, 18, 7, 0, 0)), 3600 + 300);
 });
+
+test("a model that keeps failing is rested, so later requests go straight to the one that works", async () => {
+  const state = { ...makeState() };
+  const calls = [];
+  const fetch = async (url, init) => {
+    const { model } = JSON.parse(init.body);
+    calls.push(model);
+    if (model === LITE) return new Response("{}", { status: 503 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
+  };
+  for (let i = 0; i < 8; i++) {
+    const r = await handle(request(), env, { fetch, limiter: memory(), state, pause: async () => {} });
+    assert.equal(r.status, 200);
+  }
+  assert.equal(calls.filter((m) => m === LITE).length, 2);
+  assert.equal(calls.length, 10);
+});
+
+test("a retired backup doesn't hide that everything else is used up for the day", async () => {
+  const fetch = async (url, init) => JSON.parse(init.body).model === FLASH2
+    ? new Response("{}", { status: 404 })
+    : new Response(JSON.stringify({ error: { details: [{ quotaId: "GenerateRequestsPerDayPerProject" }] } }), { status: 429 });
+  const r = await handle(request(), env, { fetch, limiter: memory(), state: makeState(), pause: async () => {} });
+  assert.equal(r.status, 429);
+  assert.ok(Number(r.headers.get("retry-after")) > 60);
+  assert.match((await r.json()).error.message, /today's free allowance/);
+});

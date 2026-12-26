@@ -18,6 +18,7 @@ targets:
     sources:
       - Afterword
       - Shared
+      - RecordingActivity
       - path: Privacy/App/PrivacyInfo.xcprivacy
         buildPhase: resources
     settings:
@@ -50,6 +51,8 @@ targets:
         NSMicrophoneUsageDescription: Afterword records voice notes on your iPhone so you can transcribe and reflect on them.
         NSHealthUpdateUsageDescription: Afterword saves your check-ins to Apple Health as State of Mind, when you turn that on in Settings.
         NSHealthShareUsageDescription: Afterword only saves check-ins to Apple Health; it doesn't read your health data.
+        # "Still recording" on the lock screen and in the Dynamic Island.
+        NSSupportsLiveActivities: true
         # Keep recording when the screen locks.
         UIBackgroundModes: [audio, processing, fetch]
         BGTaskSchedulerPermittedIdentifiers: [com.jaiten.afterword.analyse, com.jaiten.afterword.refresh]
@@ -72,6 +75,26 @@ targets:
         com.apple.developer.healthkit.access: []
     dependencies:
       - target: AfterwordShare
+      - target: AfterwordWidgets
+  # Draws the recording Live Activity.
+  AfterwordWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widgets
+      - RecordingActivity
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(AFTERWORD_BUNDLE_ID).Widgets
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: Config/Widgets-Info.plist
+      properties:
+        CFBundleDisplayName: Afterword
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
   AfterwordShare:
     type: app-extension
     platform: iOS

@@ -14,7 +14,7 @@ enum FeelingColor {
     /// Extra words people and models use, beyond the check-in grid.
     private static let extra: [String: FeelingArea] = [
         "worried": .highUnpleasant, "uneasy": .highUnpleasant, "on edge": .highUnpleasant, "rushed": .highUnpleasant,
-        "upset": .highUnpleasant, "afraid": .highUnpleasant, "agitated": .highUnpleasant, "conflicted": .highUnpleasant,
+        "upset": .highUnpleasant, "uncertain": .highUnpleasant, "unsure": .highUnpleasant, "afraid": .highUnpleasant, "agitated": .highUnpleasant, "conflicted": .highUnpleasant,
         "glad": .highPleasant, "grateful": .lowPleasant, "thankful": .lowPleasant, "connected": .lowPleasant,
         "amused": .highPleasant, "eager": .highPleasant, "curious": .highPleasant, "accomplished": .highPleasant,
         "exhausted": .lowUnpleasant, "sleepy": .lowUnpleasant, "low": .lowUnpleasant, "heavy": .lowUnpleasant,

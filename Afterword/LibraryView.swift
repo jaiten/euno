@@ -109,7 +109,7 @@ struct LibraryView: View {
                     try? await Task.sleep(for: .milliseconds(900))
                     guard !Task.isCancelled, !result.notes.isEmpty, recap == nil else { return }
                     recapping = true
-                    let answer = await SmartSearch.recap(text, result: result)
+                    let answer = await Pacer.$urgent.withValue(true) { await SmartSearch.recap(text, result: result) }
                     guard !Task.isCancelled else { return }
                     recap = answer; recapping = false
                 } else {
