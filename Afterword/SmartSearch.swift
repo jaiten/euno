@@ -119,11 +119,43 @@ enum SmartSearch {
         return Result(question: question, notes: found, mix: combinedMix(found))
     }
 
+    /// The question as you'd write it: a capital at the start and a question mark at the end.
+    static func asked(_ query: String) -> String {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let last = text.last else { return text }
+        let first = (text.prefix(1).uppercased() + text.dropFirst())
+            .replacingOccurrences(of: #"\bi\b"#, with: "I", options: .regularExpression)
+        let starter = text.lowercased().split(separator: " ").first.map(String.init) ?? ""
+        return questionWords.contains(starter) && !["show", "tell", "summarize", "summarise"].contains(starter) && !".?!".contains(last) ? first + "?" : first
+    }
+
+    /// The line in a note that answers the question: your own words where the topic comes up, or what the AI took from it.
+    static func evidence(in note: VoiceNote, for question: Question) -> NoteSearch.Hit? {
+        guard !question.topics.isEmpty else { return nil }
+        // The word you asked about first, then its everyday relatives.
+        for terms in [question.topics.map { $0[0] }, question.topics.flatMap { $0 }] {
+            if let hit = NoteSearch.hit(for: note, terms: terms), !hit.highlights.isEmpty { return hit }
+        }
+        return nil
+    }
+
+    /// The AI sometimes notes what *didn't* come up ("You didn't mention work"). That isn't about work.
+    static func withoutAbsences(_ text: String) -> String {
+        let absent = #"\b(did not|didn['’]t|do not|don['’]t|does not|doesn['’]t|never|no|not|without)\s+(\w+\s+){0,2}(mention\w*|come up|came up|talk\w* about|bring up|brought up|refer\w*|say anything about|said about)\b"#
+        guard text.range(of: absent, options: [.regularExpression, .caseInsensitive]) != nil else { return text }
+        var kept: [String] = []
+        text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { sentence, _, _, _ in
+            if let sentence, sentence.range(of: absent, options: [.regularExpression, .caseInsensitive]) == nil { kept.append(sentence) }
+        }
+        return kept.joined()
+    }
+
     private static func searchable(_ note: VoiceNote) -> String {
         var parts = [note.title, note.transcript, note.topics.joined(separator: " "), note.reflection]
         if let insight = note.insight {
-            parts += [insight.summary, insight.feelings.joined(separator: " "), (insight.keyPoints ?? []).joined(separator: " "),
-                      (insight.threads ?? []).map { "\($0.topic) \(($0.points ?? []).joined(separator: " "))" }.joined(separator: " "),
+            let read = [insight.summary] + (insight.keyPoints ?? []) + (insight.threads ?? []).flatMap { [$0.topic] + ($0.points ?? []) }
+            parts += read.map(withoutAbsences)
+            parts += [insight.feelings.joined(separator: " "),
                       (insight.people ?? []).map { "\($0.name) \($0.relation ?? "")" }.joined(separator: " ")]
         }
         return parts.joined(separator: " ").lowercased()

@@ -99,7 +99,10 @@ struct FeelingField: View {
     @Binding var spot: FeelingSpot
     @Binding var touched: Bool
     @State private var dragging = false
-    private let blob: CGFloat = 124
+    /// Before you touch it, the shape sways a little to show it can be moved.
+    @State private var sway = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let blob: CGFloat = 104
 
     var body: some View {
         GeometryReader { geo in
@@ -111,9 +114,15 @@ struct FeelingField: View {
                     .scaleEffect((dragging ? 1.08 : 1) * (touched ? 0.82 + 0.1 * Double(spot.intensity) : 1))
                     .shadow(color: .black.opacity(dragging ? 0.18 : 0.08), radius: dragging ? 18 : 8, y: dragging ? 10 : 4)
                     .position(x: geo.size.width / 2 + spot.x * reach.width, y: geo.size.height / 2 - spot.y * reach.height)
+                    .offset(x: !touched && sway ? 9 : !touched && !reduceMotion ? -9 : 0)
                 if !touched {
                     Text("Drag me").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.canvas).allowsHitTesting(false)
+                        .offset(x: sway ? 9 : reduceMotion ? 0 : -9)
                 }
+            }
+            .onAppear {
+                guard !touched, !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true)) { sway = true }
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
@@ -133,10 +142,11 @@ struct FeelingField: View {
     private func corner(_ area: FeelingArea, size: CGSize) -> some View {
         let right = area == .highPleasant || area == .lowPleasant, top = area == .highPleasant || area == .highUnpleasant
         let here = touched && spot.area == area
-        return RadialGradient(colors: [area.color.opacity(here ? 0.5 : 0.26), area.color.opacity(0)],
-                              center: UnitPoint(x: right ? 1 : 0, y: top ? 0 : 1), startRadius: 0, endRadius: size.width * 0.62)
+        return RadialGradient(colors: [area.color.opacity(here ? 0.55 : 0.34), area.color.opacity(0)],
+                              center: UnitPoint(x: right ? 1 : 0, y: top ? 0 : 1), startRadius: 0, endRadius: size.width * 0.7)
             .overlay(alignment: Alignment(horizontal: right ? .trailing : .leading, vertical: top ? .top : .bottom)) {
-                Text(area.plainName).font(.subheadline.weight(here ? .bold : .semibold)).foregroundStyle(area.textColor).padding(16)
+                Text(area.plainName).font(.subheadline.weight(here ? .bold : .semibold)).foregroundStyle(area.textColor).padding(14)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                     .opacity(here && spot.intensity == 3 ? 0 : 1)   // the shape is on top of it, and the heading says it
             }
             .allowsHitTesting(false)
@@ -156,18 +166,18 @@ struct RatingBar: View {
     var body: some View {
         let share = Double(value ?? 0) / 5
         HStack(spacing: 12) {
-            Image(systemName: measure.symbol).font(.body.weight(.semibold)).frame(width: 24)
+            Image(systemName: measure.symbol).font(.subheadline.weight(.semibold)).frame(width: 24)
                 .symbolEffect(.bounce, value: value)
                 .foregroundStyle(measure.textColor)
-            Text(value == nil ? measure.question : measure.label).font(.body.weight(.medium)).foregroundStyle(Theme.ink)
+            Text(value == nil ? measure.question : measure.label).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink)
             Spacer(minLength: 8)
             if let value {
-                Text(measure.levelWords[value - 1]).font(.system(.headline, design: .serif, weight: .semibold))
+                Text(measure.levelWords[value - 1]).font(.system(.subheadline, design: .serif, weight: .semibold))
                     .foregroundStyle(Theme.ink).contentTransition(.opacity)
             }
         }
-        .padding(.horizontal, 18)
-        .frame(maxWidth: .infinity, minHeight: 64)
+        .padding(.horizontal, 16).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 48)
         .background(alignment: .leading) {
             GeometryReader { geo in
                 Rectangle().fill(measure.color.opacity(0.32)).frame(width: geo.size.width * share)
@@ -176,7 +186,7 @@ struct RatingBar: View {
             }
         }
         .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .contentShape(Rectangle())
         .gesture(SpatialTapGesture().onEnded { tap in
             let level = level(at: tap.location.x)

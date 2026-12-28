@@ -1,167 +1,196 @@
+import CoreTransferable
 import SwiftUI
 
-/// Settings: how recordings play, your data (backup, export, Apple Health), and Recently deleted.
+/// Settings: one line each, with what it's set to on the right.
 struct SettingsView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var health = HealthSync.shared
+    // Redraws the Reminders row when one is turned on.
+    @ObservedObject private var reminder = CheckInReminder.shared
     @State private var rate = Playback.rate
     @State private var skipSilence = Playback.skipSilence
+    @State private var autoplay = Playback.autoplay
     @State private var includeAudio = true
     @State private var exporting = false
     @State private var backup: BackupDocument?
     @State private var restoring = false
-    @State private var healthNote: String?
-    @State private var sendingPast = false
+    @State private var stored: Int?
+    @State private var notice: String?
     @AppStorage(WeekStart.key) private var weekStart = 0
+    @AppStorage("lastBackup") private var lastBackup = 0.0
 
     var body: some View {
         NavigationStack {
             CardList {
                 Section {
+                    NavigationLink { RemindersView() } label: { row("Reminders", "bell", RemindersView.summary) }
                     Picker(selection: $weekStart) {
-                        Text("Region default (\(WeekStart.dayName(WeekStart.regionDay)))").tag(0)
+                        Text("Region (\(WeekStart.dayName(WeekStart.regionDay)))").tag(0)
                         ForEach([2, 1, 7], id: \.self) { Text(WeekStart.dayName($0)).tag($0) }
-                    } label: { Label("Week starts on", systemImage: "calendar") }
+                    } label: { row("Week starts", "calendar") }
                     .onChange(of: weekStart) { _, _ in library.objectWillChange.send() }
-                } header: { SectionLabel("Weeks") } footer: {
-                    Text("Weeks run \(WeekStart.range). Week summaries on Home and in History follow this, and are rewritten for the new weeks.").foregroundStyle(.secondary)
                 }
-
                 Section {
+                    Toggle(isOn: $autoplay) { row("Play notes when opened", "play") }
                     Picker(selection: $rate) {
                         ForEach(Playback.speeds.sorted(), id: \.self) { Text(Playback.label($0)).tag($0) }
-                    } label: { Label("Speed", systemImage: "gauge.with.dots.needle.50percent") }
-                    Toggle(isOn: $skipSilence) { Label("Skip silences", systemImage: "forward.end.alt") }
-                } header: { SectionLabel("Playback") } footer: {
-                    Text("Skip silences jumps over long pauses. You can also tap the speed next to any player.").foregroundStyle(.secondary)
-                }
-
+                    } label: { row("Speed", "gauge.with.dots.needle.50percent") }
+                    Toggle(isOn: $skipSilence) { row("Skip silences", "forward.end.alt") }
+                } header: { SectionLabel("Playback") }
                 Section {
-                    Toggle(isOn: Binding(get: { includeAudio }, set: { includeAudio = $0 })) {
-                        Label("Include recordings", systemImage: "waveform")
-                    }
                     Button {
                         backup = BackupDocument(wrapper: library.backupWrapper(includeAudio: includeAudio)); exporting = true
-                    } label: { Label("Back up to Files", systemImage: "externaldrive.badge.icloud") }
-                    ShareLink(item: Backup.markdown(notes: library.notes, checkIns: library.checkIns),
-                              preview: SharePreview("Afterword notes")) {
-                        Label("Share everything as text", systemImage: "doc.plaintext")
+                    } label: {
+                        row("Back up now", "square.and.arrow.down",
+                            lastBackup == 0 ? "Never" : Date(timeIntervalSince1970: lastBackup).formatted(.dateTime.month(.abbreviated).day()))
                     }
-                    Button { restoring = true } label: { Label("Restore from a backup", systemImage: "arrow.counterclockwise") }
-                } header: { SectionLabel("Backup & export") } footer: {
-                    Text("A backup is a folder: a readable Afterword.md with every reflection and transcript, your check-ins as a spreadsheet, and the recordings. Save it to iCloud Drive to keep it off this iPhone. Restoring adds what's missing and never overwrites. Your iPhone's iCloud Backup includes Afterword too.")
-                        .foregroundStyle(.secondary)
-                }
-
+                    .buttonStyle(.plain)
+                    Toggle(isOn: $includeAudio) { row("Include recordings", "waveform") }
+                    Button { restoring = true } label: { row("Restore", "arrow.uturn.backward") }.buttonStyle(.plain)
+                    ShareLink(item: NotesExport(notes: library.notes, checkIns: library.checkIns), preview: SharePreview("Afterword notes")) {
+                        row("Share as text", "doc.plaintext")
+                    }
+                    .buttonStyle(.plain)
+                    if let notice { Text(notice).font(.footnote).foregroundStyle(.secondary) }
+                } header: { SectionLabel("Backup") }
                 Section {
-                    Toggle(isOn: Binding(get: { health.enabled }, set: { on in
-                        if on { Task { if await health.turnOn() { healthNote = nil } } } else { health.enabled = false }
-                    })) { Label("Save check-ins to Health", systemImage: "heart.text.square") }
-                    .disabled(!health.available)
-                    if health.enabled {
-                        Button {
-                            sendingPast = true
-                            Task {
-                                let count = await health.saveAll(library.checkIns)
-                                healthNote = "Saved \(count) \(count == 1 ? "check-in" : "check-ins") to Health."
-                                sendingPast = false
-                            }
-                        } label: {
-                            HStack { Label("Send past check-ins", systemImage: "clock.arrow.circlepath"); Spacer(); if sendingPast { ProgressView() } }
-                        }
-                        .disabled(sendingPast || library.checkIns.isEmpty)
-                    }
-                    if let note = healthNote ?? health.lastError { Text(note).font(.footnote).foregroundStyle(.secondary) }
-                } header: { SectionLabel("Apple Health") } footer: {
-                    Text("Each check-in becomes a State of Mind in Health: how pleasant it felt, its words, and what you were doing. Afterword never reads your health data.")
-                        .foregroundStyle(.secondary)
+                    NavigationLink { HealthView() } label: { row("Apple Health", "heart", health.enabled ? "On" : "Off") }
+                    NavigationLink { ProgressDetailView(embedded: true) } label: { row("AI use", "sparkle", "\(AIAllowance.usedToday()) today") }
+                    NavigationLink { StorageView() } label: { row("Storage", "internaldrive", stored.map { Int64($0).formatted(.byteCount(style: .file)) } ?? "") }
+                    NavigationLink { RecentlyDeletedView() } label: { row("Recently deleted", "trash", library.trash.isEmpty ? "" : "\(library.trash.count)") }
+                    NavigationLink { DuplicatesView() } label: { row("Duplicates", "square.on.square") }
                 }
-
-                Section {
-                    NavigationLink { RecentlyDeletedView() } label: {
-                        HStack {
-                            Label("Recently deleted", systemImage: "trash")
-                            Spacer()
-                            if !library.trash.isEmpty { Text("\(library.trash.count)").foregroundStyle(.secondary) }
-                        }
-                    }
-                    NavigationLink { DuplicatesView() } label: { Label("Duplicates", systemImage: "square.on.square") }
-                    NavigationLink { StorageView() } label: { Label("Storage", systemImage: "internaldrive") }
-                } footer: { Text("Recently deleted keeps notes for 30 days.").foregroundStyle(.secondary) }
+                Section { NavigationLink { HelpView() } label: { row("Help and privacy", "questionmark.circle") } }
             }
             .listStyle(.insetGrouped)
+            .listSectionSpacing(18)
             .edgeFades()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
             .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
+            .task(id: library.trash.count) { stored = await library.storageUse().total }
             .onChange(of: rate) { Playback.rate = rate }
             .onChange(of: skipSilence) { Playback.skipSilence = skipSilence }
+            .onChange(of: autoplay) { Playback.autoplay = autoplay }
             .fileExporter(isPresented: $exporting, document: backup, contentType: .folder,
                           defaultFilename: Backup.folderName()) { result in
-                if case .success = result { library.message = "Backup saved." }
-                if case .failure(let error) = result { library.message = "Couldn't save the backup: \(error.localizedDescription)" }
+                switch result {
+                case .success: lastBackup = Date().timeIntervalSince1970; notice = "Backup saved."
+                case .failure(let error): notice = "Couldn't save the backup: \(error.localizedDescription)"
+                }
                 backup = nil
             }
             .fileImporter(isPresented: $restoring, allowedContentTypes: [.folder]) { result in
-                if case .success(let url) = result { library.restoreBackup(from: url) }
+                // The library's own message shows on Home, behind this sheet, so repeat it here.
+                if case .success(let url) = result { library.restoreBackup(from: url); notice = library.message }
             }
         }
         .tint(Theme.accent)
     }
+
+    private func row(_ title: String, _ symbol: String, _ value: String = "") -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).foregroundStyle(Theme.accent).frame(width: 26)
+            Text(title).foregroundStyle(Theme.ink)
+            Spacer(minLength: 8)
+            if !value.isEmpty { Text(value).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
 }
 
-/// Notes you deleted in the last 30 days: bring one back, or delete it for good.
+/// Everything as one readable document, written only when you pick where it goes.
+struct NotesExport: Transferable {
+    let notes: [VoiceNote], checkIns: [CheckIn]
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .utf8PlainText) { Data(Backup.markdown(notes: $0.notes, checkIns: $0.checkIns).utf8) }
+            .suggestedFileName("Afterword.txt")
+    }
+}
+
+/// Settings → Apple Health.
+struct HealthView: View {
+    @EnvironmentObject private var library: LibraryStore
+    @ObservedObject private var health = HealthSync.shared
+    @State private var note: String?
+    @State private var sending = false
+    var body: some View {
+        CardList {
+            Section {
+                Toggle("Save check-ins to Health", isOn: Binding(get: { health.enabled }, set: { on in
+                    if on { Task { if await health.turnOn() { note = nil } } } else { health.enabled = false }
+                }))
+                .disabled(!health.available)
+                if health.enabled {
+                    Button {
+                        sending = true
+                        Task {
+                            let count = await health.saveAll(library.checkIns)
+                            note = "Saved \(count) \(count == 1 ? "check-in" : "check-ins")."
+                            sending = false
+                        }
+                    } label: { HStack { Text("Send past check-ins").foregroundStyle(Theme.accent); Spacer(); if sending { ProgressView() } } }
+                    .disabled(sending || library.checkIns.isEmpty)
+                }
+                if let note = note ?? health.lastError { Text(note).font(.footnote).foregroundStyle(.secondary) }
+            } footer: { Text("Afterword never reads your health data.").foregroundStyle(.secondary) }
+        }
+        .navigationTitle("Apple Health")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Notes you deleted in the last 30 days: hear one, bring it back, or delete them all for good.
 struct RecentlyDeletedView: View {
     @EnvironmentObject private var library: LibraryStore
+    @StateObject private var player = AudioPlayer()
     @State private var confirmEmpty = false
     @State private var purging: VoiceNote?
 
     var body: some View {
         CardList {
             if library.trash.isEmpty {
-                ContentUnavailableView("Nothing deleted", systemImage: "trash",
-                                       description: Text("Notes you delete stay here for 30 days, in case you change your mind."))
+                ContentUnavailableView("Nothing deleted", systemImage: "trash", description: Text("Deleted notes wait here for 30 days."))
                     .listRowBackground(Color.clear)
             } else {
                 Section {
                     ForEach(library.trash) { note in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(note.title).font(.system(.headline, design: .serif, weight: .medium)).lineLimit(2)
-                            Text(daysLeft(note) + " · " + note.recordedAt.formatted(date: .abbreviated, time: .shortened))
-                                .font(.footnote).foregroundStyle(.secondary)
+                        HStack(spacing: 12) {
+                            if note.hasAudio { PlayButton(url: library.audioURL(note), size: 36, player: player) }
+                            VStack(alignment: .leading, spacing: 2) {
+                                NoteTitle(note: note).lineLimit(2)
+                                Text(daysLeft(note)).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            Button("Restore") { player.stop(); withAnimation { library.restore(note.id) } }
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent).buttonStyle(.borderless)
                         }
                         .padding(.vertical, 2)
-                        .swipeActions(edge: .leading) {
-                            Button { withAnimation { library.restore(note.id) } } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
-                                .tint(Theme.Palette.sage)
-                        }
-                        .swipeActions(edge: .trailing) {
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) { purging = note } label: { Label("Delete", systemImage: "trash") }
                         }
-                        .contextMenu {
-                            Button { library.restore(note.id) } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
-                            Button(role: .destructive) { purging = note } label: { Label("Delete now", systemImage: "trash") }
-                        }
                     }
-                } footer: { Text("Swipe right to restore, left to delete for good.").foregroundStyle(.secondary) }
+                }
+                Section {
+                    Button(role: .destructive) { confirmEmpty = true } label: { Text("Delete all").foregroundStyle(Theme.destructive) }
+                }
             }
         }
         .listStyle(.insetGrouped)
+        .edgeFades()
         .navigationTitle("Recently deleted")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if !library.trash.isEmpty {
-                Button("Delete all", role: .destructive) { confirmEmpty = true }.tint(Theme.destructive)
-            }
-        }
+        .onDisappear { player.stop() }
         .confirmationDialog("Delete \(library.trash.count) \(library.trash.count == 1 ? "note" : "notes") for good?",
                             isPresented: $confirmEmpty, titleVisibility: .visible) {
-            Button("Delete for good", role: .destructive) { library.purge(Set(library.trash.map(\.id))) }
+            Button("Delete for good", role: .destructive) { player.stop(); library.purge(Set(library.trash.map(\.id))) }
         } message: { Text("Their recordings, transcripts and reflections can't be brought back.") }
         .confirmationDialog("Delete “\(purging?.title ?? "")” for good?", isPresented: Binding(get: { purging != nil }, set: { if !$0 { purging = nil } }),
                             titleVisibility: .visible) {
-            Button("Delete for good", role: .destructive) { if let note = purging { library.purge([note.id]) } }
+            Button("Delete for good", role: .destructive) { if let note = purging { player.stop(); library.purge([note.id]) } }
         } message: { Text("This can't be undone.") }
     }
 

@@ -1,144 +1,120 @@
 import SwiftUI
 
-/// Where every note stands, why some aren't done yet, and how the week summaries are coming along.
+/// Where the AI stands: a tick when everything's read, only the notes that need you, and today's requests.
 struct ProgressDetailView: View {
+    var embedded = false
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
-
-    private var notes: [VoiceNote] { library.notes }
-    private var withWords: [VoiceNote] { notes.filter { $0.hasWords } }
-    private var analysed: Int { notes.filter { $0.insight?.isDeep == true }.count }
-    private var queued: Int { notes.filter { $0.status == .queued }.count }
-    private var working: Int { notes.filter { $0.status == .processing }.count + library.reflecting.count }
-    private var simple: Int { library.notesWithSimpleReflections.count }
-    private var needDetails: Int { notes.filter { $0.insight?.isDeep == true && $0.insight?.hasDetails == false && $0.hasWords }.count }
-    private var failed: Int { notes.filter { $0.status == .failed }.count }
-    private var quiet: Int { notes.filter { $0.isQuiet }.count }
-    /// Notes that can be analysed at all: everything except quiet ones and ones that couldn't be heard.
-    private var analysable: Int { max(1, notes.count - quiet - failed) }
-
-    private var weeks: [Period] { library.recentWeeks.filter { !library.entries(in: $0).notes.filter { $0.hasWords }.isEmpty } }
+    @State private var showAll = false
 
     var body: some View {
-        NavigationStack {
-            CardList {
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("\(analysed) of \(analysable) notes analysed")
-                            .font(Theme.Fonts.title)
-                        ProgressView(value: Double(analysed), total: Double(analysable))
-                            .tint(Theme.accent)
-                        Text(summaryLine).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 6)
-                }
-
-                Section {
-                    stat("Analysed by Afterword AI", analysed, "sparkles", Theme.ember)
-                    if working > 0 { stat("Working on now", working, "waveform", Theme.accent) }
-                    stat("Waiting their turn", queued, "tray", Theme.ink3,
-                         detail: queued > 0 ? (library.pausedByYou ? "Paused by you. Tap Analyze now to carry on." : nil) : nil)
-                    stat("Simple reading only", simple, "text.quote", Theme.ink3, detail: simple > 0 ? simpleDetail : nil)
-                    stat("Waiting for key points and quotes", needDetails, "text.alignleft", Theme.ink3,
-                         detail: needDetails > 0 ? "Added 25 at a time, in the background." : nil)
-                    stat("Couldn't make out", failed, "exclamationmark.circle", Theme.warning,
-                         detail: failed > 0 ? "Open one to try again or type what you said." : nil)
-                    stat("Quiet or too short", quiet, "speaker.slash", Theme.ink3)
-                } header: { SectionLabel("Notes") }
-
-                Section {
-                    stat("AI requests used today", AIAllowance.usedToday(), "gauge.with.dots.needle.33percent", Theme.ink3, total: AIAllowance.dailyRequests)
-                }
-
-                if queued + simple + needDetails > 0 { awaySection }
-
-                Section {
-                    let written = weeks.filter { library.periodOverviews[$0.id] != nil }.count
-                    let retrying = weeks.filter { library.overviewFailedAt[$0.id] != nil }.count
-                    stat("Weeks with a summary", written, "calendar", Theme.ember, total: weeks.count)
-                    if library.overviewLoading { stat("Writing one now", 1, "calendar.badge.clock", Theme.accent) }
-                    if retrying > 0 {
-                        stat("Trying again soon", retrying, "clock.arrow.circlepath", Theme.ink3,
-                             detail: "Afterword AI didn't answer; each waits 10 minutes before another go.")
-                    }
-                } header: { SectionLabel("Week summaries") }
-
-                // One button: pause, or carry on once paused.
-                Section {
-                    if library.processing {
-                        Button(library.paused ? "Pausing…" : "Pause") { library.paused = true; library.pausedByYou = true }
-                            .disabled(library.paused)
-                    } else if queued > 0 {
-                        Button("Resume") { library.pausedByYou = false; Task { await library.processQueue() } }
-                    }
-                }
+        if embedded { content } else {
+            NavigationStack {
+                content
+                    .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.fontWeight(.semibold) } }
             }
-            .navigationTitle("Progress")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
 
-    private var summaryLine: String {
-        if let until = AIAllowance.blockedUntil {
-            return "Afterword AI has used today's free allowance. It carries on by itself around \(until.formatted(date: .omitted, time: .shortened)); transcribing goes on meanwhile."
+    private var content: some View {
+        let notes = library.notes
+        let failed = notes.filter { $0.status == .failed }
+        // Ones you've written something on, or typed, are already dealt with.
+        let quiet = notes.filter { $0.isQuiet && $0.reflection.isEmpty }
+        let read = notes.filter { $0.insight?.isDeep == true }.count
+        let total = max(read, notes.count - failed.count - notes.filter(\.isQuiet).count)
+        let queued = notes.filter { $0.status == .queued }.count
+        let caughtUp = read >= total && queued == 0 && !library.processing
+        let needs = (failed + quiet).sorted { $0.recordedAt > $1.recordedAt }
+        return CardList {
+            Section {
+                VStack(spacing: 10) {
+                    if caughtUp {
+                        Image(systemName: "checkmark").font(.system(size: 40, weight: .medium)).foregroundStyle(Theme.accent)
+                            .padding(.bottom, 4).accessibilityHidden(true)
+                        Text("All caught up").font(Theme.Fonts.title)
+                        Text("\(read) \(read == 1 ? "note" : "notes") read").font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        Text("\(read) of \(total) read").font(Theme.Fonts.title).contentTransition(.numericText())
+                        ProgressView(value: Double(read), total: Double(max(1, total))).tint(Theme.accent).padding(.horizontal, 24)
+                        if let line = statusLine(queued: queued) { Text(line).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center) }
+                        if library.processing {
+                            Button(library.paused ? "Pausing…" : "Pause") { library.paused = true; library.pausedByYou = true }
+                                .buttonStyle(PillButtonStyle()).disabled(library.paused)
+                        } else if queued > 0 {
+                            Button("Resume") { library.pausedByYou = false; Task { await library.processQueue() } }.buttonStyle(PillButtonStyle(filled: true))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+                .listRowBackground(Color.clear)
+            }
+            if !caughtUp { away }
+            if !needs.isEmpty {
+                Section {
+                    ForEach(showAll ? needs : Array(needs.prefix(5))) { note in
+                        NavigationLink(value: note.id) {
+                            HStack(spacing: 14) {
+                                Image(systemName: note.status == .failed ? "exclamationmark.circle" : "waveform")
+                                    .foregroundStyle(note.status == .failed ? Theme.warning : Theme.accent).frame(width: 24)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(note.status == .failed ? "Couldn\u{2019}t make out" : note.isTooShortToHear ? "Too short" : "No words in it")
+                                    Text("\(note.title), \(note.recordedAt.formatted(.dateTime.month(.abbreviated).day()))")
+                                        .font(.footnote).foregroundStyle(.secondary).oneLine()
+                                }
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                    if !showAll, needs.count > 5 {
+                        Button("Show all \(needs.count)") { withAnimation { showAll = true } }.foregroundStyle(Theme.accent)
+                    }
+                } header: { SectionLabel("Needs you") }
+            }
+            Section {
+                let used = AIAllowance.usedToday()
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("Requests")
+                        Spacer()
+                        Text("\(used) of \(AIAllowance.dailyRequests.formatted())").fontWeight(.semibold).monospacedDigit()
+                    }
+                    ProgressView(value: Double(min(used, AIAllowance.dailyRequests)), total: Double(AIAllowance.dailyRequests)).tint(Theme.accent)
+                }
+                .padding(.vertical, 6)
+            } header: { SectionLabel("AI today") }
         }
+        .edgeFades()
+        .navigationTitle(embedded ? "AI use" : "Progress")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func statusLine(queued: Int) -> String? {
+        if let until = AIAllowance.blockedUntil { return "Today\u{2019}s free allowance is used. Carries on around \(until.formatted(date: .omitted, time: .shortened))." }
         if library.processing { return library.progress.isEmpty ? "Working…" : library.progress }
-        if queued + simple + needDetails == 0 { return "All caught up." }
-        return "Afterword works through the rest on its own, in the app and while you're away."
+        if queued > 0 { return library.pausedByYou ? "Paused" : nil }
+        return "Carries on by itself."
     }
 
-    /// Whether iOS will let Afterword keep working with the app closed, and what to change if not.
-    private var awaySection: some View {
+    /// Only when something in iOS stops the work from going on while the app is closed.
+    @ViewBuilder private var away: some View {
         let refresh = UIApplication.shared.backgroundRefreshStatus
-        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        return Section {
-            VStack(alignment: .leading, spacing: 8) {
-                if refresh != .available {
-                    Label("Background App Refresh is off", systemImage: "exclamationmark.circle").foregroundStyle(Theme.warning)
-                    Text(refresh == .restricted
-                         ? "This iPhone doesn't allow it (Screen Time or a profile), so Afterword only works while it's open."
-                         : "Turn it on in Settings › General › Background App Refresh, so Afterword keeps working when you leave the app.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                    if refresh == .denied {
-                        Button("Open Settings") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                        }.font(.subheadline.weight(.semibold))
-                    }
-                } else if lowPower {
-                    Label("Low Power Mode is on", systemImage: "battery.25").foregroundStyle(Theme.warning)
-                    Text("iOS holds background work until it's off, so Afterword mostly works while it's open.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                } else {
-                    Label("Keeps going while you're away", systemImage: "moon.zzz").foregroundStyle(Theme.ink)
-                    Text("Afterword finishes what it's on when you leave, then iOS gives it more time while your iPhone is idle, most of all overnight on the charger. Leaving the app doesn't lose anything, but swiping it away in the app switcher stops this until you open it again.")
-                        .font(.subheadline).foregroundStyle(.secondary)
+        if refresh == .denied {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Background App Refresh is off").foregroundStyle(Theme.warning)
+                    Text("Turn it on and Afterword keeps reading while it\u{2019}s closed.").font(.subheadline).foregroundStyle(.secondary)
+                    Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent).buttonStyle(.borderless)
                 }
+                .padding(.vertical, 4)
             }
-            .padding(.vertical, 4)
-        } header: { SectionLabel("While you're away") }
-    }
-
-    private var simpleDetail: String {
-        if let failed = library.lastDeepenFailure {
-            let wait = max(0, LibraryStore.deepenRetryAfter - Date().timeIntervalSince(failed))
-            if wait > 0 { return "Afterword AI was busy. Trying again in about \(Int(wait / 60) + 1) min." }
+        } else if refresh == .restricted {
+            Section { Text("This iPhone only lets Afterword read while it\u{2019}s open.").font(.subheadline).foregroundStyle(.secondary) }
+        } else if ProcessInfo.processInfo.isLowPowerModeEnabled {
+            Section { Text("Low Power Mode is on, so Afterword reads only while it\u{2019}s open.").font(.subheadline).foregroundStyle(.secondary) }
         }
-        return "Afterword AI was busy when these were done. It goes back over them on its own."
-    }
-
-    private func stat(_ title: String, _ count: Int, _ symbol: String, _ color: Color, total: Int? = nil, detail: String? = nil) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: symbol).foregroundStyle(color).frame(width: 22)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                if let detail { Text(detail).font(.footnote).foregroundStyle(.secondary) }
-            }
-            Spacer(minLength: 8)
-            Text(total.map { "\(count) of \($0)" } ?? "\(count)")
-                .font(.body.monospacedDigit().weight(.semibold))
-                .foregroundStyle(count == 0 ? Theme.ink3 : Theme.ink)
-        }
-        .accessibilityElement(children: .combine)
     }
 }

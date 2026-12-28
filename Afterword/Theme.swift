@@ -183,8 +183,9 @@ extension View {
         foregroundStyle(Theme.ink, Theme.ink2, Theme.ink3).tint(Theme.accent)
     }
     /// Warm canvas behind a List, with warm cards for its rows.
-    func afterwordList(tint: Color? = nil) -> some View {
+    func afterwordList(tint: Color? = nil, top: CGFloat = 10) -> some View {
         scrollContentBackground(.hidden)
+            .contentMargins(.top, top, for: .scrollContent)
             .background { Backdrop(tint: tint) }
     }
     /// A row background that follows the screen's card colour.
@@ -294,6 +295,8 @@ extension TimeInterval {
 struct EdgeFades: ViewModifier {
     /// Off on screens with a large title, which sits where the top fade would.
     var top = true
+    /// Off where something solid is pinned to the bottom.
+    var bottom = true
     func body(content: Content) -> some View {
         content.overlay {
             GeometryReader { geo in
@@ -304,7 +307,7 @@ struct EdgeFades: ViewModifier {
                     Spacer(minLength: 0)
                     LinearGradient(stops: [.init(color: Theme.canvas.opacity(0), location: 0), .init(color: Theme.canvas.opacity(0.92), location: 0.45),
                                            .init(color: Theme.canvas, location: 1)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: geo.safeAreaInsets.bottom + 30)
+                        .frame(height: bottom ? geo.safeAreaInsets.bottom + 30 : 0)
                 }
                 .ignoresSafeArea()
             }
@@ -315,17 +318,45 @@ struct EdgeFades: ViewModifier {
 }
 
 extension View {
-    func edgeFades(top: Bool = true) -> some View { modifier(EdgeFades(top: top)) }
+    func edgeFades(top: Bool = true, bottom: Bool = true) -> some View { modifier(EdgeFades(top: top, bottom: bottom)) }
 }
 
 /// A List on Afterword's warm canvas, with every row on a warm card unless the row sets its own background.
 struct CardList<Content: View>: View {
     var tint: Color?
+    /// Space above the first row. Pages that open with a bare title use 0 and pad the title instead, because the
+    /// row's rounded corner clips whatever sits right at its top.
+    var top: CGFloat = 10
     @ViewBuilder var content: Content
     var body: some View {
         // Ink is set on the list itself, so toolbar buttons attached outside it keep the oxblood tint.
         List { Group { content }.listRowBackground(Theme.card) }
             .afterwordStyle()
-            .afterwordList(tint: tint)
+            .afterwordList(tint: tint, top: top)
     }
+}
+
+/// Draws text with room around it. Slanted serif letters lean past their own edge, and iOS cuts off what sticks out.
+@available(iOS 18, *)
+private struct RoomyText: TextRenderer {
+    var displayPadding: EdgeInsets { EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10) }
+    func draw(layout: Text.Layout, in context: inout GraphicsContext) { for line in layout { context.draw(line) } }
+}
+
+extension View {
+    /// For italic text, so the last letter of a line isn't clipped.
+    @ViewBuilder func uncutItalics() -> some View {
+        if #available(iOS 18, *) { textRenderer(RoomyText()) } else { self }
+    }
+}
+
+private struct OneLine: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var size
+    let large: Int
+    func body(content: Content) -> some View { content.lineLimit(size.isAccessibilitySize ? large : 1) }
+}
+
+extension View {
+    /// One line, or up to three when the text is set very large, where one line would cut most of it off.
+    func oneLine(large: Int = 3) -> some View { modifier(OneLine(large: large)) }
 }

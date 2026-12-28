@@ -13,90 +13,61 @@ struct GreetingHeader: View {
         }
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             Eyebrow(now.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-            Text(greeting).font(Theme.Fonts.display)
+            Text(greeting).font(Theme.Fonts.title)
             Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .listRowBackground(Color.clear)
         // Clear of the row's rounded corner, which would otherwise clip the date's first letter.
-        .padding(.top, 22).padding(.bottom, 12).padding(.leading, 2)
+        .padding(.top, 14).padding(.bottom, 14).padding(.leading, 2)
         .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
         .accessibilityElement(children: .combine)
     }
 }
 
-/// The check-in, before and after: a tiny mood grid to tap, or today's words in their colour.
-struct CheckInCard: View {
-    let today: CheckIn?
-    let streak: Int
-    let open: () -> Void
-
+/// The four kinds of feeling as coloured chips, the same colours as the check-in. One tap filters, another clears it.
+struct FeelingFilter: View {
+    @Binding var selection: FeelingArea?
+    let count: Int
     var body: some View {
-        Button(action: open) {
-            if let today, let words = today.feelingText {
-                let color = today.area?.textColor ?? today.mood.textColor
-                HStack(alignment: .center, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Eyebrow("Today's check-in")
-                        (today.coloredFeelingText ?? Text(words.lowercased()).foregroundColor(color))
-                            .font(.system(.title2, design: .serif, weight: .semibold))
-                            .multilineTextAlignment(.leading)
-                        let context = ([today.intensityWord.map { "Felt it \($0 == "quite" ? "quite a bit" : $0 == "very" ? "strongly" : $0)" }].compactMap { $0 }
-                                       + CheckIn.Measure.allCases.compactMap { m in today.ratings[m].map { "\(m.label): \(m.levelWords[$0 - 1].lowercased())" } }.prefix(2)).joined(separator: " · ")
-                        if !context.isEmpty { Text(context).font(.footnote).foregroundStyle(.secondary) }
-                    }
-                    Spacer(minLength: 0)
-                    if streak > 1 { StreakBadge(days: streak, color: color) }
-                }
-                .padding(.vertical, 6)
-            } else {
-                HStack(spacing: 16) {
-                    MiniMoodGrid().frame(width: 52, height: 52)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("How are you feeling?").font(.system(.title3, design: .serif, weight: .semibold)).foregroundStyle(.primary)
-                        Text(streak > 0 ? "Keep your \(streak)-day streak going." : "Thirty seconds. No recording needed.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                }
-                .padding(.vertical, 6)
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(selection.map { "\($0.plainName) notes" } ?? "All notes").font(Theme.Fonts.title)
+                    .contentTransition(.opacity)
+                Text("\(count) \(count == 1 ? "note" : "notes")").font(.subheadline).foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+            }
+            .accessibilityElement(children: .combine)
+            WrapLayout(spacing: 6) {
+                ForEach([FeelingArea.highPleasant, .lowPleasant, .lowUnpleasant, .highUnpleasant]) { area in chip(area) }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .listRowBackground(Color.clear)
+        .padding(.top, 14).padding(.bottom, 4).padding(.leading, 2)
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
+    }
+
+    private func chip(_ area: FeelingArea) -> some View {
+        let on = selection == area
+        return Button {
+            withAnimation(.snappy) { selection = on ? nil : area }
+        } label: {
+            HStack(spacing: 6) {
+                if !on { Circle().fill(area.color).frame(width: 9, height: 9) }
+                Text(area.plainName)
+                if on { Image(systemName: "xmark").font(.caption2.weight(.bold)) }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(on ? Color(uiColor: .systemBackground) : area.textColor)
+            .padding(.horizontal, 11).frame(minHeight: 38)
+            .background(on ? AnyShapeStyle(area.textColor) : AnyShapeStyle(area.color.opacity(0.15)), in: Capsule())
+            .fixedSize()
+        }
         .buttonStyle(.plain)
-        .contentShape(Rectangle())
-        .accessibilityLabel(today == nil ? "Check in. How are you feeling?" : "Today's check-in: \(today?.feelingText ?? "")")
-    }
-}
-
-/// The four check-in colours as a small square, the doorway to the full grid.
-struct MiniMoodGrid: View {
-    var body: some View {
-        Grid(horizontalSpacing: 3, verticalSpacing: 3) {
-            GridRow { cell(.highUnpleasant); cell(.highPleasant) }
-            GridRow { cell(.lowUnpleasant); cell(.lowPleasant) }
-        }
-        .accessibilityHidden(true)
-    }
-    private func cell(_ area: FeelingArea) -> some View {
-        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(area.color.gradient)
-    }
-}
-
-struct StreakBadge: View {
-    let days: Int
-    var color: Color = Theme.accent
-    var body: some View {
-        VStack(spacing: 0) {
-            Text("\(days)").font(.system(.title3, design: .rounded, weight: .bold)).foregroundStyle(color)
-            Text("days").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-        }
-        .fixedSize()
-        .padding(4)
-        .frame(minWidth: 50, minHeight: 50)
-        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .accessibilityLabel("\(days)-day streak")
+        .sensoryFeedback(.selection, trigger: on)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

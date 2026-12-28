@@ -2,7 +2,7 @@ import SwiftUI
 
 extension VoiceNote {
     /// Transcribed, measured, and still at its original size.
-    var canShrink: Bool { originalName != nil && status == .ready && compacted != true }
+    var canShrink: Bool { originalName != nil && status == .ready && compacted != true && hasAudio }
 }
 
 extension LibraryStore {
@@ -75,42 +75,127 @@ struct StorageUse: Equatable {
     }
 }
 
-/// Settings → Storage: what takes up space, and what's still to be made smaller.
+/// Settings → Storage: the total, what it's made of, and the longest recordings, any of which can be kept as words only.
 struct StorageView: View {
     @EnvironmentObject private var library: LibraryStore
+    @StateObject private var player = AudioPlayer()
     @State private var use: StorageUse?
+    @State private var sizes: [UUID: Int] = [:]
+    @State private var letting: VoiceNote?
+    @State private var emptying = false
+
+    private var longest: [VoiceNote] {
+        Array(library.notes.filter { $0.hasAudio && $0.hasWords && $0.status == .ready }.sorted { $0.duration > $1.duration }.prefix(8))
+    }
 
     var body: some View {
-        CardList {
+        let longest = self.longest
+        CardList(top: 0) {
             Section {
-                row("Recordings", use?.recordings)
-                if let deleted = use?.deleted, deleted > 0 { row("Recently deleted", deleted) }
-                if let waiting = use?.waiting, waiting > 0 { row("Waiting to be imported", waiting) }
-                row("Transcripts and everything else", use?.other)
-                row("Total", use?.total).fontWeight(.semibold)
-            } footer: {
-                Text(footer).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(use.map { size($0.total) } ?? " ").font(Theme.Fonts.display).contentTransition(.numericText())
+                    bar
+                    if let note = progressLine { Text(note).font(.footnote).foregroundStyle(.secondary) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 14).padding(.bottom, 14).padding(.horizontal, 2)
+                .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            }
+            if !longest.isEmpty {
+                Section {
+                    ForEach(longest) { note in
+                        HStack(spacing: 12) {
+                            PlayButton(url: library.audioURL(note), size: 36, player: player)
+                            Button { letting = note } label: {
+                                HStack(spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        NoteTitle(note: note).lineLimit(2)
+                                        Text("\(note.recordedAt.formatted(.dateTime.month(.abbreviated).day())), \(note.duration.clock)")
+                                            .font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                    Spacer(minLength: 4)
+                                    if let bytes = sizes[note.id] { Text(size(bytes)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary) }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Offers to keep only its words")
+                        }
+                    }
+                } header: { SectionLabel("Longest") } footer: { Text("Tap one to keep only its words.").foregroundStyle(.secondary) }
+            }
+            if !library.trash.isEmpty {
+                Section {
+                    Button { emptying = true } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "trash").foregroundStyle(Theme.accent)
+                            Text("Empty Recently deleted").foregroundStyle(Theme.ink)
+                            Spacer()
+                            if let deleted = use?.deleted { Text(size(deleted)).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
             }
         }
+        .edgeFades()
         .navigationTitle("Storage")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: library.shrinkable) { use = await library.storageUse() }
-    }
-
-    private var footer: String {
-        let left = library.shrinkable
-        let queued = library.notes.filter { $0.status == .queued || $0.status == .processing }.count
-        if left > 0 { return "Making \(left) \(left == 1 ? "recording" : "recordings") smaller while Afterword is open." }
-        if queued > 0 { return "Recordings are made smaller once they're transcribed. \(queued) still to go." }
-        return "Recordings are kept at voice quality, about 18 MB an hour."
-    }
-
-    private func row(_ title: String, _ bytes: Int?) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            if let bytes { Text(Int64(bytes).formatted(.byteCount(style: .file))).foregroundStyle(.secondary).monospacedDigit() }
-            else { ProgressView() }
+        .onDisappear { player.stop() }
+        .task(id: "\(library.shrinkable)|\(library.trash.count)|\(library.notes.filter(\.hasAudio).count)") { await measure() }
+        .confirmationDialog("Keep only the words of \u{201C}\(letting?.title ?? "")\u{201D}?", isPresented: Binding(get: { letting != nil }, set: { if !$0 { letting = nil } }),
+                            titleVisibility: .visible, presenting: letting) { note in
+            Button("Delete the recording", role: .destructive) { player.stop(); Task { await library.keepOnlyWords(note.id) } }
+        } message: { note in
+            Text("The transcript, topics and your thoughts stay. The recording is deleted from this iPhone and can't be brought back.")
         }
+        .confirmationDialog("Delete \(library.trash.count) \(library.trash.count == 1 ? "note" : "notes") for good?", isPresented: $emptying, titleVisibility: .visible) {
+            Button("Delete for good", role: .destructive) { library.purge(Set(library.trash.map(\.id))) }
+        } message: { Text("Their recordings, transcripts and reflections can't be brought back.") }
+    }
+
+    private var parts: [(name: String, bytes: Int, color: Color)] {
+        guard let use else { return [] }
+        return [("Recordings", use.recordings + use.waiting, Theme.accentFill), ("Words", use.other, Theme.accent.opacity(0.45)), ("Deleted", use.deleted, Theme.ink3.opacity(0.5))]
+            .filter { $0.1 > 0 }
+    }
+
+    private var bar: some View {
+        let total = Double(max(1, parts.reduce(0) { $0 + $1.bytes }))
+        return VStack(alignment: .leading, spacing: 10) {
+            GeometryReader { geo in
+                HStack(spacing: 2) {
+                    ForEach(parts, id: \.name) { part in
+                        part.color.frame(width: max(5, (geo.size.width - 2 * Double(parts.count - 1)) * Double(part.bytes) / total))
+                    }
+                }
+            }
+            .frame(height: 14).background(Theme.line).clipShape(RoundedRectangle(cornerRadius: 4))
+            WrapLayout(spacing: 14) {
+                ForEach(parts, id: \.name) { part in
+                    HStack(spacing: 6) {
+                        Circle().fill(part.color).frame(width: 9, height: 9)
+                        Text(part.name)
+                        Text(size(part.bytes)).foregroundStyle(.secondary)
+                    }
+                    .font(.footnote).fixedSize()
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var progressLine: String? {
+        let left = library.shrinkable
+        return left > 0 ? "Making \(left) \(left == 1 ? "recording" : "recordings") smaller." : nil
+    }
+
+    private func size(_ bytes: Int) -> String { Int64(bytes).formatted(.byteCount(style: .file)) }
+
+    private func measure() async {
+        use = await library.storageUse()
+        let files = longest.map { ($0.id, library.audioURL($0)) }
+        sizes = await Task.detached(priority: .userInitiated) {
+            Dictionary(files.map { id, url in (id, (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }, uniquingKeysWith: { a, _ in a })
+        }.value
     }
 }

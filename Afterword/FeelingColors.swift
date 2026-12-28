@@ -166,3 +166,43 @@ struct FeelingStrip: View {
         .accessibilityHidden(true)
     }
 }
+
+extension FeelingArea {
+    /// The order the four kinds are drawn in everywhere: tense, bright, heavy, settled.
+    static func shares(of mix: [FeelingShare]) -> [AreaShare] {
+        var totals: [FeelingArea: Double] = [:]
+        for part in mix { if let area = FeelingColor.area(of: part.feeling) { totals[area, default: 0] += part.share } }
+        let sum = totals.values.reduce(0, +)
+        guard sum > 0 else { return [] }
+        return FeelingArea.allCases.compactMap { area in totals[area].map { AreaShare(area: area, share: $0 / sum) } }
+    }
+    /// Several notes' feelings together, each note counting once.
+    static func shares(of notes: [VoiceNote]) -> [AreaShare] { shares(of: notes.flatMap { $0.insight?.mix ?? [] }) }
+}
+
+/// How much of something was one kind of feeling, 0 to 1.
+struct AreaShare: Equatable, Identifiable {
+    var area: FeelingArea
+    var share: Double
+    var id: FeelingArea { area }
+}
+
+/// A strip in the four check-in colours.
+struct AreaStrip: View {
+    let shares: [AreaShare]
+    var height: CGFloat = 8
+    var body: some View {
+        GeometryReader { geo in
+            HStack(spacing: 2) {
+                ForEach(shares) { part in
+                    part.area.color.frame(width: max(4, (geo.size.width - 2 * Double(shares.count - 1)) * part.share))
+                }
+            }
+        }
+        .frame(height: height)
+        .background(Theme.line)
+        .clipShape(RoundedRectangle(cornerRadius: min(4, height / 2)))
+        .accessibilityElement()
+        .accessibilityLabel(shares.map { "\($0.area.plainName) \(Int(($0.share * 100).rounded())) percent" }.joined(separator: ", "))
+    }
+}

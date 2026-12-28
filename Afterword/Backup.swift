@@ -78,7 +78,7 @@ extension LibraryStore {
         children["Data"] = FileWrapper(directoryWithFileWrappers: data)
         if includeAudio {
             var audio: [String: FileWrapper] = [:]
-            for note in notes {
+            for note in notes where note.hasAudio {
                 if let file = try? FileWrapper(url: audioURL(note)) { audio[note.filename] = file }
             }
             children["Audio"] = FileWrapper(directoryWithFileWrappers: audio)
@@ -103,8 +103,8 @@ extension LibraryStore {
         for var note in saved where !have.contains(note.digest) {
             let source = folder.appendingPathComponent("Audio").appendingPathComponent(note.filename)
             let target = audioURL(note)
-            guard FileManager.default.fileExists(atPath: source.path) || FileManager.default.fileExists(atPath: target.path) else { continue }
-            if !FileManager.default.fileExists(atPath: target.path) { try? FileManager.default.copyItem(at: source, to: target) }
+            guard !note.hasAudio || FileManager.default.fileExists(atPath: source.path) || FileManager.default.fileExists(atPath: target.path) else { continue }
+            if note.hasAudio, !FileManager.default.fileExists(atPath: target.path) { try? FileManager.default.copyItem(at: source, to: target) }
             if note.status == .processing { note.status = .queued }
             notes.append(note); added += 1
         }

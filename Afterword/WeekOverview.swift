@@ -75,6 +75,8 @@ struct WeekOverview: Codable, Equatable {
                          cloud: CloudAI.Configuration?? = .none, session: URLSession = .shared, now: Date = Date()) async -> WeekOverview? {
         guard !notes.isEmpty || !checkIns.isEmpty else { return nil }
         let cloud: CloudAI.Configuration? = cloud ?? CloudAI.Configuration.current()
+        // With only check-ins to go on, things remembered from other weeks would be told as if they happened in this one.
+        let memories = notes.isEmpty ? [] : memories
         let prompt = Self.prompt(notes: notes, checkIns: checkIns, memories: memories, brief: cloud == nil, now: now, period: period)
         let system = Self.system(period)
         #if canImport(FoundationModels)
@@ -136,7 +138,8 @@ struct WeekOverview: Codable, Equatable {
         back over the person's voice notes and daily check-ins from \(period) to give them a short overview. \
         Name what was going on as well as how it felt. \
         You are not a therapist: never diagnose or give medical advice, and never claim certainty about their \
-        feelings. Stay close to what they actually said; don't invent events or feelings. Speak to them as "you", \
+        feelings. Stay close to what they actually said; don't invent events or feelings. What you remember about them \
+        is background: never report it as something from this time unless a note or check-in here says so. Speak to them as "you", \
         in plain, kind, everyday words. Be brief.
         """ }
 
@@ -175,15 +178,18 @@ struct GeneratedWeek {
 struct WeekCarousel: View {
     @EnvironmentObject private var library: LibraryStore
     var onOpen: (Period) -> Void
+    /// Every card's height, which grows with the text size so four lines always fit.
+    @ScaledMetric(relativeTo: .title3) private var height = WeekCard.height
     @State private var selection: String = ""
 
     var body: some View {
+        let height = min(height, WeekCard.height * 2)
         let weeks = library.recentWeeks
         Section {
             TabView(selection: Binding(get: { selection.isEmpty ? (weeks.last?.id ?? "") : selection }, set: { selection = $0 })) {
                 ForEach(weeks) { week in
                     WeekCard(period: week) { onOpen(week) }
-                        .frame(height: WeekCard.height)
+                        .frame(height: height)
                         .frame(maxHeight: .infinity, alignment: .top)
                         .tag(week.id)
                 }
@@ -193,7 +199,7 @@ struct WeekCarousel: View {
             // Rebuilt when it goes from one week to several (as the library finishes loading), so the dots appear.
             .id(weeks.count > 1)
             // Room under the card for the page dots, so they sit clear of it.
-            .frame(height: WeekCard.height + (weeks.count > 1 ? 40 : 0))
+            .frame(height: height + (weeks.count > 1 ? 34 : 0))
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
         }
@@ -203,7 +209,7 @@ struct WeekCarousel: View {
 /// One week on Home: its dates, the story in a sentence, and the way into the details.
 struct WeekCard: View {
     /// Every week's card is this tall, however much it says: four lines of the reflection fit.
-    static let height: CGFloat = 220
+    static let height: CGFloat = 188
     let period: Period
     var open: () -> Void
     @EnvironmentObject private var library: LibraryStore
@@ -212,7 +218,7 @@ struct WeekCard: View {
         let overview = library.periodOverviews[period.id]
         let loading = library.periodsLoading.contains(period.id)
         let found = library.entries(in: period)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 SectionLabel(period.isCurrent ? "This week" : "Week of \(period.title)", ai: true)
                 Spacer()
@@ -220,13 +226,13 @@ struct WeekCard: View {
             }
             if let overview {
                 Text(WeekOverview.fit(overview.feeling))
-                    .font(Theme.Fonts.reflection)
+                    .font(Font.system(.title3, design: .serif))
                     .lineLimit(4)
                     .minimumScaleFactor(0.8)
             } else if loading {
-                Text("Looking back over this week…").font(Theme.Fonts.reflection).foregroundStyle(.secondary)
+                Text("Looking back over this week…").font(Font.system(.title3, design: .serif)).foregroundStyle(.secondary)
             } else if found.notes.isEmpty && found.checkIns.isEmpty {
-                Text("Nothing yet this week. Record a thought or check in.").font(Theme.Fonts.reflection).foregroundStyle(.secondary)
+                Text("Nothing yet this week. Record a thought or check in.").font(Font.system(.title3, design: .serif)).foregroundStyle(.secondary)
             } else {
                 Text("Afterword AI will look back once this week's notes are analysed.").font(.body).foregroundStyle(.secondary)
             }
@@ -239,9 +245,8 @@ struct WeekCard: View {
                 .foregroundStyle(Theme.accent)
             }
         }
-        // The card keeps one size, so its text stops growing where four lines would no longer fit.
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)
-        .padding(20)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {
             let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
@@ -264,6 +269,7 @@ struct PeriodDetailView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var editing: CheckIn?
+    @State private var reading = false
     var embedded = false
 
     var body: some View {
@@ -274,61 +280,39 @@ struct PeriodDetailView: View {
         let found = library.entries(in: period)
         let mix = library.feelingMix(in: period)
         let overview = library.periodOverviews[period.id]
-        let loading = library.periodsLoading.contains(period.id)
-        let calendar = Calendar.current
-        let days = Set(found.notes.map { calendar.startOfDay(for: $0.recordedAt) } + found.checkIns.map { calendar.startOfDay(for: $0.date) })
-        return CardList {
+        return CardList(top: 0) {
             Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    Eyebrow(period.isCurrent ? (period.scope == .week ? "This week" : "This month") : (period.scope == .week ? "Week" : "Month"))
-                    Text(period.title).font(Theme.Fonts.display)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(period.spokenTitle).font(Theme.Fonts.title)
                     Text(PeriodDetailView.counts(found)).font(.subheadline).foregroundStyle(.secondary)
                     if !mix.isEmpty {
-                        FeelingStrip(mix: mix).padding(.top, 6)
-                        FeelingWords(mix: mix, showPercent: true).font(.subheadline.weight(.medium))
+                        AreaStrip(shares: FeelingArea.shares(of: mix)).padding(.top, 6)
+                        (Text("Mostly ").foregroundColor(Theme.ink) + FeelingWords.text(Array(mix.prefix(3)), separator: ", "))
+                            .font(.subheadline.weight(.medium))
                     }
                 }
-                .padding(.top, 12).padding(.bottom, 8).padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 14).padding(.bottom, 14).padding(.horizontal, 2)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
             }
-            Section {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let overview {
-                        Text(overview.feeling).font(Theme.Fonts.reflection).fixedSize(horizontal: false, vertical: true)
-                        if let story = overview.story {
-                            Text(story).font(.system(.headline, design: .serif, weight: .regular)).foregroundStyle(Theme.ink2)
-                                .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-                        }
+            Section { summary(overview, isEmpty: found.notes.isEmpty && found.checkIns.isEmpty) }
+            if let overview, !overview.helped.isEmpty || !overview.weighing.isEmpty {
+                Section {
+                    VStack(alignment: .leading, spacing: 14) {
                         if !overview.helped.isEmpty { TopicGroup(title: "Helped", kind: .helped, items: overview.helped) }
                         if !overview.weighing.isEmpty { TopicGroup(title: "Weighed on you", kind: .weighed, items: overview.weighing) }
-                    } else if loading {
-                        HStack(spacing: 10) { ProgressView(); Text("Looking back…").foregroundStyle(.secondary) }
-                    } else if found.notes.isEmpty && found.checkIns.isEmpty {
-                        Text("Nothing recorded then.").foregroundStyle(.secondary)
-                    } else {
-                        Button("Look back over this \(period.scope.rawValue)") { Task { await library.refreshOverview(for: period, force: true) } }
                     }
-                    if overview != nil {
-                        HStack {
-                            Text("Written by Afterword AI.").font(.footnote).foregroundStyle(.secondary)
-                            Spacer()
-                            Button { Task { await library.refreshOverview(for: period, force: true) } } label: {
-                                Label("Rewrite", systemImage: "arrow.clockwise").font(.subheadline.weight(.medium))
-                            }
-                            .buttonStyle(.borderless).tint(Theme.accent)
-                            .disabled(loading)
-                        }
-                    }
+                    .padding(.vertical, 6)
                 }
-                .padding(.vertical, 8)
-            } header: { SectionLabel("Afterword AI", ai: true) }
+            }
+            dayByDay(found)
             if let questions = overview?.questions, !questions.isEmpty {
                 Section {
                     ForEach(questions, id: \.self) { question in
                         Button { dismiss(); onQuestion(question) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                Text(question).font(Theme.Fonts.question).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                                Text(question).font(Theme.Fonts.question).uncutItalics().foregroundStyle(.primary).multilineTextAlignment(.leading)
                                 Spacer(minLength: 4)
                                 Image(systemName: "mic").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
                             }
@@ -338,23 +322,11 @@ struct PeriodDetailView: View {
                         .buttonStyle(.plain)
                         .accessibilityHint("Starts a voice note answering this question")
                     }
-                } header: { SectionLabel("Questions to sit with") } footer: {
-                    Text("Tap one to answer it out loud.").foregroundStyle(.secondary)
-                }
-            }
-            ForEach(days.sorted(by: >), id: \.self) { day in
-                Section {
-                    ForEach(found.checkIns.filter { calendar.isDate($0.date, inSameDayAs: day) }.reversed()) { checkIn in
-                        Button { editing = checkIn } label: { CheckInSummary(checkIn: checkIn, showDate: false) }.buttonStyle(.plain)
-                    }
-                    ForEach(found.notes.filter { calendar.isDate($0.recordedAt, inSameDayAs: day) }.reversed()) { note in
-                        NavigationLink(value: note.id) { NoteRow(note: note) }
-                    }
-                } header: { SectionLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day())) }
+                } header: { SectionLabel("Answer out loud") }
             }
         }
         .listStyle(.insetGrouped)
-        .listSectionSpacing(24)
+        .listSectionSpacing(16)
         .edgeFades()
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -365,11 +337,103 @@ struct PeriodDetailView: View {
         .task(id: "\(period.id)|\(library.periodsLoading.isEmpty)") { await library.refreshOverview(for: period) }
     }
 
+    /// The look-back in a box that keeps its size until you ask for all of it.
+    private func summary(_ overview: WeekOverview?, isEmpty: Bool) -> some View {
+        let loading = library.periodsLoading.contains(period.id)
+        let font = Font.system(.title3, design: .serif)
+        return VStack(alignment: .leading, spacing: 12) {
+            ZStack(alignment: .topLeading) {
+                Text("\n\n\n").font(font).hidden()
+                if let overview {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(overview.feeling).font(font).lineLimit(reading ? nil : 4).fixedSize(horizontal: false, vertical: true)
+                        if reading, let story = overview.story {
+                            Text(story).font(.system(.headline, design: .serif, weight: .regular)).foregroundStyle(Theme.ink2)
+                                .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                } else if loading {
+                    HStack(spacing: 10) { ProgressView(); Text("Looking back…").foregroundStyle(.secondary) }
+                } else if isEmpty {
+                    Text("Nothing recorded then.").foregroundStyle(.secondary)
+                } else {
+                    Button("Look back over this \(period.scope.rawValue)") { Task { await library.refreshOverview(for: period, force: true) } }
+                        .foregroundStyle(Theme.accent)
+                }
+            }
+            if overview != nil {
+                HStack {
+                    Button(reading ? "Show less" : "Read all") { withAnimation(.snappy) { reading.toggle() } }.fontWeight(.semibold)
+                    Spacer()
+                    if loading { ProgressView().controlSize(.small) }
+                    else if reading {
+                        Button { Task { await library.refreshOverview(for: period, force: true) } } label: {
+                            HStack(spacing: 5) { Image(systemName: "arrow.clockwise"); Text("Rewrite") }
+                        }
+                    }
+                }
+                .font(.subheadline).foregroundStyle(Theme.accent).buttonStyle(.borderless)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private struct Line: Identifiable {
+        var id: UUID, date: Date, firstOfDay = false
+        var note: VoiceNote?, checkIn: CheckIn?
+    }
+
+    /// Everything recorded, one line each, with the day named once.
+    private func lines(_ found: (notes: [VoiceNote], checkIns: [CheckIn])) -> [Line] {
+        var lines = found.notes.map { Line(id: $0.id, date: $0.recordedAt, note: $0) }
+        lines += found.checkIns.map { Line(id: $0.id, date: $0.date, checkIn: $0) }
+        lines.sort { $0.date < $1.date }
+        for i in lines.indices { lines[i].firstOfDay = i == 0 || !Calendar.current.isDate(lines[i].date, inSameDayAs: lines[i - 1].date) }
+        return lines
+    }
+
+    @ViewBuilder private func dayByDay(_ found: (notes: [VoiceNote], checkIns: [CheckIn])) -> some View {
+        let lines = lines(found)
+        if !lines.isEmpty {
+            Section {
+                ForEach(lines) { line in
+                    if let note = line.note {
+                        NavigationLink(value: note.id) {
+                            row(line, bar: FeelingBar(mix: note.insight?.mix ?? [], fallback: note.mood == .unassigned ? Theme.line : note.mood.color),
+                                text: Text(note.title))
+                        }
+                    } else if let checkIn = line.checkIn {
+                        Button { editing = checkIn } label: {
+                            row(line, bar: FeelingBar(mix: (checkIn.emotions ?? []).map { FeelingShare(feeling: $0, share: 1 / Double(checkIn.emotions?.count ?? 1)) },
+                                                      fallback: checkIn.area?.color ?? checkIn.mood.color),
+                                text: Text("Checked in ").foregroundColor(Theme.ink2) + (checkIn.coloredFeelingText ?? Text("")))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            } header: { SectionLabel("Day by day") }
+        }
+    }
+
+    private func row(_ line: Line, bar: FeelingBar, text: Text) -> some View {
+        HStack(spacing: 12) {
+            Text(line.firstOfDay ? line.date.formatted(period.scope == .week ? .dateTime.weekday(.abbreviated) : .dateTime.month(.abbreviated).day()) : "")
+                .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                .frame(minWidth: period.scope == .week ? 34 : 48, alignment: .leading)
+            bar.frame(height: 26)
+            text.font(.subheadline).lineLimit(2)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
     static func counts(_ found: (notes: [VoiceNote], checkIns: [CheckIn])) -> String {
         var parts: [String] = []
-        if !found.notes.isEmpty { parts.append("\(found.notes.count) \(found.notes.count == 1 ? "voice note" : "voice notes")") }
+        if !found.notes.isEmpty { parts.append("\(found.notes.count) \(found.notes.count == 1 ? "note" : "notes")") }
         if !found.checkIns.isEmpty { parts.append("\(found.checkIns.count) \(found.checkIns.count == 1 ? "check-in" : "check-ins")") }
-        return parts.isEmpty ? "Nothing recorded" : parts.joined(separator: " · ")
+        return parts.isEmpty ? "Nothing recorded" : parts.joined(separator: ", ")
     }
 }
 
@@ -420,7 +484,9 @@ struct WrapLayout: Layout {
         var rows: [(indices: [Int], width: CGFloat, height: CGFloat)] = []
         for index in subviews.indices {
             let size = subviews[index].sizeThatFits(.unspecified)
-            if var last = rows.last, last.width + spacing + size.width <= width {
+            // A little slack: the width we get back is rounded to whole pixels, which could push the last one to a row
+            // there was no height for.
+            if var last = rows.last, last.width + spacing + size.width <= width + 1 {
                 last.indices.append(index); last.width += spacing + size.width; last.height = max(last.height, size.height)
                 rows[rows.count - 1] = last
             } else {

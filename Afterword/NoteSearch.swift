@@ -146,11 +146,35 @@ struct HighlightedText: View {
         var attributed = AttributedString(text)
         for range in highlights {
             if let r = Range(range, in: attributed) {
-                attributed[r].font = .subheadline.weight(.semibold)
-                attributed[r].foregroundColor = Theme.accent
+                attributed[r].foregroundColor = Theme.ink
+                attributed[r].backgroundColor = Theme.accent.opacity(0.18)
             }
         }
         return Text(attributed)
+    }
+}
+
+/// A note behind an answer: its title, the line that matched in quotes, how it felt and when.
+struct EvidenceRow: View {
+    let note: VoiceNote
+    let hit: NoteSearch.Hit?
+    var body: some View {
+        let mix = note.insight?.mix ?? []
+        HStack(alignment: .top, spacing: 14) {
+            FeelingBar(mix: mix, fallback: note.mood == .unassigned ? Theme.line : note.mood.color).padding(.vertical, 3)
+            VStack(alignment: .leading, spacing: 4) {
+                NoteTitle(note: note).oneLine()
+                Group {
+                    if let hit { HighlightedText(text: hit.snippet, highlights: hit.highlights) }
+                    else { Text(note.insight?.summary ?? note.transcript) }
+                }
+                .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                (FeelingWords.text(Array(mix.prefix(2))) + Text((mix.isEmpty ? "" : "  ·  ") + note.recordedAt.formatted(.dateTime.month(.abbreviated).day().year())).foregroundColor(Theme.ink3))
+                    .font(.footnote.weight(.medium)).oneLine()
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -161,7 +185,7 @@ struct SearchResultRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline) {
-                NoteTitle(note: note).lineLimit(1)
+                NoteTitle(note: note).oneLine()
                 Spacer(minLength: 8)
                 Text(note.recordedAt.formatted(.dateTime.month(.abbreviated).day())).font(.subheadline).foregroundStyle(.secondary)
             }

@@ -453,7 +453,7 @@ final class LibraryStore: ObservableObject {
         await measurePitchIfNeeded(id)
         guard let note = notes.first(where: { $0.id == id }), note.hasWords else { return nil }
         var audio: AudioClipInput?
-        if hearVoice, (companionCloud ?? CloudAI.Configuration.current()) != nil {
+        if hearVoice, note.hasAudio, (companionCloud ?? CloudAI.Configuration.current()) != nil {
             let url = audioURL(note)
             audio = await Task.detached(priority: .utility) {
                 (try? AudioClip.wav(from: url)).map { AudioClipInput(wav: $0.data, seconds: $0.seconds, partial: $0.partial) }
@@ -861,7 +861,8 @@ final class LibraryStore: ObservableObject {
             edit(id) { $0.status = .processing; $0.error = nil }
             guard save() else { edit(id) { $0.status = .queued }; break }
             do {
-                let prepared = try await AudioWorker.shared.prepare(url)
+                // A note whose recording you let go has only its words to read.
+                let prepared = note.hasAudio ? try await AudioWorker.shared.prepare(url) : nil
                 if !hasTranscript {
                     let title = note.title
                     let segments = try await speech.transcribe(file: url) { [weak self] step in
@@ -882,9 +883,9 @@ final class LibraryStore: ObservableObject {
                 edit(id) { note in
                     if note.topics.isEmpty { note.topics = TextAnalysis.topics(text) }
                     note.sentiment = TextAnalysis.sentiment(text)
-                    note.features = VoiceFeatures(rmsDB: prepared.rmsDB, pauseFraction: prepared.pauseFraction,
+                    if let prepared { note.features = VoiceFeatures(rmsDB: prepared.rmsDB, pauseFraction: prepared.pauseFraction,
                         wordsPerMinute: Double(text.split(whereSeparator: \.isWhitespace).count) / max(note.duration / 60, 0.01),
-                        pitchHz: prepared.pitch?.median, pitchRange: prepared.pitch?.rangeSemitones, pitchChecked: true)
+                        pitchHz: prepared.pitch?.median, pitchRange: prepared.pitch?.rangeSemitones, pitchChecked: true) }
                     note.status = .ready
                 }
                 // The companion's reflection; a suggestion only, so it never touches `mood`.
@@ -1021,6 +1022,22 @@ final class LibraryStore: ObservableObject {
         guard let i = notes.firstIndex(where: { $0.id == note.id }), notes[i].status != .processing else { return }
         notes[i] = note; save()
     }
+    /// Deletes a note's recording for good and keeps everything written down: transcript, topics, your thoughts.
+    @discardableResult func keepOnlyWords(_ id: UUID) async -> Bool {
+        guard canSave, let note = notes.first(where: { $0.id == id }), note.hasAudio, note.hasWords,
+              note.status == .ready, !reflecting.contains(id) else { return false }
+        edit(id) { $0.audioRemoved = true }
+        guard save() else { edit(id) { $0.audioRemoved = nil }; return false }
+        let url = audioURL(note)
+        guard !(notes + trash).contains(where: { $0.id != id && $0.filename == note.filename && $0.hasAudio }) else { return true }
+        // The library says the recording is gone before it goes.
+        await Task.detached(priority: .userInitiated) {
+            Self.flushSaves()
+            try? FileManager.default.removeItem(at: url)
+        }.value
+        return true
+    }
+
     // MARK: Recently deleted
 
     /// Deleted notes, kept with their audio for 30 days so a delete can be undone.

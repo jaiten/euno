@@ -17,6 +17,10 @@ struct PeopleEdits: Codable, Equatable {
     var about: [String: String] = [:]
     /// People you pinned to the top.
     var pinned: Set<String> = []
+    /// Pairs you said are two different people, so they're not suggested again. Optional: older saves don't have it.
+    var keptApart: Set<String>? = nil
+
+    static func pair(_ a: String, _ b: String) -> String { [a, b].sorted().joined(separator: "|") }
 
     /// Which person a written name belongs to, following merges (a chain like mum → mom → linda).
     func key(for name: String) -> String {
@@ -92,6 +96,7 @@ extension LibraryStore {
         updatePeople { $0.relations[key] = relation.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
     }
     func mergePeople(_ others: [String], into key: String) { updatePeople { edits in for other in others { edits.merge(other, into: key) } } }
+    func keepApart(_ a: String, _ b: String) { updatePeople { $0.keptApart = ($0.keptApart ?? []).union([PeopleEdits.pair(a, b)]) } }
     func splitName(_ alias: String) { updatePeople { $0.split(alias) } }
     func hidePerson(_ key: String) { updatePeople { $0.hidden.insert(key); $0.pinned.remove(key) } }
     func unhideAll() { updatePeople { $0.hidden.removeAll() } }
@@ -100,6 +105,48 @@ extension LibraryStore {
         updatePeople { $0.about[key] = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text }
     }
     func togglePin(_ key: String) { updatePeople { if $0.pinned.contains(key) { $0.pinned.remove(key) } else { $0.pinned.insert(key) } } }
+}
+
+/// Spots names that are probably one person, so you can merge them with a tap.
+enum LikelyDoubles {
+    private static let sameRole: [Set<String>] = [
+        ["mom", "mum", "mother", "mama", "mommy", "mummy", "ma"], ["dad", "father", "papa", "daddy", "pa"],
+        ["grandma", "grandmother", "nana", "gran", "granny"], ["grandpa", "grandfather", "grandad", "granddad"],
+        ["boss", "manager"], ["partner", "girlfriend", "wife"], ["partner", "boyfriend", "husband"],
+    ]
+
+    static func find(in people: [Person], edits: PeopleEdits = .init()) -> [(Person, Person)] {
+        var found: [(Person, Person)] = []
+        for (i, a) in people.enumerated() {
+            for b in people.dropFirst(i + 1) where edits.keptApart?.contains(PeopleEdits.pair(a.id, b.id)) != true && alike(a, b) { found.append((a, b)) }
+        }
+        return found
+    }
+
+    static func alike(_ a: Person, _ b: Person) -> Bool {
+        let x = a.name.lowercased(), y = b.name.lowercased()
+        // "Mom" and "Mum", or "Linda (mom)" and "Mom".
+        if sameRole.contains(where: { $0.contains(x) && $0.contains(y) }) { return true }
+        for (role, other) in [(x, b), (y, a)] {
+            if let relation = other.relation?.lowercased(), let roles = sameRole.first(where: { $0.contains(role) }), roles.contains(relation) { return true }
+        }
+        // The rest go by spelling, and two different relationships, or a note that names both, mean two people.
+        if let r = a.relation?.lowercased(), let s = b.relation?.lowercased(), r != s { return false }
+        guard Set(a.notes).isDisjoint(with: b.notes) else { return false }
+        // "Dev" and "Dev Patel".
+        let p = x.split(separator: " "), q = y.split(separator: " ")
+        if p.count != q.count, min(p.count, q.count) == 1, p.first == q.first, (p.first?.count ?? 0) > 2 { return true }
+        // "Sara" and "Sarah".
+        return min(x.count, y.count) >= 4 && x.first == y.first && oneLetterApart(Array(x), Array(y))
+    }
+
+    static func oneLetterApart(_ a: [Character], _ b: [Character]) -> Bool {
+        let (short, long) = a.count <= b.count ? (a, b) : (b, a)
+        guard long.count - short.count <= 1, short != long else { return false }
+        let start = zip(short, long).prefix { $0 == $1 }.count
+        return long.count == short.count ? short.dropFirst(start + 1).elementsEqual(long.dropFirst(start + 1))
+            : short.dropFirst(start).elementsEqual(long.dropFirst(start + 1))
+    }
 }
 
 /// Where a note talks about someone: the sentences that name them, and what the AI took from it.
@@ -149,7 +196,10 @@ enum PersonMentions {
         var lines = (insight.threads ?? []).compactMap { thread in
             thread.points?.first(where: mentions) ?? (mentions(thread.topic) || mentions(thread.detail) ? thread.detail : nil)
         }
-        for line in (insight.keyPoints ?? []) + (insight.intentions ?? []) where mentions(line) && !lines.contains(line) { lines.append(line) }
+        for line in (insight.keyPoints ?? []) + (insight.intentions ?? []) where mentions(line) {
+            // Key points are often "Topic: the gist", which would say the same thing twice.
+            if !lines.contains(where: { line.localizedCaseInsensitiveContains($0) || $0.localizedCaseInsensitiveContains(line) }) { lines.append(line) }
+        }
         return Array(lines.prefix(2))
     }
 }

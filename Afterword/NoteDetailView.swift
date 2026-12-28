@@ -53,8 +53,25 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         rate = next; Playback.rate = next
         player?.rate = Float(next)
     }
+    /// Moves to a point without starting or stopping playback.
+    func seek(_ url: URL, to time: Double) {
+        do {
+            if player?.url != url {
+                player = try AVAudioPlayer(contentsOf: url); player?.delegate = self
+                player?.enableRate = true
+                player?.prepareToPlay()
+            }
+            guard let player else { return }
+            // Just short of the end, so letting go there doesn't jump back to the start.
+            player.currentTime = min(max(0, time), max(0, player.duration - 0.2))
+            currentTime = player.currentTime
+            progress = player.duration > 0 ? player.currentTime / player.duration : 0
+        } catch { self.error = "Couldn't play this recording: \(error.localizedDescription)" }
+    }
+    /// Whether this recording is the one playing, for lists with a play button on every row.
+    func isPlaying(_ url: URL) -> Bool { isPlaying && player?.url == url }
     func toggle(_ url: URL) {
-        if isPlaying { pause() } else { play(url, at: (player?.url == url ? player?.currentTime : nil) ?? 0) }
+        if isPlaying, player?.url == url { pause() } else { play(url, at: (player?.url == url ? player?.currentTime : nil) ?? 0) }
     }
     func pause() { player?.pause(); isPlaying = false; ticker?.invalidate() }
     func stop() { player?.stop(); isPlaying = false; ticker?.invalidate(); progress = 0; currentTime = 0 }
@@ -72,16 +89,19 @@ struct NoteDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @StateObject private var player = AudioPlayer()
     @State private var draft: VoiceNote?
-    /// The note as it was when editing began. Only fields that differ from it are yours to save; everything
+    /// The note as it was last saved. Only fields that differ from it are yours to save; everything
     /// else (a new title from Afterword AI, details, smaller audio) keeps arriving underneath.
     @State private var original: VoiceNote?
     @State private var topics = ""
+    /// The note before this run of edits, while Undo is on offer.
+    @State private var beforeEdits: VoiceNote?
     @State private var deleting = false
     @State private var aiProblem: String?
     @State private var replying = false
     @State private var editingFeelings = false
     @State private var editingDate = false
     @State private var typing = false
+    @State private var showTranscript = false
     @State private var showRetelling = false
     @State private var openTopics: Set<String> = []
     @FocusState private var editing: Bool
@@ -89,77 +109,120 @@ struct NoteDetailView: View {
     var body: some View {
         Group {
             if let note = library.notes.first(where: { $0.id == id }) {
-                CardList {
-                    headerSection(note)
-                    playerSection(note)
-                    if let match { matchSection(note, match) }
-                    answeringSection(note)
-                    if note.insight?.needsSupport == true || Companion.mentionsCrisis(note.transcript) { supportSection }
-                    if note.status == .failed { failureSection(note) }
-                    if note.isQuiet && note.reflection.isEmpty { quietSection(note) } else {
-                        reflectionSection(note)
-                        detailSections(note)
-                        noticeSection(note)
-                        yourWordsSection(note)
-                    }
-                    followUpSection(note)
-                    transcriptSection(note)
-                    detailsSection(note)
-                    Section {
-                        Button(role: .destructive) { deleting = true } label: {
-                            Text("Delete recording").foregroundStyle(Theme.destructive)
-                        }
-                        .disabled(library.processing)
-                    }
-                }
-                .listStyle(.insetGrouped)
-                .listSectionSpacing(20)
-                .edgeFades()
-                .scrollDismissesKeyboard(.interactively)
-                .disabled(note.status == .processing)
-                .navigationTitle("")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        if hasChanges(note) {
-                            Button("Save") { save(note) }.fontWeight(.semibold)
-                        } else {
-                            ShareLink(item: library.audioURL(note)) { Image(systemName: "square.and.arrow.up") }
-                                .accessibilityLabel("Share recording")
-                        }
-                    }
-                    ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { editing = false; keepEdits() } }
-                }
-                .onAppear {
-                    // Coming back from the transcript keeps anything you were in the middle of typing.
-                    guard draft == nil else { return }
-                    draft = note; original = note
-                    topics = note.topics.filter(TextAnalysis.isUseful).joined(separator: ", ")
-                }
-                .task(id: note.insight?.generatedAt) { await Pacer.$urgent.withValue(true) { await library.addDetails(id) } }
-                .fullScreenCover(isPresented: $replying) {
-                    RecorderView(prompt: note.insight?.notice, replyTo: note.id)
-                }
-                .sheet(isPresented: $typing) { TranscriptEditor(id: id, initial: note.transcript) }
-                .sheet(isPresented: $editingFeelings) {
-                    FeelingEditor(initial: note.insight?.feelings ?? []) { words in setFeelings(words, on: note) }
-                        .presentationDetents([.large])
-                }
-                .confirmationDialog("Delete this recording?", isPresented: $deleting, titleVisibility: .visible) {
-                    Button("Delete recording", role: .destructive) { player.stop(); if library.delete(id) { dismiss() } }
-                } message: { Text("It moves to Recently deleted for 30 days, then it's gone for good.") }
+                page(note)
             } else {
                 ContentUnavailableView("Note unavailable", systemImage: "waveform")
             }
         }
-        .onDisappear { player.stop(); keepEdits() }
+        // The transcript shares this player, so going there doesn't stop it.
+        .onDisappear { if !showTranscript { player.stop() }; keepEdits() }
         .onChange(of: scenePhase) { _, phase in if phase != .active { keepEdits() } }
     }
 
-    /// Going back, leaving the app or closing the keyboard keeps whatever you typed.
-    private func keepEdits() {
-        guard let note = library.notes.first(where: { $0.id == id }), hasChanges(note) else { return }
-        save(note)
+    private func page(_ note: VoiceNote) -> some View {
+        sheets(saving(chrome(sections(note), note), note), note)
+    }
+
+    private func sections(_ note: VoiceNote) -> some View {
+        CardList(top: 0) {
+            headerSection(note)
+            if let match { matchSection(note, match) }
+            answeringSection(note)
+            if note.insight?.needsSupport == true || Companion.mentionsCrisis(note.transcript) { supportSection }
+            if note.status == .failed { failureSection(note) }
+            else if note.isQuiet && note.reflection.isEmpty { quietSection(note) }
+            else {
+                gistSection(note)
+                detailSections(note)
+                noticeSection(note)
+            }
+            followUpSection(note)
+            yourWordsSection(note)
+            detailsSection(note)
+            Section {
+                Button(role: .destructive) { deleting = true } label: {
+                    Text("Delete recording").foregroundStyle(Theme.destructive)
+                }
+                .disabled(library.processing)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(20)
+    }
+
+    private func chrome(_ content: some View, _ note: VoiceNote) -> some View {
+        content
+        .edgeFades(bottom: false)
+        .scrollDismissesKeyboard(.interactively)
+        .disabled(note.status == .processing)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !editing {
+                NotePlayerBar(note: note, url: library.audioURL(note), player: player) {
+                    showTranscript = true
+                }
+            }
+        }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $showTranscript) { TranscriptView(id: id, player: player) }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if beforeEdits != nil {
+                    Button("Undo", systemImage: "arrow.uturn.backward") { undo() }.labelStyle(.titleAndIcon)
+                }
+                if note.hasAudio {
+                    ShareLink(item: library.audioURL(note)) { Image(systemName: "square.and.arrow.up").foregroundStyle(Theme.ink) }
+                        .tint(Theme.ink)
+                        .accessibilityLabel("Share recording")
+                }
+            }
+            ToolbarItemGroup(placement: .keyboard) {
+                if beforeEdits != nil { Text("Saved").font(.subheadline).foregroundStyle(Theme.ink2) }
+                Spacer()
+                Button("Done") { editing = false; keepEdits() }
+            }
+        }
+    }
+
+    private func saving(_ content: some View, _ note: VoiceNote) -> some View {
+        content
+        .onAppear {
+            // Coming back from the transcript keeps anything you were in the middle of typing.
+            guard draft == nil else { return }
+            draft = note; original = note
+            topics = shownTopics(note)
+            if Playback.autoplay, note.hasAudio, note.status != .processing { player.play(library.audioURL(note)) }
+        }
+        // Saves itself a moment after you stop typing.
+        .task(id: editKey) {
+            guard hasChanges(note), (try? await Task.sleep(for: .milliseconds(700))) != nil else { return }
+            keepEdits()
+        }
+        .onChange(of: editing) { _, now in
+            guard !now else { return }
+            keepEdits()
+            if draft?.title.trimmingCharacters(in: .whitespaces).isEmpty == true { draft?.title = original?.title ?? note.title }
+        }
+        .task(id: note.insight?.generatedAt) { await Pacer.$urgent.withValue(true) { await library.addDetails(id) } }
+    }
+
+    private func sheets(_ content: some View, _ note: VoiceNote) -> some View {
+        content
+        .fullScreenCover(isPresented: $replying) {
+            RecorderView(prompt: note.insight?.questionToAnswer, lead: note.insight?.notice, replyTo: note.id)
+        }
+        .sheet(isPresented: $typing) { TranscriptEditor(id: id, initial: note.transcript) }
+        .sheet(isPresented: $editingFeelings) {
+            FeelingEditor(initial: note.insight?.feelings ?? []) { words in setFeelings(words, on: note) }
+                .presentationDetents([.large])
+        }
+        .confirmationDialog("Delete this recording?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Delete recording", role: .destructive) { player.stop(); if library.delete(id) { dismiss() } }
+        } message: { Text("It moves to Recently deleted for 30 days, then it's gone for good.") }
+        .alert("AI reflection didn't work", isPresented: Binding(get: { aiProblem != nil }, set: { if !$0 { aiProblem = nil } })) {
+            Button("Try again") { Task { await library.reflect(id) } }
+            Button("OK", role: .cancel) {}
+        } message: { Text(aiProblem ?? "") }
     }
 
     private func openSettings() {
@@ -180,7 +243,7 @@ struct NoteDetailView: View {
                 }
                 if let parent {
                     NavigationLink(value: parent.id) {
-                        Label { Text(parent.title).lineLimit(1) } icon: { Image(systemName: "arrow.turn.up.left").foregroundStyle(Theme.accent) }
+                        Label { Text(parent.title).oneLine() } icon: { Image(systemName: "arrow.turn.up.left").foregroundStyle(Theme.accent) }
                             .font(.subheadline)
                     }
                 }
@@ -227,92 +290,49 @@ struct NoteDetailView: View {
         let mood = note.mood != .unassigned ? note.mood : (note.insight?.suggestedMood ?? .unassigned)
         let feelings = note.insight?.feelings ?? []
         return Section {
-            VStack(alignment: .leading, spacing: 8) {
-                Eyebrow(note.recordedAt.formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(note.recordedAt.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()))
+                    .font(.footnote).foregroundStyle(.secondary)
                 TextField("Title", text: Binding(
                     get: { draft?.title != original?.title ? (draft?.title ?? note.title) : note.title },
-                    set: { draft?.title = $0.isEmpty ? note.title : $0 }), axis: .vertical)
-                    .font(Theme.Fonts.display).foregroundStyle(Theme.ink).lineLimit(1...4).focused($editing)
-                if let original = note.originalName, !original.isEmpty, original != note.title {
-                    Text("Imported as \u{201C}\(original)\u{201D}").font(.footnote).foregroundStyle(.secondary)
-                }
+                    set: { draft?.title = $0 }), axis: .vertical)
+                    .font(Theme.Fonts.title).foregroundStyle(Theme.ink).lineLimit(1...6).focused($editing)
                 // How it felt, tappable to change: the same words the check-in uses.
                 Button { editingFeelings = true } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             if !feelings.isEmpty, let mix = note.insight?.mix {
-                                FeelingWords(mix: mix, separator: ",  ", showPercent: note.insight?.feelingMix != nil)
-                                    .font(.system(.title3, design: .serif, weight: .regular)).italic()
+                                FeelingWords(mix: mix).font(.subheadline.weight(.semibold))
                             } else if mood != .unassigned {
-                                Text(mood.label.lowercased()).font(.system(.title3, design: .serif, weight: .regular)).italic().foregroundStyle(mood.textColor)
-                            } else if !note.isQuiet {
-                                Text("How did this feel?").font(.system(.title3, design: .serif, weight: .regular)).italic().foregroundStyle(.secondary)
+                                Text(mood.label.lowercased()).font(.subheadline.weight(.semibold)).foregroundStyle(mood.textColor)
+                            } else if !note.isQuiet, note.status != .failed {
+                                Text("How did this feel?").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                             }
-                            if !note.isQuiet || !feelings.isEmpty {
-                                Image(systemName: "pencil").font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent)
+                            if (!note.isQuiet && note.status != .failed) || !feelings.isEmpty {
+                                Image(systemName: "pencil").font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
                             }
                         }
                         // The same mix as the bar on the home screen, laid flat.
-                        if !feelings.isEmpty, let mix = note.insight?.mix { FeelingStrip(mix: mix).padding(.top, 2) }
-                        if let arc = note.insight?.arc {
-                            Text(arc).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink2)
-                                .accessibilityLabel("How it moved: \(arc.replacingOccurrences(of: "→", with: "then"))")
-                        }
-                        if let heard = note.insight?.heard {
-                            Label { Text(heard).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-                                icon: { Image(systemName: "waveform").font(.footnote).foregroundStyle(Theme.ember) }
-                                .accessibilityLabel("How you sounded: \(heard)")
-                        }
+                        if !feelings.isEmpty, let mix = note.insight?.mix { FeelingStrip(mix: mix) }
                     }
                     .multilineTextAlignment(.leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Feelings. Edit")
+                .accessibilityLabel("Feelings: \(feelings.isEmpty ? "none yet" : feelings.joined(separator: ", ")). Edit")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             // Clear of the row's rounded corners, which clip anything at their edges.
-            .padding(.top, 22).padding(.bottom, 16).padding(.horizontal, 2)
+            .padding(.top, 14).padding(.bottom, 14).padding(.horizontal, 2)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
-        }
-    }
-
-    /// One slim row: play, progress, time left.
-    private func playerSection(_ note: VoiceNote) -> some View {
-        Section {
-            HStack(spacing: 14) {
-                Button { player.toggle(library.audioURL(note)) } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.body.weight(.semibold)).foregroundStyle(Theme.onFill)
-                        .frame(width: 40, height: 40)
-                        .background(Theme.accentFill, in: Circle())
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(player.isPlaying ? "Pause" : "Play recording")
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Theme.line)
-                        Capsule().fill(Theme.accent).frame(width: max(4, geo.size.width * player.progress))
-                    }
-                }
-                .frame(height: 4)
-                .accessibilityHidden(true)
-                Text(player.progress > 0 ? "-" + (note.duration * (1 - player.progress)).clock : note.duration.clock)
-                    .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-                    .frame(minWidth: 40, alignment: .trailing)
-                SpeedButton(player: player)
-            }
-            .padding(.vertical, 2)
-            if let error = player.error { WarningLine(text: error) }
         }
     }
 
     private func matchSection(_ note: VoiceNote, _ match: NoteSearch.Hit) -> some View {
         Section {
             HighlightedText(text: match.snippet, highlights: match.highlights).font(.subheadline)
-            if let time = match.time {
+            if let time = match.time, note.hasAudio {
                 Button { player.play(library.audioURL(note), at: max(0, time - 1)) } label: {
                     Label("Play from \(time.clock)", systemImage: "play.circle")
                 }
@@ -336,254 +356,168 @@ struct NoteDetailView: View {
         }
     }
 
-    /// Something went wrong hearing it: say so once, then the three ways forward.
+    /// Something went wrong hearing it: what happened, and the one thing most likely to fix it.
     private func failureSection(_ note: VoiceNote) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                WarningLine(text: "Couldn't make out this one")
-                if SpeechService.isDenied {
-                    Text("Speech recognition is off for Afterword. Turn it on in Settings, or type what you said.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    Text(note.error.map { $0 + " " } ?? "").font(.footnote).foregroundStyle(.secondary)
-                    + Text("Try again, or type what you said.").font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, 4)
-            NoteActions(onSettings: SpeechService.isDenied ? { openSettings() } : nil,
-                        onRetry: SpeechService.isDenied ? nil : { library.retry(id); Task { await library.processQueue() } },
+        let denied = SpeechService.isDenied
+        return TroubleCard(symbol: denied ? "mic.fill" : "waveform.badge.exclamationmark",
+                           title: denied ? "Speech recognition is off" : "Couldn't make out this one",
+                           text: denied ? "Your recording is safe. Turn it on and Afterword will write it out."
+                                        : (note.error ?? "Your recording is safe. Try again, or type what you said.")) {
+            NoteActions(main: denied ? ("Open Settings", openSettings)
+                                     : ("Try again", { library.retry(id); Task { await library.processQueue() } }),
                         onType: { typing = true }, onDelete: { deleting = true })
         }
     }
 
     /// No words in it (a pocket tap, a second of silence). Nothing's wrong; it just has nothing to reflect on.
     private func quietSection(_ note: VoiceNote) -> some View {
-        Section {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(note.isTooShortToHear ? "Too short to hear anything" : "No words in this one")
-                    .font(.system(.title3, design: .serif, weight: .regular))
-                Text(note.isTooShortToHear ? "Probably a stray tap. You can delete it, or keep it if it matters."
-                                           : "Afterword didn't hear anyone talking. If there was, type what was said.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            .padding(.vertical, 6)
-            NoteActions(onRetry: nil, onType: { typing = true }, onDelete: { deleting = true })
+        TroubleCard(symbol: "speaker.slash", title: note.isTooShortToHear ? "Too short to hear anything" : "No words in this one",
+                    text: note.isTooShortToHear ? "Probably a stray tap." : "If someone was talking, type what was said.") {
+            NoteActions(onType: { typing = true }, onDelete: { deleting = true })
         }
     }
 
-    @ViewBuilder private func reflectionSection(_ note: VoiceNote) -> some View {
+    /// The note in a sentence or two, with the longer account a tap away.
+    @ViewBuilder private func gistSection(_ note: VoiceNote) -> some View {
         let isReflecting = library.reflecting.contains(id)
         Section {
             if isReflecting {
                 HStack(spacing: 10) { ProgressView(); Text("Reflecting…").foregroundStyle(.secondary) }
-            } else if let insight = note.insight {
-                VStack(alignment: .leading, spacing: 12) {
+            } else if let insight = note.insight, !insight.summary.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
                     Text(insight.summary).font(.system(.title3, design: .serif, weight: .regular))
                         .fixedSize(horizontal: false, vertical: true)
-                    // The whole account, in order, with the specifics.
-                    if let story = insight.story, insight.threads?.isEmpty ?? true || showRetelling {
+                    if showRetelling, let story = insight.story {
                         Text(story).font(.body).foregroundStyle(Theme.ink2)
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if insight.story != nil || insight.fallbackReason != nil {
+                        HStack {
+                            if insight.story != nil {
+                                Button(showRetelling ? "Less" : "More") { withAnimation(.snappy) { showRetelling.toggle() } }
+                                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                            }
+                            Spacer()
+                            if let reason = insight.fallbackReason {
+                                Button { aiProblem = reason } label: {
+                                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
+                                }
+                                .accessibilityLabel("AI reflection didn't work")
+                            }
+                        }
+                        .buttonStyle(.borderless)
+                    }
                 }
                 .padding(.vertical, 6)
-                // With topics below, the long version waits until it's asked for.
-                if insight.story != nil, !(insight.threads ?? []).isEmpty {
-                    Button { withAnimation(.snappy) { showRetelling.toggle() } } label: {
-                        Text(showRetelling ? "Show less" : "Read the full account")
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
-                    }
-                    .buttonStyle(.plain)
-                }
-                if let learned = insight.learned, !learned.isEmpty, library.learningEnabled {
-                    DisclosureGroup {
-                        ForEach(learned, id: \.self) { Text($0).font(.subheadline).foregroundStyle(.secondary) }
-                    } label: {
-                        Text("Saved to memory (\(learned.count))").font(.subheadline)
-                    }
-                    .tint(Theme.ink3)
-                }
             } else if !note.hasWords {
-                Text(note.status == .queued || note.status == .processing
-                     ? "Afterword AI will reflect once this note is transcribed."
-                     : "Add a transcript and Afterword AI can reflect on it.")
+                Text(note.status == .queued || note.status == .processing ? "Waiting to be transcribed." : "Add a transcript and Afterword AI can reflect on it.")
                     .font(.subheadline).foregroundStyle(.secondary)
             } else {
                 Button { Task { await library.reflect(id) } } label: { Label("Reflect on this note", systemImage: "sparkles") }
             }
-        } header: {
-            HStack {
-                SectionLabel("What it's about", ai: true)
-                Spacer()
-                if let reason = note.insight?.fallbackReason, !isReflecting {
-                    Button { aiProblem = reason } label: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
-                    }
-                    .accessibilityLabel("AI reflection didn't work")
-                }
-                if note.insight != nil, note.hasWords, !isReflecting, !library.processing {
-                    Button { Task { await library.reflect(id) } } label: { Image(systemName: "arrow.clockwise").foregroundStyle(Theme.accent) }
-                        .accessibilityLabel("Reflect again")
-                }
-            }
-        } footer: {
-            if let insight = note.insight {
-                Group {
-                    switch insight.source {
-                    case .onDeviceAI: Text("Written by Afterword AI, on this iPhone. It can be wrong; your words come first.")
-                    case .cloudAI: Text("Written by Afterword AI. It can be wrong; your words come first.")
-                    case .basic: Text("Based on word choice only.")
-                    }
-                }
-                .foregroundStyle(.secondary)
-            }
         }
-        .alert("AI reflection didn't work", isPresented: Binding(get: { aiProblem != nil }, set: { if !$0 { aiProblem = nil } })) {
-            Button("Try again") { Task { await library.reflect(id) } }
-            Button("OK", role: .cancel) {}
-        } message: { Text(aiProblem ?? "") }
     }
 
-    /// Your own thoughts, right under Afterword AI's question.
+    /// Your own thoughts, saved as you type.
     private func yourWordsSection(_ note: VoiceNote) -> some View {
         Section {
             TextField("Add your own thoughts…", text: binding(\.reflection, fallback: note.reflection), axis: .vertical)
-                .lineLimit(2...8).focused($editing)
+                .lineLimit(2...12).focused($editing)
         } header: { SectionLabel("Your thoughts") }
     }
 
-    private func transcriptSection(_ note: VoiceNote) -> some View {
-        Section {
-            HStack(spacing: 14) {
-                NavigationLink {
-                    TranscriptView(id: id, player: player)
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(!note.hasWords ? "Add a transcript" : "Transcript").font(.body.weight(.medium))
-                        if note.hasWords {
-                            let words = note.transcript.split(whereSeparator: \.isWhitespace).count
-                            Text("\(words) words · tap a paragraph to hear it").font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                if note.hasWords {
-                    ShareLink(item: note.transcript) {
-                        Image(systemName: "square.and.arrow.up").foregroundStyle(Theme.accent)
-                    }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Share transcript")
-                }
-            }
-            .padding(.vertical, 2)
-        }
-    }
-
-    /// The longer read: what the note covered and the lines that mattered, each playable from its moment.
+    /// The topics, which open up into everything said about each. Notes read before topics existed keep their points and quotes.
     @ViewBuilder private func detailSections(_ note: VoiceNote) -> some View {
         if let insight = note.insight, insight.isDeep, !library.reflecting.contains(id) {
             if insight.hasDetails {
                 let threads = insight.threads ?? []
-                let points = threads.isEmpty ? (insight.keyPoints ?? []) : [], intentions = insight.intentions ?? []
+                let placed = NoteThread.place(insight.intentions ?? [], in: threads)
                 if !threads.isEmpty {
                     Section {
-                        ForEach(threads, id: \.topic) { thread in topicRow(thread, note: note) }
+                        ForEach(threads, id: \.topic) { thread in topicRow(thread, intentions: placed.byTopic[thread.topic] ?? [], note: note) }
                     } header: {
                         HStack {
                             SectionLabel("Topics")
                             Spacer()
                             if library.detailing.contains(id) { ProgressView().controlSize(.mini) }
-                            else if threads.count > 1, threads.contains(where: { !$0.more.isEmpty }) {
-                                let all = openTopics.count == threads.count
-                                Button(all ? "Close all" : "Open all") {
-                                    withAnimation(.snappy) { openTopics = all ? [] : Set(threads.map(\.topic)) }
-                                }
-                                .font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent).textCase(nil)
-                            }
                         }
                     }
+                } else {
+                    if let points = insight.keyPoints, !points.isEmpty {
+                        Section {
+                            VStack(alignment: .leading, spacing: 14) { ForEach(points, id: \.self) { bullet($0) } }
+                                .padding(.vertical, 6)
+                        } header: { SectionLabel("What you said") }
+                    }
+                    if let quotes = insight.quotes, !quotes.isEmpty {
+                        Section { ForEach(quotes, id: \.self) { quoteButton($0, note: note, showTime: true).padding(.vertical, 4) } } header: { SectionLabel("In your words") }
+                    }
                 }
-                if !points.isEmpty {
+                if !placed.left.isEmpty {
                     Section {
-                        VStack(alignment: .leading, spacing: 14) { ForEach(points, id: \.self) { bullet($0) } }
-                            .padding(.vertical, 6)
-                    } header: { SectionLabel("What you said") }
-                }
-                // Things you said you'd do, set apart so they're easy to find again.
-                if !intentions.isEmpty {
-                    Section {
-                        VStack(alignment: .leading, spacing: 12) {
-                            ForEach(intentions, id: \.self) { intention in
-                                HStack(alignment: .top, spacing: 8) {
-                                    Image(systemName: "arrow.turn.down.right").font(.footnote.weight(.semibold))
-                                        .foregroundStyle(Theme.accent).padding(.top, 3)
-                                    Text(intention).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                        .padding(.vertical, 6)
+                        VStack(alignment: .leading, spacing: 12) { ForEach(placed.left, id: \.self) { intentionLine($0) } }.padding(.vertical, 6)
                     } header: { SectionLabel("You said you\u{2019}d") }
                 }
-                if let quotes = insight.quotes, !quotes.isEmpty {
-                    Section {
-                        ForEach(quotes, id: \.self) { quote in
-                            let time = QuoteFinder.time(of: quote, in: note.segments)
-                            Button {
-                                player.play(library.audioURL(note), at: max(0, (time ?? 0) - 0.5))
-                            } label: {
-                                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                                    Text("\u{201C}\(quote)\u{201D}")
-                                        .font(.system(.headline, design: .serif, weight: .regular)).italic()
-                                        .foregroundStyle(Theme.ink)
-                                        .multilineTextAlignment(.leading)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    Spacer(minLength: 4)
-                                    if let time, note.segments.count > 1 {
-                                        Label(time.clock, systemImage: "play.fill")
-                                            .font(.caption.monospacedDigit().weight(.semibold))
-                                            .foregroundStyle(Theme.accent)
-                                    }
-                                }
-                                .padding(.vertical, 4)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityHint("Plays the recording from this moment")
-                        }
-                    } header: { SectionLabel("In your words") }
-                }
             } else if library.detailing.contains(id) {
-                Section {
-                    HStack(spacing: 10) { ProgressView(); Text("Pulling out the details…").foregroundStyle(.secondary) }
-                }
+                Section { HStack(spacing: 10) { ProgressView(); Text("Finding the topics…").foregroundStyle(.secondary) } }
             }
         }
     }
 
-    /// A subject and its gist; tapping opens the specifics and the moment you talked about it.
-    private func topicRow(_ thread: NoteThread, note: VoiceNote) -> some View {
+    private func intentionLine(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "arrow.turn.down.right").font(.footnote.weight(.semibold))
+            Text(text).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(Theme.accent)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("You said you'd: \(text)")
+    }
+
+    private func quoteButton(_ quote: String, note: VoiceNote, showTime: Bool) -> some View {
+        let time = QuoteFinder.time(of: quote, in: note.segments)
+        return Button { player.play(library.audioURL(note), at: max(0, (time ?? 0) - 0.5)) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if note.hasAudio { Image(systemName: "play.fill").font(.caption).foregroundStyle(Theme.accent) }
+                Text("\u{201C}\(quote)\u{201D}").font(.system(.callout, design: .serif, weight: .regular)).italic().uncutItalics().foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                if showTime, let time, note.segments.count > 1 {
+                    Spacer(minLength: 4)
+                    Text(time.clock).font(.caption.monospacedDigit()).foregroundStyle(Theme.ink2)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!note.hasAudio)
+        .accessibilityHint(note.hasAudio ? "Plays the recording from this moment" : "")
+    }
+
+    /// A subject and its gist; tapping opens the specifics, your own words, and what you said you'd do about it.
+    private func topicRow(_ thread: NoteThread, intentions: [String], note: VoiceNote) -> some View {
         let open = openTopics.contains(thread.topic)
         let time = thread.quote.flatMap { QuoteFinder.time(of: $0, in: note.segments) }
-        let canOpen = !thread.more.isEmpty || thread.quote != nil
-        return VStack(alignment: .leading, spacing: 12) {
+        let canOpen = !thread.more.isEmpty || thread.quote != nil || !intentions.isEmpty
+        return VStack(alignment: .leading, spacing: 10) {
             Button {
                 withAnimation(.snappy) { if open { openTopics.remove(thread.topic) } else { openTopics.insert(thread.topic) } }
             } label: {
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(thread.topic).font(Theme.Fonts.rowTitle).foregroundStyle(Theme.ink)
-                            if let feeling = thread.feeling {
-                                Text(feeling).font(.footnote.weight(.medium)).foregroundStyle(FeelingColor.textColor(for: feeling))
-                            }
-                        }
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(thread.topic).font(Theme.Fonts.rowTitle).foregroundStyle(Theme.ink)
                         Text(thread.gist).font(.subheadline).foregroundStyle(Theme.ink2)
                             .fixedSize(horizontal: false, vertical: true)
+                        if let feeling = thread.feeling {
+                            Text(feeling).font(.footnote.weight(.semibold)).foregroundStyle(FeelingColor.textColor(for: feeling))
+                        }
                     }
                     Spacer(minLength: 0)
+                    if let time, note.segments.count > 1 { Text(time.clock).font(.caption.monospacedDigit()).foregroundStyle(Theme.ink2) }
                     if canOpen {
-                        Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink3)
-                            .rotationEffect(.degrees(open ? 180 : 0)).padding(.top, 5)
+                        Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(Theme.ink3)
+                            .rotationEffect(.degrees(open ? 180 : 0))
                     }
                 }
                 .multilineTextAlignment(.leading)
@@ -595,20 +529,8 @@ struct NoteDetailView: View {
             if open {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(thread.more, id: \.self) { bullet($0) }
-                    if let quote = thread.quote {
-                        Button { player.play(library.audioURL(note), at: max(0, (time ?? 0) - 0.5)) } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Image(systemName: "play.fill").font(.caption).foregroundStyle(Theme.accent)
-                                Text("\u{201C}\(quote)\u{201D}").font(.system(.callout, design: .serif, weight: .regular)).italic().foregroundStyle(Theme.ink)
-                                if let time, note.segments.count > 1 {
-                                    Text(time.clock).font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(Theme.accent)
-                                }
-                            }
-                            .multilineTextAlignment(.leading)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Plays the recording from this moment")
-                    }
+                    if let quote = thread.quote { quoteButton(quote, note: note, showTime: false) }
+                    ForEach(intentions, id: \.self) { intentionLine($0) }
                 }
                 .transition(.opacity)
             }
@@ -617,20 +539,20 @@ struct NoteDetailView: View {
     }
 
     private func bullet(_ text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Circle().fill(Theme.ink3).frame(width: 5, height: 5).padding(.top, 8)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Circle().fill(Theme.ink3).frame(width: 5, height: 5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3 }
             Text(text).font(.subheadline).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    /// One thing worth noticing: a mirror, not advice. Older reflections, written with a question, lead with their takeaway.
+    /// One thing worth noticing: a mirror, not advice. The question under it is there to answer out loud.
     @ViewBuilder private func noticeSection(_ note: VoiceNote) -> some View {
         if let insight = note.insight, insight.isDeep, !library.reflecting.contains(id),
            let notice = insight.notice {
             Section {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(notice)
-                        .font(.system(.title3, design: .serif, weight: .regular).weight(.medium))
+                        .font(.system(.body, design: .serif))
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 14)
                         .overlay(alignment: .leading) { Capsule().fill(Theme.ember).frame(width: 3) }
@@ -654,8 +576,8 @@ struct NoteDetailView: View {
                 HStack {
                     Text("Recorded")
                     Spacer()
-                    Text(date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()))
-                        .foregroundStyle(.secondary)
+                    Text(date.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
+                        .foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                     Text(editingDate ? "Done" : "Edit").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent).padding(.leading, 6)
                 }
                 .contentShape(Rectangle())
@@ -667,12 +589,20 @@ struct NoteDetailView: View {
                     .datePickerStyle(.graphical)
                     .labelsHidden()
             }
+            if let name = note.originalName, !name.isEmpty, name != note.title { LabeledContent("Original name", value: name) }
             VStack(alignment: .leading, spacing: 4) {
-                Text("Topics")
-                TextField("Separate with commas", text: $topics).foregroundStyle(.secondary).focused($editing)
+                Text("Tags")
+                TextField("Separate with commas", text: $topics, axis: .vertical).foregroundStyle(.secondary).focused($editing)
             }
             .padding(.vertical, 2)
-            DisclosureGroup("Audio details") {
+            if let learned = note.insight?.learned, !learned.isEmpty, library.learningEnabled {
+                DisclosureGroup("Saved to memory") {
+                    ForEach(learned, id: \.self) { Text($0).font(.subheadline).foregroundStyle(.secondary) }
+                }
+                .tint(Theme.ink3)
+            }
+            DisclosureGroup("How you sounded") {
+                if let heard = note.insight?.heard { Text(heard).font(.subheadline).foregroundStyle(.secondary) }
                 if let sentiment = note.sentiment {
                     LabeledContent("Wording", value: sentiment > 0.2 ? "More positive" : sentiment < -0.2 ? "More negative" : "Even")
                 }
@@ -693,13 +623,12 @@ struct NoteDetailView: View {
                     if let shift = features.loudnessShift { LabeledContent("Loudness, start → end", value: String(format: "%+.1f dB", shift)) }
                 }
                 LabeledContent("Length", value: note.duration.clock)
-                LabeledContent("Status", value: note.status.rawValue.capitalized)
             }
             .tint(Theme.ink3)
-        } header: { SectionLabel("Details") } footer: {
-            Text("Wording and audio measurements are rough signals affected by your microphone and surroundings, not a reading of how you feel.")
-                .foregroundStyle(.secondary)
-        }
+            if note.insight != nil, note.hasWords, !library.reflecting.contains(id), !library.processing {
+                Button("Reflect again") { Task { await library.reflect(id) } }.foregroundStyle(Theme.accent)
+            }
+        } header: { SectionLabel("Details") }
     }
 
     /// Your own choice of feelings replaces the AI's, shared evenly, and sets the note's mood for filters.
@@ -723,57 +652,95 @@ struct NoteDetailView: View {
     private func binding<T>(_ keyPath: WritableKeyPath<VoiceNote, T>, fallback: T) -> Binding<T> {
         Binding(get: { draft?[keyPath: keyPath] ?? fallback }, set: { draft?[keyPath: keyPath] = $0 })
     }
+    private func shownTopics(_ note: VoiceNote) -> String { note.topics.filter(TextAnalysis.isUseful).joined(separator: ", ") }
+    private var typedTopics: [String] { topics.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+    /// Changes with every keystroke, so saving waits for a pause.
+    private var editKey: String { [draft?.title ?? "", draft?.reflection ?? "", topics, "\(draft?.recordedAt.timeIntervalSince1970 ?? 0)"].joined(separator: "\u{1}") }
+
     private func hasChanges(_ current: VoiceNote) -> Bool {
         guard let draft, let original else { return false }
-        return draft.title != original.title || draft.recordedAt != original.recordedAt || draft.reflection != original.reflection
-            || topics != original.topics.filter(TextAnalysis.isUseful).joined(separator: ", ")
+        return (draft.title != original.title && !draft.title.trimmingCharacters(in: .whitespaces).isEmpty)
+            || draft.recordedAt != original.recordedAt || draft.reflection != original.reflection
+            || typedTopics != original.topics.filter(TextAnalysis.isUseful)
     }
-    /// Writes only what you changed onto the note as it is now.
-    private func save(_ current: VoiceNote) {
-        guard let draft, let original else { return }
+
+    /// Writes only what you changed onto the note as it is now. Called as you type, and when you leave.
+    private func keepEdits() {
+        guard let current = library.notes.first(where: { $0.id == id }), current.status != .processing,
+              hasChanges(current), let draft, let original else { return }
         var value = current
-        if draft.title != original.title, !draft.title.trimmingCharacters(in: .whitespaces).isEmpty { value.title = draft.title }
+        let blankTitle = draft.title.trimmingCharacters(in: .whitespaces).isEmpty
+        if draft.title != original.title, !blankTitle { value.title = draft.title }
         if draft.recordedAt != original.recordedAt { value.recordedAt = draft.recordedAt }
         if draft.reflection != original.reflection { value.reflection = draft.reflection }
-        if topics != original.topics.filter(TextAnalysis.isUseful).joined(separator: ", ") {
+        if typedTopics != original.topics.filter(TextAnalysis.isUseful) {
             // The filler topics the page hides stay on the note.
-            value.topics = topics.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                + current.topics.filter { !TextAnalysis.isUseful($0) }
+            value.topics = typedTopics + current.topics.filter { !TextAnalysis.isUseful($0) }
         }
         library.update(value)
-        self.draft = value; self.original = value
-        topics = value.topics.filter(TextAnalysis.isUseful).joined(separator: ", ")
+        if beforeEdits == nil { withAnimation(.snappy) { beforeEdits = current } }
+        self.original = value
+        var next = value
+        if blankTitle { next.title = draft.title }   // still retyping it
+        self.draft = next
+    }
+
+    /// Puts back what you'd typed over since opening the note.
+    private func undo() {
+        guard let before = beforeEdits, var value = library.notes.first(where: { $0.id == id }) else { return }
+        editing = false
+        value.title = before.title; value.recordedAt = before.recordedAt
+        value.reflection = before.reflection; value.topics = before.topics
+        library.update(value)
+        draft = value; original = value; topics = shownTopics(value)
+        withAnimation(.snappy) { beforeEdits = nil }
     }
 }
 
-/// The ways forward for a note Afterword couldn't hear: try again, type it, or let it go.
+/// Something's in the way of reading a note: an icon, what happened, and what to do about it.
+struct TroubleCard<Actions: View>: View {
+    let symbol: String, title: String, text: String
+    @ViewBuilder var actions: Actions
+    var body: some View {
+        Section {
+            VStack(spacing: 8) {
+                Image(systemName: symbol).font(.title).foregroundStyle(Theme.warning).padding(.bottom, 4)
+                    .accessibilityHidden(true)
+                Text(title).font(.system(.title3, design: .serif, weight: .semibold))
+                Text(text).font(.subheadline).foregroundStyle(.secondary)
+                actions.padding(.top, 8)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+        }
+    }
+}
+
+/// The ways forward for a note Afterword couldn't hear, in one line: the likely fix, type it, or let it go.
 struct NoteActions: View {
-    var onSettings: (() -> Void)? = nil
-    var onRetry: (() -> Void)?
+    var main: (title: String, action: () -> Void)?
     var onType: () -> Void
     var onDelete: () -> Void
     var body: some View {
-        // Side by side when they fit, stacked when the text is large.
+        // One line at ordinary sizes; stacked only when the text is too large for that.
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) { pills }
-            VStack(alignment: .leading, spacing: 8) { pills }
+            VStack(spacing: 8) { pills }
         }
-        .padding(.vertical, 2)
     }
     @ViewBuilder private var pills: some View {
-            if let onSettings { pill("Open Settings", "gear", action: onSettings) }
-            if let onRetry { pill("Try again", "arrow.clockwise", action: onRetry) }
-            pill("Type it", "keyboard", action: onType)
-            pill("Delete", "trash", action: onDelete)
+        if let main { pill(main.title, filled: true, action: main.action) }
+        pill("Type it", filled: main == nil, action: onType)
+        pill("Delete", filled: false, action: onDelete)
     }
-    private func pill(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    private func pill(_ title: String, filled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            // Not a Label: list rows line up a Label's icon and squeeze its words out.
-            HStack(spacing: 6) { Image(systemName: symbol); Text(title) }
-                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+            Text(title)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(filled ? Theme.onFill : Theme.ink)
                 .lineLimit(1).fixedSize()
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(Theme.accent.opacity(0.1), in: Capsule())
+                .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 44)
+                .background(filled ? Theme.accentFill : Theme.well, in: Capsule())
         }
         .buttonStyle(.borderless)
     }
@@ -789,6 +756,11 @@ enum Playback {
     static var skipSilence: Bool {
         get { UserDefaults.standard.bool(forKey: "skipSilence") }
         set { UserDefaults.standard.set(newValue, forKey: "skipSilence") }
+    }
+    /// Start playing as soon as a note is opened.
+    static var autoplay: Bool {
+        get { UserDefaults.standard.bool(forKey: "autoplayNotes") }
+        set { UserDefaults.standard.set(newValue, forKey: "autoplayNotes") }
     }
     static func label(_ rate: Double) -> String {
         (rate == rate.rounded() ? String(Int(rate)) : String(format: "%g", rate)) + "×"

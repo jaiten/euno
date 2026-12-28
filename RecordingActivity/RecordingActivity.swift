@@ -19,6 +19,23 @@ struct RecordingAttributes: ActivityAttributes {
     static let barCount = 20
 }
 
+/// Pause and Resume on the lock screen and in the Dynamic Island.
+struct PauseRecordingIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Pause or resume recording"
+    static let isDiscoverable = false
+
+    /// Set by the recorder on screen; nil when nothing is being recorded.
+    @MainActor static var toggle: (() async -> Void)?
+
+    @MainActor func perform() async throws -> some IntentResult {
+        await Self.toggle?()
+        return .result()
+    }
+}
+
+// Lets iOS switch the microphone back on from the lock screen, which it otherwise keeps for open apps.
+@available(iOS 18, *) extension PauseRecordingIntent: AudioRecordingIntent {}
+
 /// The Stop button on the lock screen and in the Dynamic Island: finishes the recording and saves it.
 /// iOS runs it inside the app, which is alive because it's recording.
 struct StopRecordingIntent: LiveActivityIntent {

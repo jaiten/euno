@@ -24,7 +24,7 @@ struct CheckIn: Codable, Identifiable, Equatable {
 
     /// Today's words, each in its own family's colour: "sad & calm" shows blue and green.
     var coloredFeelingText: Text? {
-        guard let emotions, !emotions.isEmpty else { return feelingText.map { Text($0) } }
+        guard let emotions, !emotions.isEmpty else { return feelingText.map { Text($0).foregroundColor(area?.textColor ?? Theme.ink) } }
         return emotions.enumerated().reduce(Text("")) { text, item in
             let separator = item.offset == 0 ? "" : (item.offset == emotions.count - 1 ? " & " : ", ")
             return text + Text(separator).foregroundColor(Theme.ink3) + Text(item.element.lowercased()).foregroundColor(FeelingColor.textColor(for: item.element))
@@ -374,17 +374,20 @@ enum CheckIns {
 
 // MARK: Views
 
-/// A check-in in two quick screens: drag to how you feel and pick a word or two, then energy, sleep and stress.
+/// A check-in on one screen: drag to how you feel, tap a word or two, slide what else you want to say, done.
 struct CheckInView: View {
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
     @State private var checkIn: CheckIn
     @State private var spot: FeelingSpot
     @State private var touched: Bool
-    @State private var ratings = false
     @State private var remark: String?
     @State private var confirmDelete = false
+    @State private var showAllWords = false
+    @FocusState private var typing: Bool
+    @Environment(\.dynamicTypeSize) private var size
     private let isNew: Bool
+    static let wordLimit = 4
 
     init(editing: CheckIn? = nil) {
         _checkIn = State(initialValue: editing ?? CheckIn())
@@ -396,8 +399,43 @@ struct CheckInView: View {
 
     var body: some View {
         NavigationStack {
-            FeelingStep(spot: $spot, touched: $touched, words: Binding(get: { checkIn.emotions ?? [] }, set: { checkIn.emotions = $0 })) {
-                ratings = true
+            VStack(alignment: .leading, spacing: 0) {
+                heading.padding(.top, 2)
+                // Out of the way while you type, so the note stays in view above the keyboard.
+                if !typing {
+                    FeelingField(spot: $spot, touched: $touched).frame(height: size.isAccessibilitySize ? 160 : 214).padding(.top, 12)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if touched { wordChips.padding(.bottom, 6) }
+                        ForEach(CheckIn.Measure.allCases.filter { $0 != .sleep || askSleep }) { measure in
+                            RatingBar(measure: measure, value: $checkIn.ratings[measure])
+                        }
+                        TextField("Anything else?", text: $checkIn.note, axis: .vertical)
+                            .lineLimit(1...5).focused($typing)
+                            .padding(.horizontal, 16).padding(.vertical, 15)
+                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .padding(.top, 14).padding(.bottom, 24)
+                    .animation(.snappy(duration: 0.25), value: touched)
+                    .animation(.snappy(duration: 0.2), value: spot.area)
+                }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
+            }
+            .animation(.snappy, value: typing)
+            .padding(.horizontal, Theme.Space.margin)
+            .afterwordStyle()
+            .background { Backdrop() }
+            .safeAreaInset(edge: .bottom) {
+                if !typing {
+                    Button("Done", action: complete)
+                        .buttonStyle(PrimaryButtonStyle())
+                        .disabled(!touched)
+                        .padding(.horizontal, Theme.Space.margin).padding(.bottom, 8)
+                        .background { BottomFade() }
+                }
             }
             .navigationTitle(isNew ? "" : checkIn.date.formatted(.dateTime.month().day().hour().minute()))
             .navigationBarTitleDisplayMode(.inline)
@@ -409,9 +447,7 @@ struct CheckInView: View {
                             .accessibilityLabel("Delete check-in")
                     }
                 }
-            }
-            .navigationDestination(isPresented: $ratings) {
-                RatingsStep(checkIn: $checkIn, spot: spot, askSleep: askSleep) { complete() }
+                ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { typing = false } }
             }
         }
         .overlay {
@@ -422,9 +458,72 @@ struct CheckInView: View {
         // Dragging the shape down mustn't pull the sheet away with it.
         .interactiveDismissDisabled()
         .sensoryFeedback(.success, trigger: remark != nil)
+        .onChange(of: spot.area) { showAllWords = false }
         .confirmationDialog("Delete this check-in?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete check-in", role: .destructive) { library.deleteCheckIn(checkIn.id); dismiss() }
         } message: { Text("This can't be undone.") }
+    }
+
+    private var heading: some View {
+        Group {
+            if touched {
+                Text(CheckIn.intensityWords[spot.intensity - 1].localizedCapitalized.replacingOccurrences(of: "Little", with: "little")
+                     + " " + spot.area.plainName.lowercased())
+                    .foregroundStyle(spot.area.textColor)
+            } else {
+                Text("How are you feeling?")
+            }
+        }
+        .font(Theme.Fonts.title)
+        .contentTransition(.opacity)
+        .animation(.snappy(duration: 0.2), value: spot)
+    }
+
+    // MARK: Words
+
+    private var words: [String] { checkIn.emotions ?? [] }
+
+    /// What you've picked first (words from elsewhere on the field stay as you move, so "sad but calm" is two spots),
+    /// then the likeliest words for this spot, with the rest behind one more tap.
+    private var wordChips: some View {
+        let area = spot.area
+        let kept = words.filter { !area.words.contains($0) }
+        let shown = showAllWords ? area.words : area.words.enumerated().filter { $0.offset < 7 || words.contains($0.element) }.map(\.element)
+        return WrapLayout(spacing: 7) {
+            ForEach(kept + shown, id: \.self) { chip($0) }
+            if !showAllWords, shown.count < area.words.count {
+                Button { withAnimation(.snappy) { showAllWords = true } } label: {
+                    Image(systemName: "ellipsis").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink2)
+                        .padding(.horizontal, 14).frame(minHeight: 36).background(Theme.card, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("More words")
+            }
+        }
+        .id(area)
+        .transition(.opacity)
+    }
+
+    private func chip(_ word: String) -> some View {
+        let family = FeelingColor.area(of: word) ?? spot.area
+        let on = words.contains(word)
+        let full = !on && words.count >= Self.wordLimit
+        return Button {
+            withAnimation(.bouncy(duration: 0.25)) {
+                if on { checkIn.emotions = words.filter { $0 != word } } else if !full { checkIn.emotions = words + [word] }
+            }
+        } label: {
+            Text(word.prefix(1).uppercased() + word.dropFirst())
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(on ? Color(uiColor: .systemBackground) : family.textColor)
+                .padding(.horizontal, 13).frame(minHeight: 36)
+                .background(on ? AnyShapeStyle(family.textColor) : AnyShapeStyle(family.color.opacity(0.14)), in: Capsule())
+                .opacity(full ? 0.4 : 1)
+                .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: on)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// Last night's sleep only needs saying once a day.
@@ -448,129 +547,7 @@ struct CheckInView: View {
         checkIn.intensity = spot.intensity
         library.saveCheckIn(checkIn)
         guard isNew else { dismiss(); return }
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         withAnimation(.snappy) { remark = CheckIns.remark(for: checkIn, among: library.checkIns) }
-    }
-}
-
-/// Drag the shape to where you are, then tap any words that fit. Words you've picked stay
-/// as you move, so "sad but calm" is two spots on the field.
-struct FeelingStep: View {
-    @Binding var spot: FeelingSpot
-    @Binding var touched: Bool
-    @Binding var words: [String]
-    let next: () -> Void
-    static let limit = 4
-
-    var body: some View {
-        let area = spot.area
-        VStack(alignment: .leading, spacing: 0) {
-            heading.padding(.top, 4)
-            FeelingField(spot: $spot, touched: $touched)
-                .frame(minHeight: 240, maxHeight: 340)
-                .padding(.top, 14)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    if touched {
-                        // Picked elsewhere on the field: still counted, and one tap to remove.
-                        let kept = words.filter { !area.words.contains($0) }
-                        if !kept.isEmpty { WrapLayout(spacing: 8) { ForEach(kept, id: \.self) { chip($0) } } }
-                        WrapLayout(spacing: 8) { ForEach(area.words, id: \.self) { chip($0) } }
-                            .id(area)
-                            .transition(.opacity)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 16).padding(.bottom, 24)
-                .animation(.snappy(duration: 0.2), value: area)
-            }
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize)
-        }
-        .padding(.horizontal, Theme.Space.margin)
-        .afterwordStyle()
-        .background { Backdrop() }
-        .safeAreaInset(edge: .bottom) {
-            Button("Next", action: next)
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(!touched)
-                .padding(.horizontal, Theme.Space.margin).padding(.bottom, 8)
-                .background { BottomFade() }
-        }
-    }
-
-    private var heading: some View {
-        Group {
-            if touched {
-                Text(CheckIn.intensityWords[spot.intensity - 1].localizedCapitalized.replacingOccurrences(of: "Little", with: "little")
-                     + " " + spot.area.plainName.lowercased())
-                    .foregroundStyle(spot.area.textColor)
-            } else {
-                Text("How are you feeling?")
-            }
-        }
-        .font(Theme.Fonts.title)
-        .contentTransition(.opacity)
-        .animation(.snappy(duration: 0.2), value: spot.area)
-    }
-
-    private func chip(_ word: String) -> some View {
-        let family = FeelingColor.area(of: word) ?? spot.area
-        let on = words.contains(word)
-        let full = !on && words.count >= Self.limit
-        return Button {
-            withAnimation(.bouncy(duration: 0.25)) {
-                if on { words.removeAll { $0 == word } } else if !full { words.append(word) }
-            }
-        } label: {
-            Text(word.prefix(1).uppercased() + word.dropFirst())
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(on ? Color.white : family.textColor)
-                .padding(.horizontal, 14).frame(minHeight: 38)
-                .background(on ? AnyShapeStyle(family.textColor) : AnyShapeStyle(family.color.opacity(0.13)), in: Capsule())
-                .opacity(full ? 0.4 : 1)
-                .fixedSize()
-        }
-        .buttonStyle(.plain)
-        .sensoryFeedback(.selection, trigger: on)
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
-/// Energy, sleep, stress and connection as bars to slide, and a line of your own if you want. All optional.
-struct RatingsStep: View {
-    @Binding var checkIn: CheckIn
-    let spot: FeelingSpot
-    let askSleep: Bool
-    let complete: () -> Void
-    @FocusState private var typing: Bool
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("And the rest of you?").font(Theme.Fonts.title)
-                Text("Slide what you want, skip what you don\u{2019}t.").font(.subheadline).foregroundStyle(.secondary).padding(.bottom, 8)
-                ForEach(CheckIn.Measure.allCases.filter { $0 != .sleep || askSleep }) { measure in
-                    RatingBar(measure: measure, value: $checkIn.ratings[measure])
-                }
-                TextField("Anything else? Optional", text: $checkIn.note, axis: .vertical)
-                    .lineLimit(1...5).focused($typing)
-                    .padding(.horizontal, 18).padding(.vertical, 20)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            }
-            .padding(.horizontal, Theme.Space.margin).padding(.vertical, 12)
-            .afterwordStyle()
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .background { Backdrop(tint: spot.area.color) }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { typing = false } } }
-        .safeAreaInset(edge: .bottom) {
-            Button("Done", action: complete)
-                .buttonStyle(PrimaryButtonStyle())
-                .padding(.horizontal, Theme.Space.margin).padding(.bottom, 8)
-                .background { BottomFade() }
-        }
     }
 }
 
@@ -675,107 +652,151 @@ struct CheckInSummary: View {
     }
 }
 
-/// Chart, trends, reminder and the full list of check-ins.
-struct CheckInsSection: View {
-    @EnvironmentObject private var library: LibraryStore
-    @ObservedObject private var reminder = CheckInReminder.shared
-    @State private var visible = Set(CheckIn.Measure.allCases)
-    private var points: [CheckIns.Point] { CheckIns.points(library.checkIns).filter { visible.contains($0.measure) } }
-    private var chartRange: ClosedRange<Date> {
-        let today = Calendar.current.startOfDay(for: Date())
-        return (Calendar.current.date(byAdding: .day, value: -29, to: today) ?? today)...today.addingTimeInterval(86_400)
+/// Each rating as its own small line: what's usual, where it is now. Tap one to see it larger.
+struct CheckInTrendsView: View {
+    enum Span: Int, CaseIterable, Identifiable {
+        case month = 30, quarter = 90, year = 365
+        var id: Int { rawValue }
+        var label: String { self == .year ? "Year" : "\(rawValue) days" }
     }
+    @EnvironmentObject private var library: LibraryStore
+    @State private var span: Span = .month
+    @State private var open: CheckIn.Measure?
 
     var body: some View {
-        Section {
-            if library.checkIns.isEmpty {
-                Text("Check-ins take a few seconds: how you feel, then energy, sleep and stress. Your trends appear here.")
-                    .foregroundStyle(.secondary)
-            } else if CheckIns.points(library.checkIns).isEmpty {
-                Text("Slide energy, sleep, stress or connection in a check-in to see your trends here.")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                NavigationLink { CheckInListView() } label: {
-                    LabeledContent("All check-ins", value: "\(library.checkIns.count)")
-                }
-            } else {
-                Chart(points) { point in
-                    LineMark(x: .value("Day", point.date, unit: .day), y: .value("Rating", point.value))
-                        .foregroundStyle(by: .value("Measure", point.measure.label))
-                        .interpolationMethod(.monotone)
-                    PointMark(x: .value("Day", point.date, unit: .day), y: .value("Rating", point.value))
-                        .foregroundStyle(by: .value("Measure", point.measure.label))
-                        .symbolSize(18)
-                }
-                .chartForegroundStyleScale(domain: CheckIn.Measure.allCases.map(\.label), range: CheckIn.Measure.allCases.map(\.color))
-                .chartYScale(domain: 1...5)
-                .chartXScale(domain: chartRange)
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 7)) { _ in
-                        AxisGridLine().foregroundStyle(Theme.line)
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day()).foregroundStyle(Theme.ink3)
-                    }
-                }
-                .chartYAxis {
-                    AxisMarks(position: .leading, values: [1, 3, 5]) { _ in
-                        AxisGridLine().foregroundStyle(Theme.line); AxisValueLabel().foregroundStyle(Theme.ink3)
-                    }
-                }
-                .chartLegend(.hidden)
-                .frame(height: 170)
-                .padding(.vertical, 8)
-                .accessibilityLabel("Check-in ratings over the last 30 days")
-                HStack(spacing: 8) {
-                    ForEach(CheckIn.Measure.allCases) { m in
-                        let on = visible.contains(m)
-                        Button {
-                            if on, visible.count > 1 { visible.remove(m) } else { visible.insert(m) }
-                        } label: {
-                            Label(m.label, systemImage: m.symbol)
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 8).padding(.vertical, 5)
-                                .foregroundStyle(on ? m.textColor : Theme.ink2)
-                                .background(on ? m.color.opacity(0.16) : Theme.well, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                    }
-                }
-                .labelStyle(.titleOnly)
-                ForEach(CheckIns.changes(library.checkIns), id: \.measure) { change in
-                    Text(CheckIns.sentence(for: change)).font(.subheadline)
-                }
-                NavigationLink {
-                    CheckInListView()
-                } label: {
-                    LabeledContent("All check-ins", value: "\(library.checkIns.count)")
+        let points = CheckIns.points(library.checkIns, days: span.rawValue)
+        CardList {
+            Section {
+                Picker("Time", selection: $span) { ForEach(Span.allCases) { Text($0.label).tag($0) } }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+            }
+            if points.isEmpty {
+                Section {
+                    Text(library.checkIns.isEmpty ? "Your trends appear here once you check in."
+                         : "No energy, sleep, stress or connection ratings in this time.")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
             }
-        } header: {
-            SectionLabel("Check-ins, last 30 days")
-        } footer: {
-            let streak = CheckIns.streak(library.checkIns)
-            if streak > 1 { Text("\(streak) days in a row.").foregroundStyle(.secondary) }
+            ForEach(CheckIn.Measure.allCases) { measure in
+                let mine = points.filter { $0.measure == measure }
+                if let last = mine.last { Section { row(measure, mine, now: last.value) } }
+            }
+            if let change = CheckIns.changes(library.checkIns).max(by: { abs($0.now - $0.before) < abs($1.now - $1.before) }) {
+                Section {
+                    Text(CheckIns.sentence(for: change)).font(.system(.body, design: .serif)).padding(.vertical, 4)
+                }
+            }
+            if !library.checkIns.isEmpty {
+                Section { NavigationLink { CheckInListView() } label: { LabeledContent("All check-ins", value: "\(library.checkIns.count)") } }
+            }
         }
-        Section {
-            Toggle("Check-in reminder", isOn: Binding(get: { reminder.enabled }, set: { on in Task { await reminder.update(enabled: on, time: reminder.time) } }))
-            if reminder.enabled {
-                DatePicker("Time", selection: Binding(get: { reminder.time }, set: { t in Task { await reminder.update(enabled: true, time: t) } }),
-                           displayedComponents: .hourAndMinute)
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(10)
+        .edgeFades()
+        .navigationTitle("Check-in trends")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func number(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(0...1))) }
+
+    private func row(_ measure: CheckIn.Measure, _ points: [CheckIns.Point], now: Double) -> some View {
+        let usual = points.map(\.value).reduce(0, +) / Double(points.count)
+        let large = open == measure
+        return Button { withAnimation(.snappy) { open = large ? nil : measure } } label: {
+            VStack(spacing: 12) {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) { Image(systemName: measure.symbol).font(.caption.weight(.semibold)); Text(measure.label) }
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(measure.textColor)
+                        Text("usually \(number(usual))").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if !large { chart(measure, points, axes: false).frame(width: 110, height: 34) }
+                    Text(number(now)).font(.system(.title3, design: .serif, weight: .bold)).foregroundStyle(Theme.ink).frame(minWidth: 32, alignment: .trailing)
+                }
+                if large { chart(measure, points, axes: true).frame(height: 160) }
             }
-            Toggle("Voice check-in reminder", isOn: Binding(get: { reminder.voiceEnabled }, set: { on in Task { await reminder.updateVoice(enabled: on, time: reminder.voiceTime) } }))
-            if reminder.voiceEnabled {
-                DatePicker("Time", selection: Binding(get: { reminder.voiceTime }, set: { t in Task { await reminder.updateVoice(enabled: true, time: t) } }),
-                           displayedComponents: .hourAndMinute)
-            }
-        } header: {
-            SectionLabel("Reminders")
-        } footer: {
-            Group {
-                if reminder.denied { Text("Notifications are off for Afterword. Turn them on in Settings → Notifications → Afterword.") }
-                else { Text("Gentle daily notifications, scheduled on this iPhone. Tapping the voice reminder opens Afterword already recording.") }
-            }
-            .foregroundStyle(.secondary)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(measure.label), usually \(number(usual)), now \(number(now)) of 5")
+        .accessibilityHint(large ? "Makes the chart small" : "Shows a larger chart")
+    }
+
+    private func chart(_ measure: CheckIn.Measure, _ points: [CheckIns.Point], axes: Bool) -> some View {
+        let today = Calendar.current.startOfDay(for: Date())
+        let start = Calendar.current.date(byAdding: .day, value: -(span.rawValue - 1), to: today) ?? today
+        // Small, the line fills its space; large, it sits on the real dates.
+        let first = axes ? start : (points.first?.date ?? start)
+        return Chart {
+            ForEach(points) { point in
+                LineMark(x: .value("Day", point.date), y: .value(measure.label, point.value)).foregroundStyle(measure.color)
+                    .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+            }
+            if let last = points.last {
+                PointMark(x: .value("Day", last.date), y: .value(measure.label, last.value)).foregroundStyle(measure.color).symbolSize(axes ? 60 : 36)
+            }
+        }
+        .chartYScale(domain: axes ? 1...5 : 0.6...5.4)
+        .chartXScale(domain: first...max(today, first.addingTimeInterval(86_400)))
+        .chartXAxis {
+            if axes {
+                AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                    AxisGridLine().foregroundStyle(Theme.line)
+                    AxisValueLabel(format: .dateTime.month(.abbreviated).day()).foregroundStyle(Theme.ink3)
+                }
+            }
+        }
+        .chartYAxis {
+            if axes {
+                AxisMarks(position: .leading, values: [1, 3, 5]) { value in
+                    AxisGridLine().foregroundStyle(Theme.line)
+                    AxisValueLabel { if let level = value.as(Int.self) { Text(measure.levelWords[level - 1]).foregroundStyle(Theme.ink3) } }
+                }
+            }
+        }
+        .chartLegend(.hidden)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Settings → Reminders.
+struct RemindersView: View {
+    @ObservedObject private var reminder = CheckInReminder.shared
+    /// "8:00 PM", or both times, or "Off", for the Settings row.
+    @MainActor static var summary: String {
+        let r = CheckInReminder.shared
+        let times = [r.enabled ? r.time : nil, r.voiceEnabled ? r.voiceTime : nil].compactMap { $0 }
+        return times.isEmpty ? "Off" : times.map { $0.formatted(date: .omitted, time: .shortened) }.joined(separator: ", ")
+    }
+    var body: some View {
+        CardList {
+            Section {
+                Toggle("Check in", isOn: Binding(get: { reminder.enabled }, set: { on in Task { await reminder.update(enabled: on, time: reminder.time) } }))
+                if reminder.enabled {
+                    DatePicker("Time", selection: Binding(get: { reminder.time }, set: { t in Task { await reminder.update(enabled: true, time: t) } }),
+                               displayedComponents: .hourAndMinute)
+                }
+            }
+            Section {
+                Toggle("Record a voice note", isOn: Binding(get: { reminder.voiceEnabled }, set: { on in Task { await reminder.updateVoice(enabled: on, time: reminder.voiceTime) } }))
+                if reminder.voiceEnabled {
+                    DatePicker("Time", selection: Binding(get: { reminder.voiceTime }, set: { t in Task { await reminder.updateVoice(enabled: true, time: t) } }),
+                               displayedComponents: .hourAndMinute)
+                }
+            } footer: { Text("Tapping it opens Afterword already recording.").foregroundStyle(.secondary) }
+            if reminder.denied {
+                Section {
+                    WarningLine(text: "Notifications are off for Afterword.")
+                    Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
+                        .foregroundStyle(Theme.accent)
+                }
+            }
+        }
+        .navigationTitle("Reminders")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

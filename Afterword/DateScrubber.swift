@@ -169,6 +169,7 @@ struct DateScrubber: View {
             Image(systemName: "chevron.up.chevron.down")
                 .font(.caption2.weight(.bold)).foregroundStyle(Theme.accent)
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(.horizontal, 14)
         .frame(height: thumbHeight)
         .background(.regularMaterial, in: Capsule())

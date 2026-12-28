@@ -141,19 +141,33 @@ struct RecorderView: View {
     @State private var confirmCancel = false
     /// A question being answered, shown while recording (from the week overview).
     var prompt: String? = nil
+    /// What prompted the question, in smaller text above it while you get ready.
+    var lead: String? = nil
     /// The note this recording answers, for a follow-up to its reflection.
     var replyTo: UUID? = nil
+    /// Three, two, one: a moment to read the question. Nil once it's recording, or when there's no question.
+    @State private var countdown: Int?
     private var active: Bool { recorder.state == .recording || recorder.state == .paused }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 if let prompt {
-                    Text(prompt)
-                        .font(Theme.Fonts.question).multilineTextAlignment(.center)
-                        .padding(.horizontal, 28).padding(.top, 24)
+                    VStack(spacing: 14) {
+                        if let lead, countdown != nil {
+                            Text(lead).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
+                        }
+                        Text(prompt).font(countdown == nil ? Theme.Fonts.question : Font.system(.title, design: .serif).italic()).uncutItalics()
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 28).padding(.top, countdown == nil ? 24 : 48)
                 }
                 Spacer()
+                if let countdown {
+                    CountdownRing(count: countdown, start: startNow)
+                    Spacer()
+                } else {
                 Waveform(levels: recorder.levels, live: recorder.state == .recording)
                     .frame(height: 140)
                     .padding(.horizontal, 24)
@@ -169,6 +183,7 @@ struct RecorderView: View {
                 }
                 Spacer()
                 controls
+                }
                 Text("Recordings are transcribed on this iPhone after you save.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .padding(.horizontal, 32).padding(.top, 28).padding(.bottom, 8)
@@ -176,7 +191,8 @@ struct RecorderView: View {
             .frame(maxWidth: .infinity)
             .afterwordStyle()
             .background { Backdrop(tint: Theme.accent) }
-            .navigationTitle(active ? "" : "New recording").navigationBarTitleDisplayMode(.inline)
+            .animation(.snappy, value: countdown == nil)
+            .navigationTitle(active || prompt != nil ? "" : "New recording").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { recorder.state == .idle ? dismiss() : (confirmCancel = true) }
@@ -195,10 +211,24 @@ struct RecorderView: View {
             // Opening the recorder (the Record button or the voice check-in reminder) starts recording
             // straight away; the big button then stops and saves. If the microphone isn't allowed yet,
             // iOS asks first, and a refusal leaves the "Tap to record" state with an explanation.
-            .task { if recorder.state == .idle, recorder.fileURL == nil { await recorder.start() } }
+            // A question gets three seconds to be read first.
+            .task {
+                guard recorder.state == .idle, recorder.fileURL == nil else { return }
+                if prompt != nil {
+                    for number in [3, 2, 1] {
+                        countdown = number
+                        guard (try? await Task.sleep(for: .seconds(1))) != nil, countdown != nil else { return }
+                    }
+                    countdown = nil
+                }
+                await recorder.start()
+            }
             // The Stop button on the lock screen and in the Dynamic Island.
-            .onAppear { StopRecordingIntent.stop = { await stopFromOutside() } }
-            .onDisappear { StopRecordingIntent.stop = nil }
+            .onAppear {
+                StopRecordingIntent.stop = { await stopFromOutside() }
+                PauseRecordingIntent.toggle = { if active { recorder.togglePause() } }
+            }
+            .onDisappear { StopRecordingIntent.stop = nil; PauseRecordingIntent.toggle = nil }
             .sensoryFeedback(.impact, trigger: recorder.state)
         }
     }
@@ -252,6 +282,12 @@ struct RecorderView: View {
         }
     }
 
+    private func startNow() {
+        guard countdown != nil else { return }
+        countdown = nil
+        Task { await recorder.start() }
+    }
+
     private func primaryAction() {
         switch recorder.state {
         case .idle: Task { await recorder.start() }
@@ -276,6 +312,33 @@ struct RecorderView: View {
         let time = app.beginBackgroundTask(withName: "Save recording")
         await saveRecording()
         app.endBackgroundTask(time)
+    }
+}
+
+/// The seconds until recording starts, in a ring that empties. Tap to start sooner.
+private struct CountdownRing: View {
+    let count: Int
+    let start: () -> Void
+    @State private var left = 1.0
+    var body: some View {
+        Button(action: start) {
+            VStack(spacing: 20) {
+                ZStack {
+                    Circle().stroke(Theme.line, lineWidth: 6)
+                    Circle().trim(from: 0, to: left).stroke(Theme.accentFill, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Text("\(count)").font(.system(size: 64, weight: .light)).contentTransition(.numericText(countsDown: true))
+                        .animation(.snappy, value: count)
+                }
+                .frame(width: 150, height: 150)
+                Text("Tap to start now").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onAppear { withAnimation(.linear(duration: 3)) { left = 0 } }
+        .sensoryFeedback(.selection, trigger: count)
+        .accessibilityLabel("Recording starts in \(count). Start now")
     }
 }
 

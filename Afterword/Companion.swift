@@ -47,6 +47,8 @@ struct NoteInsight: Codable, Equatable {
     var story: String? = nil
     /// Each subject the note covered, with what was said about it and how it sat.
     var threads: [NoteThread]? = nil
+    /// An open question that grows out of this note, to answer out loud.
+    var ask: String? = nil
     /// Stores a note's in-depth breakdown.
     mutating func apply(_ details: Companion.Details) {
         takeaway = details.takeaway.isEmpty ? nil : details.takeaway
@@ -55,6 +57,7 @@ struct NoteInsight: Codable, Equatable {
         threads = details.threads.isEmpty ? nil : details.threads
         quotes = details.quotes
         intentions = details.intentions.isEmpty ? nil : details.intentions
+        ask = details.ask.isEmpty ? nil : details.ask
     }
 
     var hasDetails: Bool { keyPoints != nil }
@@ -72,6 +75,19 @@ struct NoteInsight: Codable, Equatable {
     }
 
     var isDeep: Bool { source != .basic }
+
+    /// What to answer out loud: the note's own question, or for notes read before it had one, a plain one that fits how it felt.
+    var questionToAnswer: String {
+        if let ask, !ask.isEmpty { return ask }
+        if !question.isEmpty { return question }
+        switch mix.first.flatMap({ FeelingColor.area(of: $0.feeling) }) {
+        case .highUnpleasant: return "What feels most unsettled about this now?"
+        case .highPleasant: return "What do you want to remember about this?"
+        case .lowUnpleasant: return "What part of this is hardest to say?"
+        case .lowPleasant: return "What made room for this feeling?"
+        case nil: return "What stands out when you look back at this?"
+        }
+    }
 }
 
 /// One subject a note covered: "Work deadline", the gist of what was said about it, and more to open up.
@@ -100,6 +116,23 @@ struct NoteThread: Codable, Equatable, Hashable {
             if let sentence = sentence?.trimmingCharacters(in: .whitespacesAndNewlines), !sentence.isEmpty { found.append(sentence) }
         }
         return found
+    }
+}
+
+extension NoteThread {
+    /// Puts each thing you said you'd do under the topic it belongs to, by the words they share. What fits nowhere is left over.
+    static func place(_ intentions: [String], in threads: [NoteThread]) -> (byTopic: [String: [String]], left: [String]) {
+        func words(_ text: String) -> Set<String> {
+            Set(text.lowercased().split { !$0.isLetter }.map(String.init).filter { $0.count > 3 && !["with", "that", "this", "from", "your", "have", "about", "some", "more"].contains($0) })
+        }
+        let topics = threads.map { ($0.topic, words([$0.topic, $0.detail, $0.quote ?? ""].joined(separator: " ") + " " + ($0.points ?? []).joined(separator: " "))) }
+        var byTopic: [String: [String]] = [:], left: [String] = []
+        for intention in intentions {
+            let said = words(intention)
+            let best = topics.map { ($0.0, $0.1.intersection(said).count) }.max { $0.1 < $1.1 }
+            if let best, best.1 > 0 { byTopic[best.0, default: []].append(intention) } else { left.append(intention) }
+        }
+        return (byTopic, left)
     }
 }
 
@@ -331,7 +364,8 @@ enum Companion {
           "threads": [{"topic": "2 to 5 words naming one subject, e.g. Deadline at work", "gist": "one sentence, at most 18 words: the heart of what you said about it", "points": ["2 to 4 specifics behind the gist that it doesn't already say, each under 22 words: what happened, who was involved, what you think, what's undecided"], "quote": "4 to 15 words copied exactly from the transcript, from where this subject comes up", "feeling": "one lowercase feeling word that went with it, or empty if it was neutral"}],
           "takeaway": "1 or 2 sentences, at most 40 words, on the most important thing to take from this note: a gentle insight about what seems to matter to you here, not a summary and not a to-do list. Starting with \\"You\\" is fine.",
           "quotes": ["2 or 3 phrases copied exactly, word for word, from the transcript (6 to 25 words each) that carried the most feeling or meaning. Copy them exactly; do not fix grammar or join separate sentences."],
-          "intentions": ["0 to 3 things you said you would do, decided, or want to change, each under 12 words and making sense on its own (say who or what it is about), as you put them (\\"Call Maya on Sunday\\"). Only what you actually said; usually none."]
+          "intentions": ["0 to 3 things you said you would do, decided, or want to change, each under 12 words and making sense on its own (say who or what it is about), as you put them (\\"Call Maya on Sunday\\"). Only what you actually said; usually none."],
+          "ask": "one open question to you, at most 14 words, that this note leaves unanswered and you could answer out loud. About something specific you said. Never yes or no, never advice"
         }
         Give each distinct subject its own thread, in the order they came up: usually 2 to 5, one for a note about one thing, \
         never more than 6. Write gists and points about "you" ("You haven't told Sam yet"), never with I, me or my. \
@@ -489,6 +523,7 @@ enum Companion {
         var intentions: [String] = []
         var story: String = ""
         var threads: [NoteThread] = []
+        var ask: String = ""
     }
 
     static let detailsSystem = """
@@ -516,7 +551,7 @@ enum Companion {
                 .respond(to: user, generating: GeneratedDetails.self).content {
                 return clean(Details(takeaway: result.takeaway, keyPoints: result.keyPoints, quotes: result.quotes,
                                      intentions: result.intentions, story: result.story,
-                                     threads: result.threads.map { NoteThread(topic: $0.topic, detail: $0.gist, points: $0.points) }),
+                                     threads: result.threads.map { NoteThread(topic: $0.topic, detail: $0.gist, points: $0.points) }, ask: result.ask),
                              transcript: text)
             }
         }
@@ -539,7 +574,8 @@ enum Companion {
                               quote: dict["quote"] as? String, feeling: dict["feeling"] as? String)
         }
         return clean(Details(takeaway: takeaway, keyPoints: list("key_points"), quotes: list("quotes"),
-                             intentions: list("intentions"), story: object["story"] as? String ?? "", threads: threads),
+                             intentions: list("intentions"), story: object["story"] as? String ?? "", threads: threads,
+                             ask: object["ask"] as? String ?? ""),
                      transcript: transcript)
     }
 
@@ -570,7 +606,14 @@ enum Companion {
         let points = (listed.isEmpty ? threads.map(\.gist) : listed).prefix(6)
         guard !takeaway.isEmpty || !points.isEmpty || !story.isEmpty else { return nil }
         return Details(takeaway: takeaway, keyPoints: Array(points), quotes: Array(quotes), intentions: Array(intentions),
-                       story: story, threads: Array(threads))
+                       story: story, threads: Array(threads), ask: cleanQuestion(raw.ask))
+    }
+
+    /// A question short enough to read at a glance, or nothing.
+    static func cleanQuestion(_ text: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"“”")))
+        guard t.hasSuffix("?"), t.count >= 8, t.count <= 120 else { return "" }
+        return t.prefix(1).uppercased() + t.dropFirst()
     }
 
     static func isPlaceholder(_ text: String) -> Bool {
@@ -732,6 +775,8 @@ struct GeneratedDetails {
     var quotes: [String]
     @Guide(description: "Zero to three things the person said they would do, decided, or want to change, each under 12 words, as they put it. Usually none.", .maximumCount(3))
     var intentions: [String]
+    @Guide(description: "One open question to the person, at most 14 words, that the note leaves unanswered, about something specific they said. Never yes or no, never advice.")
+    var ask: String
 }
 
 @available(iOS 26, *)

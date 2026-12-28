@@ -13,7 +13,10 @@ struct LibraryView: View {
     @State private var searchedFor = ""
     @State private var moodFilter: FeelingArea?
     @State private var importer = false
-    @State private var help = false
+    /// The feeling chips, opened by the filter button.
+    @State private var filtering = false
+    @State private var bringingIn = false
+    @State private var recapOpen = false
     @State private var showInsights = false
     @State private var showHistory = false
     @State private var recording = false
@@ -23,7 +26,6 @@ struct LibraryView: View {
     @State private var showSettings = false
     @State private var pendingDelete: VoiceNote?
     @State private var checkingIn = false
-    @State private var editingCheckIn: CheckIn?
     @State private var showAIProblem = false
     @State private var openWeek: Period?
     @State private var showActivity = false
@@ -48,14 +50,22 @@ struct LibraryView: View {
         let filtered = self.filtered
         let scrubbable = query.isEmpty && filtered.count >= 12
         NavigationStack {
-            CardList {
+            CardList(top: 0) {
                 statusSection
-                if query.isEmpty && moodFilter == nil {
+                if query.isEmpty && filtering {
+                    Section {
+                        FeelingFilter(selection: $moodFilter, count: filtered.count)
+                            .onAppear { onScreen.header = true }
+                            .onDisappear { onScreen.header = false }
+                    }
+                } else if query.isEmpty {
                     Section { GreetingHeader(subtitle: headerLine) }
                     if !library.notes.isEmpty || !library.checkIns.isEmpty {
                         WeekCarousel { openWeek = $0 }
+                            // The last of Home's top cards: while it's on screen, the date scrubber stays out of the way.
+                            .onAppear { onScreen.header = true }
+                            .onDisappear { onScreen.header = false }
                     }
-                    if library.loaded { checkInSection }
                 }
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                     searchResults
@@ -80,8 +90,7 @@ struct LibraryView: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .listSectionSpacing(Theme.Space.section - 8)
-            .contentMargins(.top, 0, for: .scrollContent)
+            .listSectionSpacing(Theme.Space.section - 14)
             .edgeFades()
             .overlay(alignment: .trailing) {
                 if scrubbable {
@@ -91,9 +100,9 @@ struct LibraryView: View {
             }
             .scrollIndicators(scrubbable ? .hidden : .automatic)
             .animation(.default, value: library.notes.map(\.id))
-            .navigationTitle(moodFilter.map { "\($0.plainName) notes" } ?? (query.isEmpty ? "" : "Afterword"))
-            .navigationBarTitleDisplayMode(moodFilter == nil ? .inline : .large)
-            .searchable(text: $query, prompt: "Search thoughts, topics, feelings")
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "Search, or ask a question")
             .task(id: "\(query)|\(moodFilter?.rawValue ?? "")|\(library.notes.count)") {
                 let text = query.trimmingCharacters(in: .whitespaces)
                 guard !text.isEmpty else { hits = []; searchedFor = ""; return }
@@ -103,7 +112,7 @@ struct LibraryView: View {
                 if SmartSearch.isQuestion(text) {
                     let result = await Task.detached(priority: .userInitiated) { SmartSearch.find(text, in: pool) }.value
                     guard !Task.isCancelled else { return }
-                    if smart?.notes.map(\.id) != result.notes.map(\.id) { recap = nil }
+                    if smart?.notes.map(\.id) != result.notes.map(\.id) { recap = nil; recapOpen = false }
                     smart = result; hits = []; searchedFor = text
                     // The recap waits until you've stopped typing for a moment.
                     try? await Task.sleep(for: .milliseconds(900))
@@ -132,7 +141,10 @@ struct LibraryView: View {
                 Button("Delete recording", role: .destructive) { if let note = pendingDelete { library.delete(note.id) } }
             } message: { Text("It moves to Recently deleted for 30 days, then it's gone for good.") }
             .modifier(AIProblemAlert(isPresented: $showAIProblem))
-            .sheet(isPresented: $help) { HelpView() }
+            .sheet(isPresented: $bringingIn) {
+                // The file picker waits for this sheet to close.
+                ImportSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { importer = true } }
+            }
             .sheet(item: $openWeek) { week in
                 PeriodDetailView(period: week) { question in answer(question) }
             }
@@ -161,12 +173,11 @@ struct LibraryView: View {
             // On its own, not behind the AI's backlog: tidying up and shrinking recordings needs no AI.
             .task(id: "\(library.shrinkable)|\(library.reflecting.count)") { await Task { await library.compactAudioIfNeeded() }.value }
             .sheet(isPresented: $checkingIn) { CheckInView() }
-            .sheet(item: $editingCheckIn) { CheckInView(editing: $0) }
             .onChange(of: reminder.recordRequested, initial: true) { _, requested in
                 guard requested else { return }
                 reminder.recordRequested = false
                 // Close anything open so the recorder can appear on top.
-                checkingIn = false; showHistory = false; showInsights = false; showAI = false; showPeople = false; showSettings = false; help = false
+                checkingIn = false; showHistory = false; showInsights = false; showAI = false; showPeople = false; showSettings = false; bringingIn = false
                 recording = true
             }
             .onChange(of: reminder.openRequested, initial: true) { _, requested in
@@ -192,9 +203,7 @@ struct LibraryView: View {
                 Button { showInsights = true } label: { Label("Patterns", systemImage: "chart.bar.xaxis") }
                 Button { showAI = true } label: { Label("Memory", systemImage: "brain") }
                 Divider()
-                Button { showProgress = true } label: { Label("Analysis progress", systemImage: "chart.bar.doc.horizontal") }
                 Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
-                Button { help = true } label: { Label("Help & privacy", systemImage: "questionmark.circle") }
             } label: { Image(systemName: "ellipsis") }
             .accessibilityLabel("More")
         }
@@ -216,20 +225,14 @@ struct LibraryView: View {
                 }
                 .accessibilityLabel("AI reflection didn't work")
             }
-            Menu {
-                Picker("Feeling", selection: $moodFilter) {
-                    Label("All notes", systemImage: "tray.full").tag(FeelingArea?.none)
-                    ForEach([FeelingArea.highPleasant, .lowPleasant, .lowUnpleasant, .highUnpleasant]) { area in
-                        Label { Text(area.plainName) } icon: { Image(uiImage: area.menuDot) }
-                            .tag(FeelingArea?.some(area))
-                    }
-                }
+            Button {
+                withAnimation(.snappy) { filtering.toggle(); if !filtering { moodFilter = nil } }
             } label: {
-                Image(systemName: moodFilter == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                Image(systemName: filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
             }
-            .accessibilityLabel("Filter by feeling")
-            Button { importer = true } label: { Image(systemName: "plus") }
-                .disabled(library.importing).accessibilityLabel("Import audio")
+            .accessibilityLabel(filtering ? "Close the feeling filter" : "Filter by feeling")
+            Button { bringingIn = true } label: { Image(systemName: "plus") }
+                .disabled(library.importing).accessibilityLabel("Bring in recordings")
         }
         #if compiler(>=6.2)
         if #available(iOS 26, *) {
@@ -264,41 +267,55 @@ struct LibraryView: View {
         }
     }
 
-    /// A question's answer: what was found and how it felt, Afterword AI's recap, then the notes themselves.
+    /// A question's answer: the question itself, a recap that keeps its size, then each note with the line it matched on.
     @ViewBuilder private func smartResults(_ result: SmartSearch.Result) -> some View {
         let count = result.notes.count
-        let about = result.question.topics.map(\.[0]).joined(separator: " and ")
         Section {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(count == 0 ? "No notes found" : "\(count) \(count == 1 ? "note" : "notes")"
-                     + (about.isEmpty ? "" : " about \(about)")
-                     + (result.question.rangeLabel.map { " from \($0)" } ?? ""))
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink2)
-                if !result.mix.isEmpty {
-                    FeelingStrip(mix: result.mix).frame(height: 8)
-                    FeelingWords(mix: result.mix, separator: "  ·  ", showPercent: true)
-                        .font(.system(.headline, design: .serif, weight: .regular)).italic()
+            Text(SmartSearch.asked(searchedFor)).font(Font.system(.title2, design: .serif).italic()).uncutItalics()
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 14).padding(.bottom, 14).padding(.leading, 2)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+        }
+        Section {
+            if count == 0 {
+                Text(result.question.rangeLabel == nil && result.question.topics.isEmpty
+                     ? "Try naming a time or a topic, like \u{201C}how was I feeling about work in October\u{201D}."
+                     : "Nothing you recorded matches that. Try a wider time or a different word.")
+                    .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 4)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionLabel("From \(count) \(count == 1 ? "note" : "notes")", ai: true)
+                    ZStack(alignment: .topLeading) {
+                        // Holds four lines of space, so the page doesn't jump when the answer arrives.
+                        Text("\n\n\n").font(Font.system(.headline, design: .serif, weight: .regular)).hidden()
+                        if let recap {
+                            Text(recap).font(Font.system(.headline, design: .serif, weight: .regular)).lineSpacing(3)
+                                .lineLimit(recapOpen ? nil : 4)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else if recapping {
+                            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Looking back…").foregroundStyle(.secondary) }
+                        } else if !result.mix.isEmpty {
+                            (Text("Mostly ") + FeelingWords.text(Array(result.mix.prefix(3)), separator: ", "))
+                                .font(Font.system(.headline, design: .serif, weight: .regular))
+                        }
+                    }
+                    if !result.mix.isEmpty { AreaStrip(shares: FeelingArea.shares(of: result.mix), height: 6) }
+                    if let recap, recap.count > 130 {
+                        Button(recapOpen ? "Show less" : "More") { withAnimation(.snappy) { recapOpen.toggle() } }
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent).buttonStyle(.borderless)
+                    }
                 }
-                if let recap {
-                    Text(recap).font(.system(.headline, design: .serif, weight: .regular))
-                        .fixedSize(horizontal: false, vertical: true)
-                } else if recapping {
-                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Looking back…").foregroundStyle(.secondary) }
-                } else if count == 0 {
-                    Text(result.question.rangeLabel == nil && about.isEmpty
-                         ? "Try naming a time or a topic, like \u{201C}how was I feeling about work in October\u{201D}."
-                         : "Nothing you recorded matches that. Try a wider time or a different word.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
+                .padding(.vertical, 6)
             }
-            .padding(.vertical, 6)
-        } header: { SectionLabel("Afterword AI", ai: true) }
+        }
         if count > 0 {
             Section {
                 ForEach(result.notes.reversed()) { note in
-                    NavigationLink(value: note.id) { NoteRow(note: note) }
+                    NavigationLink(value: note.id) { EvidenceRow(note: note, hit: SmartSearch.evidence(in: note, for: result.question)) }
                 }
-            } header: { SectionLabel("The notes") }
+            } header: { SectionLabel("Where it comes from") }
         }
     }
 
@@ -320,27 +337,13 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder private var checkInSection: some View {
-        let today = CheckIns.today(library.checkIns)
-        Section {
-            CheckInCard(today: today, streak: CheckIns.streak(library.checkIns)) {
-                if let today { editingCheckIn = today } else { checkingIn = true }
-            }
-            // The last of Home's top cards: while it's on screen, the date scrubber stays out of the way.
-            .onAppear { onScreen.header = true }
-            .onDisappear { onScreen.header = false }
-        }
-    }
-
-    /// The main mood of the last seven days, used to tint the week card.
-
     private var headerLine: String {
         let calendar = Calendar.current
         let week = Calendar.weeks.dateInterval(of: .weekOfYear, for: Date())
         let thisWeek = library.notes.filter { week?.contains($0.recordedAt) == true }.count
         if library.notes.isEmpty { return "Say what's on your mind. Afterword listens." }
         if library.notes.contains(where: { calendar.isDateInToday($0.recordedAt) }) { return "\(thisWeek) \(thisWeek == 1 ? "note" : "notes") this week. Nice to hear from you." }
-        return thisWeek == 0 ? "Nothing yet this week. How are things?" : "\(thisWeek) \(thisWeek == 1 ? "note" : "notes") this week. What's on your mind today?"
+        return thisWeek == 0 ? "How are things?" : "\(thisWeek) \(thisWeek == 1 ? "note" : "notes") this week. What's on your mind today?"
     }
 
     private var emptyState: some View {
@@ -351,7 +354,7 @@ struct LibraryView: View {
                 } description: {
                     Text("Record a thought, or share recordings from Voice Memos to Afterword.")
                 } actions: {
-                    Button("Import from Files") { importer = true }
+                    Button("Bring in recordings") { bringingIn = true }
                 }
             } else if !query.isEmpty {
                 ContentUnavailableView.search(text: query)
@@ -412,6 +415,7 @@ struct LibraryGroup: Identifiable {
 
 struct NoteRow: View {
     let note: VoiceNote
+    @Environment(\.dynamicTypeSize) private var size
     private var preview: String {
         if let insight = note.insight, insight.isDeep, !insight.summary.isEmpty { return insight.summary }
         if note.hasWords { return note.transcript }
@@ -449,15 +453,15 @@ struct NoteRow: View {
                     if note.replyTo != nil {
                         Image(systemName: "arrow.turn.down.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.ink3)
                     }
-                    NoteTitle(note: note).lineLimit(1).contentTransition(.opacity)
+                    NoteTitle(note: note).oneLine().contentTransition(.opacity)
                 }
                 if note.status == .failed {
                     WarningLine(text: NoteRow.failedText)
                 } else {
-                    Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 4 : 2)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    meta.font(.footnote.weight(.medium)).lineLimit(1)
+                    meta.font(.footnote.weight(.medium)).oneLine()
                     Spacer(minLength: 0)
                     AIStatusIcon(note: note).font(.caption)
                 }
@@ -542,78 +546,6 @@ struct AIStatusIcon: View {
         }
     }
 }
-
-struct HelpView: View {
-    @Environment(\.dismiss) private var dismiss
-    static var version: String {
-        let info = Bundle.main.infoDictionary
-        return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
-    }
-    var body: some View {
-        NavigationStack {
-            CardList {
-                Section {
-                    HelpRow("mic.fill", Theme.accent, "Record", "Tap the record button. It starts listening right away.")
-                    HelpRow("square.and.arrow.down", Theme.accent, "Import from Voice Memos",
-                            "Share recordings to Afterword. Names, dates and transcripts come along.")
-                    HelpRow("checkmark.circle", Theme.accent, "Check in", "A 30-second mood and energy check. Reminders are in History.")
-                } header: { SectionLabel("Getting started") }
-                Section {
-                    HelpRow("sparkles", Theme.ember, "Reflected on", "Afterword AI has read this note.")
-                    HelpRow("sparkles", Theme.ink3, "Not yet", "Only a simple word-based guess so far.")
-                    HelpRow("progress", Theme.ink3, "Working", "Being transcribed or reflected on now.")
-                    HelpRow("exclamationmark.triangle.fill", Theme.warning, "Couldn't reach Afterword AI", "Tap the warning to try again.")
-                } header: { SectionLabel("Icons on your notes") }
-                Section {
-                    HelpRow("text.bubble", Theme.accent, "Reads your words", "It names feelings and asks a question.")
-                    HelpRow("waveform", Theme.accent, "Hears your pace and pitch",
-                            "Measured on your iPhone and compared with your usual. Only ever a faint hint.")
-                    HelpRow("brain", Theme.accent, "Remembers what matters",
-                            "People, routines, what helps. Edit or turn off in Memory.")
-                } header: { SectionLabel("How Afterword AI works") }
-                Section {
-                    HelpRow("lock", Theme.accent, "Audio stays on your iPhone", "Transcription happens on it. Once a note is analysed, Afterword keeps a smaller voice-quality copy to save space. Recordings leave your phone only if you turn on Let Afterword AI hear my voice in Memory.")
-                    HelpRow("icloud.slash", Theme.accent, "Only text goes to Afterword AI",
-                            "On iPhones without Apple Intelligence, transcripts go to Afterword AI. No ads, no tracking.")
-                } header: { SectionLabel("Privacy") }
-                Section {
-                    Text(Companion.disclaimer).font(.footnote).foregroundStyle(.secondary)
-                    Link(destination: URL(string: "tel:988")!) { Label("Struggling? Call or text 988", systemImage: "heart") }
-                }
-                Section {
-                    LabeledContent("Version", value: Self.version)
-                }
-            }
-            .edgeFades(top: false)
-            .navigationTitle("Help & privacy")
-            .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
-        }
-    }
-}
-
-/// One short line of help: an icon, a title and a sentence.
-private struct HelpRow: View {
-    let symbol: String, color: Color, title: String, detail: String
-    init(_ symbol: String, _ color: Color, _ title: String, _ detail: String) {
-        self.symbol = symbol; self.color = color; self.title = title; self.detail = detail
-    }
-    var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Group {
-                if symbol == "progress" { ProgressView().controlSize(.small) }
-                else { Image(systemName: symbol).foregroundStyle(color) }
-            }
-            .frame(width: 26).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.body.weight(.semibold))
-                Text(detail).font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 
 /// What Afterword is doing right now, behind the spinner in the top bar.
 struct ActivityView: View {
