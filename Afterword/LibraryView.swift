@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
+    var openChat: () -> Void = {}
     @EnvironmentObject private var library: LibraryStore
     @State private var query = ""
     /// Search results, worked out once you pause typing rather than on every key and every redraw.
@@ -102,7 +103,7 @@ struct LibraryView: View {
             .animation(.default, value: library.notes.map(\.id))
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "Search, or ask a question")
+            .searchable(text: $query, prompt: "Search or ask")
             .task(id: "\(query)|\(moodFilter?.rawValue ?? "")|\(library.notes.count)") {
                 let text = query.trimmingCharacters(in: .whitespaces)
                 guard !text.isEmpty else { hits = []; searchedFor = ""; return }
@@ -236,10 +237,18 @@ struct LibraryView: View {
         }
         #if compiler(>=6.2)
         if #available(iOS 26, *) {
-            // iOS 26: search and Record share the bottom toolbar, like Notes and Mail.
+            // iOS 26: chat, search and Record share the bottom toolbar, like Notes and Mail.
+            ToolbarItem(placement: .bottomBar) { chatButton }
+            ToolbarSpacer(.fixed, placement: .bottomBar)
             DefaultToolbarItem(kind: .search, placement: .bottomBar)
             ToolbarSpacer(.fixed, placement: .bottomBar)
+        } else {
+            ToolbarItem(placement: .bottomBar) { chatButton }
+            ToolbarItem(placement: .bottomBar) { Spacer() }
         }
+        #else
+        ToolbarItem(placement: .bottomBar) { chatButton }
+        ToolbarItem(placement: .bottomBar) { Spacer() }
         #endif
         ToolbarItem(placement: .bottomBar) { recordButton }
     }
@@ -297,7 +306,7 @@ struct LibraryView: View {
                         } else if recapping {
                             HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Looking back…").foregroundStyle(.secondary) }
                         } else if !result.mix.isEmpty {
-                            (Text("Mostly ") + FeelingWords.text(Array(result.mix.prefix(3)), separator: ", "))
+                            (Text("Mostly ") + FeelingWords.text(FeelingArea.leading(result.mix), separator: ", "))
                                 .font(Font.system(.headline, design: .serif, weight: .regular))
                         }
                     }
@@ -364,6 +373,11 @@ struct LibraryView: View {
             }
         }
         .padding(.top, 40)
+    }
+
+    private var chatButton: some View {
+        Button(action: openChat) { Image(systemName: "bubble.left") }
+            .accessibilityLabel("Chat with Afterword")
     }
 
     private var recordButton: some View {
@@ -468,6 +482,8 @@ struct NoteRow: View {
             }
         }
         .padding(.vertical, 4)
+        // Every divider starts under the title, whatever the row above it holds.
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 20 }
         .accessibilityElement(children: .combine)
     }
 }

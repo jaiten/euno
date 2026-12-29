@@ -277,6 +277,95 @@ struct CloudAI: Sendable {
         }
     }
 
+    /// One turn of a conversation as the model reads it.
+    struct Turn: Sendable, Equatable { var role: String; var content: String }
+
+    /// Sends a whole conversation and hands back the answer as it's written: `onText` gets everything so far, each time
+    /// more arrives. Gemini sometimes gives up halfway when it's busy, without saying so in the status: an answer that
+    /// never reached its end is asked for again rather than passed off as whole.
+    func converse(_ turns: [Turn], maxTokens: Int = 3_000, onText: @escaping @Sendable (String) async -> Void) async throws -> String {
+        if AIAllowance.blockedUntil != nil { throw CloudAIError.limited(AIAllowance.message) }
+        var effort = configuration.provider.reasoningEffort
+        var attempt = 0
+        while true {
+            attempt += 1
+            try Task.checkCancellation()
+            await Pacer.shared.wait(for: configuration.provider)
+            var body: [String: Any] = ["model": configuration.model, "messages": turns.map { ["role": $0.role, "content": $0.content] },
+                                       "temperature": 0.7, "max_completion_tokens": maxTokens, "stream": true]
+            if let effort { body["reasoning_effort"] = effort }
+            var text = ""
+            do {
+                let (bytes, response) = try await session.bytes(for: try request(path: "chat/completions", body: body))
+                let http = response as? HTTPURLResponse
+                let status = http?.statusCode ?? 0
+                if let used = http?.value(forHTTPHeaderField: "X-Afterword-Requests").flatMap(Int.init) { AIAllowance.count(used) }
+                if (200..<300).contains(status), http?.value(forHTTPHeaderField: "Content-Type")?.contains("event-stream") == true {
+                    var ended = false
+                    for try await line in bytes.lines {
+                        if Self.endsStream(line) { ended = true }
+                        guard let piece = Self.streamed(line) else { continue }
+                        text += piece
+                        await onText(text)
+                    }
+                    if ended, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
+                    guard attempt < 3 else {
+                        throw ended ? CloudAIError.unreadable : CloudAIError.server(503, "The answer was cut short because the AI is busy. Try again.")
+                    }
+                    await sleep(1)
+                    continue
+                }
+                // Not streamed: an error, or a server that answers all at once.
+                var data = Data()
+                for try await byte in bytes { data.append(byte) }
+                switch status {
+                case 200..<300:
+                    text = try Self.content(from: data)
+                    await onText(text)
+                    return text
+                case 400 where effort != nil:
+                    effort = nil   // not every model takes a thinking level
+                case 401, 403: throw CloudAIError.unauthorized
+                case 404: throw CloudAIError.modelNotFound(configuration.model)
+                case 429, 500, 502, 503, 504:
+                    let retryAfter = http?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+                    let message = Self.errorMessage(from: data)
+                    if status == 429, let retryAfter, retryAfter > 60 {
+                        AIAllowance.block(for: retryAfter, message: message.isEmpty ? CloudAIError.rateLimited.localizedDescription : message)
+                        throw message.isEmpty ? CloudAIError.rateLimited : CloudAIError.limited(message)
+                    }
+                    guard attempt < 3 else { throw status == 429 ? CloudAIError.rateLimited : CloudAIError.server(status, message) }
+                    await sleep(min(retryAfter ?? 3, 10))
+                default: throw CloudAIError.server(status, Self.errorMessage(from: data))
+                }
+            } catch let error as URLError {
+                if error.code == .cancelled { throw CancellationError() }
+                guard attempt < 3 else {
+                    throw error.code == .timedOut ? CloudAIError.timedOut : CloudAIError.network(error.localizedDescription)
+                }
+                await sleep(2)
+            }
+        }
+    }
+
+    /// Whether a line says the answer is complete.
+    static func endsStream(_ line: String) -> Bool {
+        guard line.hasPrefix("data:") else { return false }
+        let json = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+        if json == "[DONE]" { return true }
+        let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+        return ((object?["choices"] as? [[String: Any]])?.first?["finish_reason"] as? String) != nil
+    }
+
+    /// The words in one line of a streamed answer, or nil for the lines that carry none.
+    static func streamed(_ line: String) -> String? {
+        guard line.hasPrefix("data:") else { return nil }
+        let json = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+        guard json != "[DONE]", let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+              let delta = (object["choices"] as? [[String: Any]])?.first?["delta"] as? [String: Any] else { return nil }
+        return delta["content"] as? String
+    }
+
     /// Model IDs the provider offers, best guesses for journaling first.
     func models() async throws -> [String] {
         let (data, response) = try await send(path: "models", body: nil)
@@ -318,7 +407,7 @@ struct CloudAI: Sendable {
         return body
     }
 
-    private func send(path: String, body: [String: Any]?) async throws -> (Data, URLResponse) {
+    private func request(path: String, body: [String: Any]?) throws -> URLRequest {
         let base = configuration.baseURL.absoluteString.hasSuffix("/") ? configuration.baseURL : configuration.baseURL.appendingPathComponent("")
         guard let url = URL(string: path, relativeTo: base)?.absoluteURL else { throw CloudAIError.badURL }
         var request = URLRequest(url: url, timeoutInterval: configuration.provider.timeout)
@@ -330,6 +419,11 @@ struct CloudAI: Sendable {
             request.setValue(AfterwordAI.installID, forHTTPHeaderField: "X-Afterword-Install")
         }
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body) }
+        return request
+    }
+
+    private func send(path: String, body: [String: Any]?) async throws -> (Data, URLResponse) {
+        let request = try request(path: path, body: body)
         do {
             return try await session.data(for: request)
         } catch let error as URLError {

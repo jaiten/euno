@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 ///   Data/              the app's own files, so the folder can be restored
 ///   Audio/             the recordings (optional)
 enum Backup {
-    static let dataFiles = ["library.json", "checkins.json", "memories.json", "periods.json"]
+    static let dataFiles = ["library.json", "checkins.json", "memories.json", "periods.json", "people.json", "chats.json"]
 
     static func folderName(_ date: Date = Date()) -> String {
         "Afterword " + date.formatted(.iso8601.year().month().day())
@@ -115,6 +115,10 @@ extension LibraryStore {
             for checkIn in stored where !ids.contains(checkIn.id) { saveCheckIn(checkIn); addedCheckIns += 1 }
         }
         restoreMemories(from: data.appendingPathComponent("memories.json"))
+        if let people = try? JSONDecoder().decode(PeopleEdits.self, from: Data(contentsOf: data.appendingPathComponent("people.json"))) {
+            updatePeople { $0.restore(people) }
+        }
+        ChatStore.restore(from: data.appendingPathComponent("chats.json"), into: root)
         let skipped = saved.count - added - saved.filter { have.contains($0.digest) }.count
         message = "Restored \(added) \(added == 1 ? "note" : "notes") and \(addedCheckIns) \(addedCheckIns == 1 ? "check-in" : "check-ins")."
             + (skipped > 0 ? " \(skipped) had no audio in the backup." : "")

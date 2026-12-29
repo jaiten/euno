@@ -152,12 +152,12 @@ struct NoteDetailView: View {
 
     private func chrome(_ content: some View, _ note: VoiceNote) -> some View {
         content
-        .edgeFades(bottom: false)
+        .edgeFades()
         .scrollDismissesKeyboard(.interactively)
         .disabled(note.status == .processing)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !editing {
-                NotePlayerBar(note: note, url: library.audioURL(note), player: player) {
+            if !editing, note.hasAudio || note.hasWords {
+                NotePlayer(note: note, url: library.audioURL(note), player: player) {
                     showTranscript = true
                 }
             }

@@ -97,7 +97,8 @@ final class PageLogicTests: XCTestCase {
     func testSearchAnswersLeaveOutWhatWasNotMentioned() {
         XCTAssertEqual(SmartSearch.withoutAbsences("You felt proud of the launch. You didn't mention your boss. It ended well.")
             .replacingOccurrences(of: "  ", with: " ").trimmingCharacters(in: .whitespaces), "You felt proud of the launch. It ended well.")
-        XCTAssertEqual(SmartSearch.asked("how was work in october"), "How was work in october?")
+        XCTAssertEqual(SmartSearch.asked("how was work in october"), "How was work in October?")
+        XCTAssertEqual(SmartSearch.asked("what may i have said in may"), "What may I have said in May?")
         XCTAssertEqual(SmartSearch.asked("work"), "Work")
     }
 

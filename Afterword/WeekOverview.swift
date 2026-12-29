@@ -146,7 +146,7 @@ struct WeekOverview: Codable, Equatable {
     private static let format = """
         Reply with only a JSON object using exactly these keys:
         {
-          "feeling": "one sentence, at most 22 words, on what was going on and how it felt, starting with \\"You\\". Name the actual feelings; never say \\"mixed feelings\\"",
+          "feeling": "one sentence, at most 22 words, on what was going on and how it felt, starting with \\"You\\". Say what mattered most and the one or two feelings that stood out, in a natural sentence, never a list of days or feelings; never say \\"mixed feelings\\"",
           "story": "a fuller look at the week in 3 to 6 sentences, to \\"you\\": what happened, how it changed over the days, what seemed to matter most, and any pattern worth noticing. Be specific and grounded in what they said",
           "helped": ["up to 4 things that seemed to help, most important first, 1 to 3 words each, e.g. \\"Evening walks\\""],
           "weighing": ["up to 4 things that weighed on them, most important first, 1 to 3 words each"],
@@ -160,7 +160,7 @@ struct WeekOverview: Codable, Equatable {
 @available(iOS 26, *)
 @Generable
 struct GeneratedWeek {
-    @Guide(description: "One sentence, at most 22 words, on what was going on and how it felt, starting with \"You\". Name the actual feelings; never say \"mixed feelings\".")
+    @Guide(description: "One sentence, at most 22 words, on what was going on and how it felt, starting with \"You\". Say what mattered most and the one or two feelings that stood out, in a natural sentence, never a list of days or feelings; never say \"mixed feelings\".")
     var feeling: String
     @Guide(description: "A fuller look at the week in three to six sentences, to \"you\": what happened, how it changed over the days, what mattered most, any pattern worth noticing.")
     var story: String
@@ -233,8 +233,12 @@ struct WeekCard: View {
                 Text("Looking back over this week…").font(Font.system(.title3, design: .serif)).foregroundStyle(.secondary)
             } else if found.notes.isEmpty && found.checkIns.isEmpty {
                 Text("Nothing yet this week. Record a thought or check in.").font(Font.system(.title3, design: .serif)).foregroundStyle(.secondary)
+            } else if found.checkIns.isEmpty, !found.notes.contains(where: { $0.hasWords || $0.status == .queued || $0.status == .processing }) {
+                // Only recordings nobody could make out: there won't be a summary, so don't promise one.
+                Text(period.isCurrent ? "No words to look back on yet this week." : "No words to look back on from that week.")
+                    .font(Font.system(.title3, design: .serif)).foregroundStyle(.secondary)
             } else {
-                Text("Afterword AI will look back once this week's notes are analysed.").font(.body).foregroundStyle(.secondary)
+                Text("Afterword AI will look back once \(period.isCurrent ? "this" : "that") week\u{2019}s notes are read.").font(Font.system(.title3, design: .serif)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             if overview != nil {
@@ -287,7 +291,7 @@ struct PeriodDetailView: View {
                     Text(PeriodDetailView.counts(found)).font(.subheadline).foregroundStyle(.secondary)
                     if !mix.isEmpty {
                         AreaStrip(shares: FeelingArea.shares(of: mix)).padding(.top, 6)
-                        (Text("Mostly ").foregroundColor(Theme.ink) + FeelingWords.text(Array(mix.prefix(3)), separator: ", "))
+                        (Text("Mostly ").foregroundColor(Theme.ink) + FeelingWords.text(FeelingArea.leading(mix), separator: ", "))
                             .font(.subheadline.weight(.medium))
                     }
                 }

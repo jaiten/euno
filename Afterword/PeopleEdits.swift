@@ -55,6 +55,17 @@ struct PeopleEdits: Codable, Equatable {
     /// Takes one name back out of a merge, so it's its own person again.
     mutating func split(_ alias: String) { aliases[alias] = nil }
 
+    /// Adds corrections from a backup. Where both say something, what's here now wins.
+    mutating func restore(_ saved: PeopleEdits) {
+        aliases.merge(saved.aliases.filter { key(for: $0.value) != $0.key }) { mine, _ in mine }
+        names.merge(saved.names) { mine, _ in mine }
+        relations.merge(saved.relations) { mine, _ in mine }
+        about.merge(saved.about) { mine, _ in mine }
+        notInNote.merge(saved.notInNote) { $0.union($1) }
+        hidden.formUnion(saved.hidden); pinned.formUnion(saved.pinned)
+        if let apart = saved.keptApart { keptApart = (keptApart ?? []).union(apart) }
+    }
+
     /// A short line per person you corrected, for the AI's background: "Linda (mom), also called Mom, Mum. You said: ...".
     func promptLines(for people: [Person]) -> [String] {
         people.compactMap { person in

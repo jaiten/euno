@@ -12,7 +12,7 @@ struct AfterwordApp: App {
     }
     var body: some Scene {
         WindowGroup {
-            LibraryView().environmentObject(library)
+            RootView().environmentObject(library)
                 .tint(Theme.accent)
                 .task { await StorageUse.cleanUp(library); await library.drainInbox(); await library.resumeIfNeeded() }
                 // Share sheet → Afterword: iOS opens the app with the recording.
@@ -20,7 +20,7 @@ struct AfterwordApp: App {
                 .onChange(of: phase) { _, phase in
                     if phase == .active {
                         Background.appBecameActive(library)
-                        Task { await library.drainInbox(); await library.resumeIfNeeded() }
+                        Task { await library.reopenIfNeeded(); await library.drainInbox(); await library.resumeIfNeeded() }
                     }
                     // Leaving the app no longer stops Afterword AI: it carries on while iOS allows.
                     if phase == .background { Background.appWentToBackground(library) }

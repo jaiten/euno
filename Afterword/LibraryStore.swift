@@ -148,7 +148,7 @@ final class LibraryStore: ObservableObject {
         overview.fingerprint = fingerprint
         periodOverviews[period.id] = overview
         if canSave {
-            try? JSONEncoder().encode(periodOverviews).write(to: root.appendingPathComponent("periods.json"), options: [.atomic, .completeFileProtection])
+            try? JSONEncoder().encode(periodOverviews).write(to: root.appendingPathComponent("periods.json"), options: Self.keepSafely)
         }
     }
 
@@ -184,6 +184,26 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// Encrypted until the phone is first unlocked after a restart, like library.json. Stricter protection made these
+    /// files unreadable while the phone was locked, which is when iOS wakes the app at night to work.
+    nonisolated static let keepSafely: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+
+    /// A stored file, or nil if there isn't one. Throws when it's there but can't be read (the phone is locked), so
+    /// nothing is ever mistaken for empty and written over. One that's damaged is set aside before it's replaced.
+    nonisolated static func stored<T: Decodable>(_ type: T.Type, _ name: String, in root: URL) throws -> T? {
+        let url = root.appendingPathComponent(name), files = FileManager.default
+        guard files.fileExists(atPath: url.path) else { return nil }
+        let data = try Data(contentsOf: url)
+        if let value = try? JSONDecoder().decode(type, from: data) {
+            // Files saved by older versions carry the stricter protection until their next save.
+            try? files.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: url.path)
+            return value
+        }
+        let aside = root.appendingPathComponent(name + ".damaged")
+        if !files.fileExists(atPath: aside.path) { try? files.copyItem(at: url, to: aside) }
+        return nil
+    }
+
     /// Everything Afterword keeps on disk, read in one go.
     struct OnDisk: Sendable {
         var notes: [VoiceNote] = []
@@ -209,10 +229,8 @@ final class LibraryStore: ObservableObject {
                 disk.notes[i].status = .ready; disk.notes[i].error = nil
             }
         }
-        if let data = try? Data(contentsOf: root.appendingPathComponent("trash.json")),
-           let stored = try? JSONDecoder().decode([VoiceNote].self, from: data) { disk.trash = stored }
-        if let data = try? Data(contentsOf: root.appendingPathComponent("memories.json")),
-           let stored = try? JSONDecoder().decode(StoredMemories.self, from: data) {
+        if let stored = try stored([VoiceNote].self, "trash.json", in: root) { disk.trash = stored }
+        if let stored = try stored(StoredMemories.self, "memories.json", in: root) {
             var items = stored.items
             // Date memories learned before they carried one by the note they came from.
             let dates = Dictionary(disk.notes.map { ($0.id, $0.recordedAt) }, uniquingKeysWith: { a, _ in a })
@@ -221,14 +239,10 @@ final class LibraryStore: ObservableObject {
             }
             disk.memories = items; disk.learning = stored.learning
         }
-        if let data = try? Data(contentsOf: root.appendingPathComponent("periods.json")),
-           let stored = try? JSONDecoder().decode([String: WeekOverview].self, from: data) { disk.periods = stored }
-        if let data = try? Data(contentsOf: root.appendingPathComponent("checkins.json")),
-           let stored = try? JSONDecoder().decode([CheckIn].self, from: data) { disk.checkIns = stored.sorted { $0.date < $1.date } }
-        if let data = try? Data(contentsOf: root.appendingPathComponent("people.json")),
-           let stored = try? JSONDecoder().decode(PeopleEdits.self, from: data) { disk.peopleEdits = stored }
-        if let data = try? Data(contentsOf: root.appendingPathComponent("person-summaries.json")),
-           let stored = try? JSONDecoder().decode([String: PersonSummary].self, from: data) { disk.personSummaries = stored }
+        if let stored = try stored([String: WeekOverview].self, "periods.json", in: root) { disk.periods = stored }
+        if let stored = try stored([CheckIn].self, "checkins.json", in: root) { disk.checkIns = stored.sorted { $0.date < $1.date } }
+        if let stored = try stored(PeopleEdits.self, "people.json", in: root) { disk.peopleEdits = stored }
+        if let stored = try stored([String: PersonSummary].self, "person-summaries.json", in: root) { disk.personSummaries = stored }
         return disk
     }
 
@@ -243,11 +257,23 @@ final class LibraryStore: ObservableObject {
             peopleEdits = disk.peopleEdits
             personSummaries = disk.personSummaries
             canSave = true
+            if couldNotOpen { couldNotOpen = false; message = nil }
         case .failure(let error):
             canSave = false
+            couldNotOpen = true
             message = "Library could not be opened: \(error.localizedDescription). Existing data has been preserved."
         }
         loaded = true
+    }
+
+    /// The library was there but couldn't be read, usually because iOS woke the app before the phone was unlocked.
+    private(set) var couldNotOpen = false
+    /// Tries again once the app is in front of you.
+    func reopenIfNeeded() async {
+        guard loaded, couldNotOpen else { return }
+        let root = self.root, audio = audioDirectory
+        let result = await Task.detached(priority: .userInitiated) { Result { try Self.readDisk(root: root, audio: audio) } }.value
+        if couldNotOpen { finishLoading(result) }
     }
 
     /// Whether the library has been read from disk yet.
@@ -295,7 +321,7 @@ final class LibraryStore: ObservableObject {
     private func saveCheckIns() {
         guard canSave else { return }
         do {
-            try JSONEncoder().encode(checkIns).write(to: root.appendingPathComponent("checkins.json"), options: [.atomic, .completeFileProtection])
+            try JSONEncoder().encode(checkIns).write(to: root.appendingPathComponent("checkins.json"), options: Self.keepSafely)
         } catch { message = "Could not save your check-in: \(error.localizedDescription)" }
     }
 
@@ -305,17 +331,17 @@ final class LibraryStore: ObservableObject {
     func savePersonSummaries() {
         guard canSave else { return }
         try? JSONEncoder().encode(personSummaries)
-            .write(to: root.appendingPathComponent("person-summaries.json"), options: [.atomic, .completeFileProtection])
+            .write(to: root.appendingPathComponent("person-summaries.json"), options: Self.keepSafely)
     }
     func savePeopleEdits() {
         guard canSave else { return }
         try? JSONEncoder().encode(peopleEdits)
-            .write(to: root.appendingPathComponent("people.json"), options: [.atomic, .completeFileProtection])
+            .write(to: root.appendingPathComponent("people.json"), options: Self.keepSafely)
     }
     private func saveMemories() {
         guard canSave else { return }
         try? JSONEncoder().encode(StoredMemories(learning: learningEnabled, items: memories))
-            .write(to: root.appendingPathComponent("memories.json"), options: [.atomic, .completeFileProtection])
+            .write(to: root.appendingPathComponent("memories.json"), options: Self.keepSafely)
     }
     /// Adds memories from a backup that aren't here yet.
     func restoreMemories(from file: URL) {
@@ -329,6 +355,14 @@ final class LibraryStore: ObservableObject {
         let text = MemoryBook.clean(text)
         guard !text.isEmpty else { return }
         memories.append(Memory(text: text, sourceNote: nil, addedByYou: true)); saveMemories()
+    }
+    /// Something said in a chat worth keeping. Nil when it was already known.
+    func remember(_ text: String, temporary: Bool = false) -> Memory? {
+        let text = MemoryBook.clean(text)
+        guard text.count >= 4, text.count <= 300, !memories.contains(where: { MemoryBook.isDuplicate($0.text, text) }) else { return nil }
+        let memory = Memory(text: text, sourceNote: nil, addedByYou: true, temporary: temporary ? true : nil, asOf: Date())
+        memories.append(memory); saveMemories()
+        return memory
     }
     func editMemory(_ id: UUID, text: String) {
         guard let i = memories.firstIndex(where: { $0.id == id }) else { return }
@@ -605,7 +639,9 @@ final class LibraryStore: ObservableObject {
     /// (newly added or already present), so callers can safely discard staged copies.
     @discardableResult func importFiles(_ urls: [URL]) async -> Set<URL> {
         await untilLoaded()
-        guard !importing, canSave else { return [] }
+        // Another import is under way: these go next, rather than being dropped without a word.
+        while importing { try? await Task.sleep(for: .milliseconds(100)); if Task.isCancelled { return [] } }
+        guard canSave else { return [] }
         importing = true
         defer {
             importing = false
@@ -918,7 +954,7 @@ final class LibraryStore: ObservableObject {
     /// details for older notes, and week summaries. Stops when `paused` is set (iOS taking the time back).
     func backgroundWork() async {
         await untilLoaded()
-        guard autoProcess, !pausedByYou else { return }
+        guard autoProcess, !pausedByYou, canSave else { return }
         inBackground = true
         defer { inBackground = false }
         paused = false
@@ -1122,7 +1158,7 @@ final class LibraryStore: ObservableObject {
 
     @discardableResult private func saveTrash() -> Bool {
         guard canSave else { return false }
-        do { try JSONEncoder().encode(trash).write(to: root.appendingPathComponent("trash.json"), options: [.atomic, .completeFileProtection]); return true }
+        do { try JSONEncoder().encode(trash).write(to: root.appendingPathComponent("trash.json"), options: Self.keepSafely); return true }
         catch { message = "Could not save: \(error.localizedDescription)"; return false }
     }
 }

@@ -96,8 +96,9 @@ struct PlayButton: View {
     }
 }
 
-/// Pinned under a note: play, the wave, and the way to the transcript.
-struct NotePlayerBar: View {
+/// Floats over the bottom of a note. At rest: Transcript, and a round play button. While it plays, the button stays
+/// where it is and the wave opens beside it to skip through, with the transcript still one tap away.
+struct NotePlayer: View {
     let note: VoiceNote
     let url: URL
     @ObservedObject var player: AudioPlayer
@@ -105,35 +106,49 @@ struct NotePlayerBar: View {
     @State private var dragging: Double?
 
     var body: some View {
-        VStack(spacing: 6) {
+        // Letting go of the wave mustn't close it, so a drag keeps it open too.
+        let open = note.hasAudio && (player.isPlaying(url) || dragging != nil)
+        VStack(alignment: .trailing, spacing: 8) {
             if let error = player.error { WarningLine(text: error) }
-            HStack(spacing: 14) {
-                if note.hasAudio {
-                    PlayButton(url: url, player: player)
-                    VStack(spacing: 2) {
-                        WaveScrubber(url: url, duration: note.duration, player: player, dragging: $dragging).frame(height: 30)
-                        HStack {
-                            Text((dragging ?? player.currentTime).clock)
-                            Spacer()
-                            Text(note.duration.clock)
+            HStack(spacing: 10) {
+                Spacer(minLength: 0)
+                HStack(spacing: 12) {
+                    if open {
+                        if note.hasWords {
+                            Button(action: openTranscript) {
+                                Image(systemName: "text.quote").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
+                                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Follow along in the transcript")
                         }
-                        .font(.caption2.monospacedDigit()).foregroundStyle(Theme.ink2)
-                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                        .accessibilityHidden(true)
-                    }
-                } else {
-                    Text("Only the words are kept.").font(.subheadline).foregroundStyle(Theme.ink2)
-                    Spacer()
-                }
-                if note.hasWords {
-                    Button("Transcript", action: openTranscript)
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
-                        .lineLimit(1).fixedSize()
+                        WaveScrubber(url: url, duration: note.duration, player: player, dragging: $dragging)
+                            .frame(height: 32)
+                            .padding(.leading, note.hasWords ? 0 : 12)
+                        Text((dragging ?? player.currentTime).clock)
+                            .font(.caption.monospacedDigit()).foregroundStyle(Theme.ink2)
+                            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                            .fixedSize()
+                            .accessibilityHidden(true)
+                    } else if note.hasWords {
+                        Button(action: openTranscript) {
+                            Label("Transcript", systemImage: "text.quote")
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                                .lineLimit(1).fixedSize()
+                                .frame(minHeight: 44).padding(.leading, 16).padding(.trailing, note.hasAudio ? 4 : 16)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    }
+                    if note.hasAudio { PlayButton(url: url, size: 52, player: player) }
                 }
+                .padding(5)
+                .floatingGlass()
             }
         }
-        .playerBarBackground()
+        .padding(.horizontal, Theme.Space.margin).padding(.top, 8).padding(.bottom, 6)
+        .animation(.snappy(duration: 0.3), value: open)
     }
 }
 
@@ -185,8 +200,21 @@ struct TranscriptPlayerBar: View {
     }
 }
 
-private extension View {
-    func playerBarBackground() -> some View {
+extension View {
+    /// A capsule that floats over the page: Liquid Glass where iOS has it, frosted elsewhere.
+    @ViewBuilder func floatingGlass() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) { glassEffect(.regular, in: .capsule) } else { frostedCapsule() }
+        #else
+        frostedCapsule()
+        #endif
+    }
+    private func frostedCapsule() -> some View {
+        background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.line.opacity(0.8), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+    }
+    fileprivate func playerBarBackground() -> some View {
         padding(.horizontal, Theme.Space.margin)
             .padding(.top, 12).padding(.bottom, 8)
             .background(Theme.canvas)

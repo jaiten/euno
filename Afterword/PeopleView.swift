@@ -360,7 +360,7 @@ struct PersonView: View {
                 }
                 if !mix.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        FeelingWords(mix: Array(mix.prefix(3))).font(.subheadline.weight(.semibold))
+                        FeelingWords(mix: FeelingArea.leading(mix)).font(.subheadline.weight(.semibold))
                         AreaStrip(shares: person.shares)
                     }
                 }
@@ -501,6 +501,7 @@ struct PersonNoteRow: View {
                 Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
         }
+        .padding(.trailing, 6)
         }
         .padding(.vertical, 4)
     }

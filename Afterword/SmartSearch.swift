@@ -123,8 +123,14 @@ enum SmartSearch {
     static func asked(_ query: String) -> String {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let last = text.last else { return text }
-        let first = (text.prefix(1).uppercased() + text.dropFirst())
+        var first = (text.prefix(1).uppercased() + text.dropFirst())
             .replacingOccurrences(of: #"\bi\b"#, with: "I", options: .regularExpression)
+        for month in months.map({ $0.names[0] }) {
+            // "May" and "march" are also verbs, so those only count after a word like "in".
+            let verb = month == "may" || month == "march"
+            first = first.replacingOccurrences(of: (verb ? "\\b(in|last|since) " : "\\b()") + month + "\\b",
+                                               with: (verb ? "$1 " : "") + month.capitalized, options: .regularExpression)
+        }
         let starter = text.lowercased().split(separator: " ").first.map(String.init) ?? ""
         return questionWords.contains(starter) && !["show", "tell", "summarize", "summarise"].contains(starter) && !".?!".contains(last) ? first + "?" : first
     }

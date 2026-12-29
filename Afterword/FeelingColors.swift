@@ -177,6 +177,16 @@ extension FeelingArea {
         return FeelingArea.allCases.compactMap { area in totals[area].map { AreaShare(area: area, share: $0 / sum) } }
     }
     /// Several notes' feelings together, each note counting once.
+    /// The words that sum a mix up, in step with its bar: the biggest kind of feeling first, each by its strongest word.
+    /// (The three biggest words alone could all miss a kind that's spread over many, like calm, content and grateful.)
+    static func leading(_ mix: [FeelingShare], count: Int = 3) -> [FeelingShare] {
+        let words = mix.sorted { $0.share > $1.share }
+        let areas = shares(of: mix).filter { $0.share >= 0.15 }.sorted { $0.share > $1.share }
+        var picked = areas.compactMap { area in words.first { FeelingColor.area(of: $0.feeling) == area.area } }
+        for word in words where picked.count < count && !picked.contains(word) { picked.append(word) }
+        return Array(picked.prefix(count))
+    }
+
     static func shares(of notes: [VoiceNote]) -> [AreaShare] { shares(of: notes.flatMap { $0.insight?.mix ?? [] }) }
 }
 

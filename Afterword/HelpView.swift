@@ -17,6 +17,8 @@ struct HelpView: View {
                 line("sparkle", "Reflections",
                      Companion.appleAvailable ? "On this iPhone, or by Google\u{2019}s Gemini through Afterword\u{2019}s server when it needs help"
                                               : "Your words go to Google\u{2019}s Gemini through Afterword\u{2019}s server")
+                line("bubble.left", "Chat",
+                     "Goes to Gemini too, with your memories and related notes")
                 line("person.crop.circle.badge.xmark", "No account", "Nothing to sign in to, no ads, no tracking")
             }
             Section {
@@ -28,7 +30,7 @@ struct HelpView: View {
             Section {
                 answer("A note says it couldn\u{2019}t be heard", "Open it and tap Try again. If speech recognition is off, the note says so and takes you to Settings. You can also type what you said.")
                 answer("Reflections are slow", "Afterword AI has a daily limit. Notes wait their turn and carry on by themselves, also while the app is closed. Settings, AI use shows where it stands.")
-                answer("It got a person or a fact wrong", "On a person's page tap Edit. In Memory, tap a line to change it or swipe left to forget it.")
+                answer("It got a person or a fact wrong", "On a person's page, tap what's wrong and type over it. In Memory, tap a line to change it or swipe left to forget it.")
             } header: { SectionLabel("Trouble") }
             Section {
                 Link(destination: URL(string: "tel:988")!) { Label("Struggling? Call or text 988", systemImage: "heart") }
