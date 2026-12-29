@@ -27,7 +27,7 @@ If a shared recording carries Voice Memos' own transcript (the undocumented `tsr
 
 ## Build from Windows
 
-SwiftUI cannot be compiled with Apple's iOS SDK on Windows. The included GitHub Actions workflow generates the project on a macOS runner and runs simulator builds and XCTest. Push this repository, open **Actions → iOS build and tests**, and inspect results. Download the generated project artifact if you use a hosted Mac later. CI builds are unsigned simulator builds, not installable iPhone apps.
+SwiftUI cannot be compiled with Apple's iOS SDK on Windows. The included GitHub Actions workflow generates the project on a macOS runner and runs simulator builds and XCTest. It only runs when you start it: open **Actions → iOS build and tests → Run workflow**, then inspect the results. Download the generated project artifact if you use a hosted Mac later. CI builds are unsigned simulator builds, not installable iPhone apps.
 
 TestFlight: the app icon, privacy manifests, export-compliance flag and versioning are set up. Add your team ID and own bundle ID / App Group to `Signing.local.xcconfig`, then run `scripts/testflight.sh`. Step by step: [docs/TESTFLIGHT.md](docs/TESTFLIGHT.md). No signing credentials are stored in the repo.
 
