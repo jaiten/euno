@@ -20,6 +20,11 @@ struct PeopleEdits: Codable, Equatable {
     /// Pairs you said are two different people, so they're not suggested again. Optional: older saves don't have it.
     var keptApart: Set<String>? = nil
 
+    /// Whether you've corrected this person yourself, which always keeps them in People.
+    func touches(_ key: String) -> Bool {
+        names[key] != nil || relations[key] != nil || about[key] != nil || pinned.contains(key) || aliases.values.contains(key)
+    }
+
     static func pair(_ a: String, _ b: String) -> String { [a, b].sorted().joined(separator: "|") }
 
     /// Which person a written name belongs to, following merges (a chain like mum → mom → linda).
@@ -49,6 +54,13 @@ struct PeopleEdits: Codable, Equatable {
         names[other] = nil; relations[other] = nil; about[other] = nil; pinned.remove(other); hidden.remove(other)
         for (note, keys) in notInNote where keys.contains(other) {
             notInNote[note] = Set(keys.map { $0 == other ? target : $0 })
+        }
+        // Whoever you said isn't `other` isn't `target` either.
+        if let apart = keptApart {
+            keptApart = Set(apart.compactMap { pair in
+                let ends = pair.components(separatedBy: "|").map { $0 == other ? target : $0 }
+                return ends.count == 2 && ends[0] == ends[1] ? nil : ends.sorted().joined(separator: "|")
+            })
         }
     }
 
@@ -106,7 +118,14 @@ extension LibraryStore {
     func setRelation(_ key: String, to relation: String) {
         updatePeople { $0.relations[key] = relation.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
     }
-    func mergePeople(_ others: [String], into key: String) { updatePeople { edits in for other in others { edits.merge(other, into: key) } } }
+    /// Folds `others` into `key`, who keeps the name they have now.
+    func mergePeople(_ others: [String], into key: String) {
+        let name = people.first { $0.id == key }?.name
+        updatePeople { edits in
+            if edits.names[key] == nil, others.contains(where: { edits.names[$0] != nil }) { edits.names[key] = name }
+            for other in others { edits.merge(other, into: key) }
+        }
+    }
     func keepApart(_ a: String, _ b: String) { updatePeople { $0.keptApart = ($0.keptApart ?? []).union([PeopleEdits.pair(a, b)]) } }
     func splitName(_ alias: String) { updatePeople { $0.split(alias) } }
     func hidePerson(_ key: String) { updatePeople { $0.hidden.insert(key); $0.pinned.remove(key) } }
@@ -116,48 +135,6 @@ extension LibraryStore {
         updatePeople { $0.about[key] = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text }
     }
     func togglePin(_ key: String) { updatePeople { if $0.pinned.contains(key) { $0.pinned.remove(key) } else { $0.pinned.insert(key) } } }
-}
-
-/// Spots names that are probably one person, so you can merge them with a tap.
-enum LikelyDoubles {
-    private static let sameRole: [Set<String>] = [
-        ["mom", "mum", "mother", "mama", "mommy", "mummy", "ma"], ["dad", "father", "papa", "daddy", "pa"],
-        ["grandma", "grandmother", "nana", "gran", "granny"], ["grandpa", "grandfather", "grandad", "granddad"],
-        ["boss", "manager"], ["partner", "girlfriend", "wife"], ["partner", "boyfriend", "husband"],
-    ]
-
-    static func find(in people: [Person], edits: PeopleEdits = .init()) -> [(Person, Person)] {
-        var found: [(Person, Person)] = []
-        for (i, a) in people.enumerated() {
-            for b in people.dropFirst(i + 1) where edits.keptApart?.contains(PeopleEdits.pair(a.id, b.id)) != true && alike(a, b) { found.append((a, b)) }
-        }
-        return found
-    }
-
-    static func alike(_ a: Person, _ b: Person) -> Bool {
-        let x = a.name.lowercased(), y = b.name.lowercased()
-        // "Mom" and "Mum", or "Linda (mom)" and "Mom".
-        if sameRole.contains(where: { $0.contains(x) && $0.contains(y) }) { return true }
-        for (role, other) in [(x, b), (y, a)] {
-            if let relation = other.relation?.lowercased(), let roles = sameRole.first(where: { $0.contains(role) }), roles.contains(relation) { return true }
-        }
-        // The rest go by spelling, and two different relationships, or a note that names both, mean two people.
-        if let r = a.relation?.lowercased(), let s = b.relation?.lowercased(), r != s { return false }
-        guard Set(a.notes).isDisjoint(with: b.notes) else { return false }
-        // "Dev" and "Dev Patel".
-        let p = x.split(separator: " "), q = y.split(separator: " ")
-        if p.count != q.count, min(p.count, q.count) == 1, p.first == q.first, (p.first?.count ?? 0) > 2 { return true }
-        // "Sara" and "Sarah".
-        return min(x.count, y.count) >= 4 && x.first == y.first && oneLetterApart(Array(x), Array(y))
-    }
-
-    static func oneLetterApart(_ a: [Character], _ b: [Character]) -> Bool {
-        let (short, long) = a.count <= b.count ? (a, b) : (b, a)
-        guard long.count - short.count <= 1, short != long else { return false }
-        let start = zip(short, long).prefix { $0 == $1 }.count
-        return long.count == short.count ? short.dropFirst(start + 1).elementsEqual(long.dropFirst(start + 1))
-            : short.dropFirst(start).elementsEqual(long.dropFirst(start + 1))
-    }
 }
 
 /// Where a note talks about someone: the sentences that name them, and what the AI took from it.

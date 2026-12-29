@@ -165,7 +165,7 @@ struct PersonMention: Codable, Equatable, Hashable {
     static func make(name: String, relation: String?) -> PersonMention? {
         var name = name.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'.,")))
         if name.lowercased().hasPrefix("my ") { name = String(name.dropFirst(3)) }
-        guard name.count >= 2, name.count <= 40, !["i", "me", "myself", "you", "someone", "people", "everyone", "nobody", "they"].contains(name.lowercased())
+        guard name.count >= 2, name.count <= 40, !isVague(name)
         else { return nil }
         name = name.prefix(1).uppercased() + name.dropFirst()
         let relation = relation?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -437,7 +437,9 @@ enum Companion {
     static let peopleGuide = """
         Everyone the person talks about in this note, other than themselves: their name if they said one \
         ("Maya"), otherwise a short role ("Mom", "Manager", "Roommate"). Add how they're related to the person \
-        if it's said or already known ("sister", "coworker"). Leave it empty if nobody is mentioned.
+        if it's said or already known ("sister", "friend", "coworker"). Only someone in particular: never a pronoun \
+        ("he", "her") and never unnamed strangers or groups ("two girls", "some guy", "friends"); a family role like \
+        "Grandparents" is fine. If it's clearly someone already known, spell their name the same way. Leave it empty if nobody is mentioned.
         """
 
     /// Just the people in a transcript, for notes reflected on before Afterword kept track of people.

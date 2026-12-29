@@ -203,7 +203,6 @@ struct YouView: View {
                     NavigationLink(value: Page.people) { row("People", "person.2", library.people.isEmpty ? "" : "\(library.people.count)") }
                     NavigationLink(value: Page.memory) { row("Memory", "brain", library.memories.isEmpty ? "" : "\(library.memories.count)") }
                 }
-                Section { NavigationLink(value: Page.settings) { row("Settings", "gearshape") } }
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(18)
@@ -211,6 +210,11 @@ struct YouView: View {
             .tabBar(.you)
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { path.append(Page.settings) } label: { Image(systemName: "gearshape").accessibilityLabel("Settings") }
+                }
+            }
             .navigationDestination(for: Page.self) { page in
                 switch page {
                 case .trends: CheckInTrendsView()

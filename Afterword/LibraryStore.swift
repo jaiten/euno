@@ -394,7 +394,7 @@ final class LibraryStore: ObservableObject {
     func context(for note: VoiceNote) -> CompanionContext {
         var context = CompanionContext.make(for: note, in: notes, memories: memories, checkIns: checkIns)
         // Who's who, as you corrected it, so the AI writes "Linda" rather than "Mum" next time.
-        context.memories += peopleEdits.promptLines(for: people)
+        context.memories += peoplePromptLines
         context.answering = CompanionContext.answering(note, parent: note.replyTo.flatMap { id in notes.first { $0.id == id } })
         if let features = note.features {
             context.voice = VoiceSignals.lines(features, baseline: VoiceSignals.baseline(excluding: note.id, in: notes))
@@ -1010,6 +1010,14 @@ final class LibraryStore: ObservableObject {
     /// Everyone the notes mention, most-mentioned first.
     var people: [Person] { Person.gather(from: notes, edits: peopleEdits) }
 
+    /// Who's who for the AI: your corrections, and the names used so far, so one person isn't spelled three ways.
+    var peoplePromptLines: [String] {
+        let people = people
+        let names = people.prefix(50).map(\.name)
+        return peopleEdits.promptLines(for: people)
+            + (names.isEmpty ? [] : ["Names of people in earlier notes, as they're spelled: " + names.joined(separator: ", ")])
+    }
+
     /// Follow-ups to a note, oldest first.
     func replies(to id: UUID) -> [VoiceNote] { notes.filter { $0.replyTo == id }.sorted { $0.recordedAt < $1.recordedAt } }
 
@@ -1023,7 +1031,7 @@ final class LibraryStore: ObservableObject {
         defer { findingPeople = false }
         for id in missing {
             guard !processing, let note = notes.first(where: { $0.id == id }) else { break }
-            guard let found = await Companion.people(in: note.transcript, known: MemoryBook.promptLines(memories) + peopleEdits.promptLines(for: people),
+            guard let found = await Companion.people(in: note.transcript, known: MemoryBook.promptLines(memories) + peoplePromptLines,
                                                      cloud: companionCloud, session: companionSession) else { break }
             guard let index = notes.firstIndex(where: { $0.id == id }) else { continue }
             notes[index].insight?.people = found

@@ -125,3 +125,68 @@ final class PageLogicTests: XCTestCase {
         XCTAssertNil(DayEntries(notes: [], checkIns: []).area)
     }
 }
+
+final class PeopleSortingTests: XCTestCase {
+    private func person(_ name: String, relation: String? = nil, notes: [UUID] = [UUID()]) -> Person {
+        Person(id: name.lowercased(), name: name, relation: relation, notes: notes, first: Date(), last: Date(), moods: [:], feelings: [])
+    }
+
+    func testWordsForNobodyInParticularAreLeftOut() {
+        for name in ["He", "him", "She", "They", "Two girls", "two friends", "Some guy", "A girl", "Girl at the gym", "the other guy", "Friends", "friend",
+                     "His girlfriend", "her mom", "Random guy", "3 people", "Everyone at work", "He/him", "him and her", "someone else", "a couple of girls", "this one guy", "Friend from school"] {
+            XCTAssertTrue(PersonMention.isVague(name), name)
+        }
+        for name in ["Grandparents", "Mom", "Parents", "Manager", "Best friend", "Roommate", "Maya", "Will", "Guy Smith", "An", "An Nguyen", "Sam and Maya", "Two brothers",
+                     "Maya's mom", "Dr. Lin", "Kids", "Heather", "Theo", "Young Kim", "Ex", "Work friend", "Little brother"] {
+            XCTAssertFalse(PersonMention.isVague(name), name)
+        }
+        XCTAssertEqual(Companion.parsePeople([["name": "He"], ["name": "Two girls"], ["name": "Maya"], ["name": "Grandparents"]]).map(\.name), ["Maya", "Grandparents"])
+    }
+
+    func testOldNotesLoseThemTooUnlessYouTouchedThem() {
+        var note = VoiceNote(title: "a", filename: "a.m4a", digest: "a", recordedAt: Date().addingTimeInterval(0), duration: 30)
+        note.insight = NoteInsight(summary: "s", suggestedMood: .calm, feelings: [], observation: "", question: "", needsSupport: false, source: .cloudAI)
+        note.insight?.people = [.init(name: "Him"), .init(name: "Two girls"), .init(name: "Maya")]
+        XCTAssertEqual(Person.gather(from: [note]).map(\.name), ["Maya"])
+        var edits = PeopleEdits()
+        edits.names["him"] = "Theo"
+        XCTAssertEqual(Set(Person.gather(from: [note], edits: edits).map(\.name)), ["Maya", "Theo"])
+    }
+
+    func testRelationshipKinds() {
+        func kind(_ relation: String?, _ name: String = "Sam") -> RelationGroup { RelationGroup.of(person(name, relation: relation)) }
+        XCTAssertEqual(kind("sister"), .family); XCTAssertEqual(kind("mother-in-law"), .family); XCTAssertEqual(kind("partner's mom"), .family)
+        XCTAssertEqual(kind("best friend"), .friends); XCTAssertEqual(kind("friend from work"), .friends); XCTAssertEqual(kind("friend's mom"), .other)
+        XCTAssertEqual(kind("ex-girlfriend"), .partner); XCTAssertEqual(kind("co-worker"), .work); XCTAssertEqual(kind("professor"), .school)
+        XCTAssertEqual(kind("physio"), .other); XCTAssertEqual(kind(nil), .notSet)
+        XCTAssertEqual(kind(nil, "Mom"), .family); XCTAssertEqual(kind(nil, "Grandparents"), .family); XCTAssertEqual(kind(nil, "Grace Law"), .notSet)
+        XCTAssertEqual(kind("family"), .family); XCTAssertEqual(kind("classmate"), .school)
+    }
+
+    func testMoreSpellingsAreCaught() {
+        for (a, b) in [("Kaitlyn", "Caitlin"), ("Mohammed", "Muhammad"), ("Sean", "Shaun"), ("Mike", "Michael"), ("Karl", "Carl"), ("José", "Jose"), ("Dr. Lin", "Lin"),
+                       ("Sara", "Sarah Lee"), ("Stephen", "Steven"), ("Uncle Raj", "Raj"), ("Priya Shah", "Preya Shah")] {
+            XCTAssertTrue(LikelyDoubles.alike(person(a), person(b)), "\(a) and \(b)")
+        }
+        for (a, b) in [("Maya", "Maya's mom"), ("Maya", "Mila"), ("Sarah Lee", "Sarah Kim"), ("Dan", "Don"), ("Marcus", "Maria"), ("Priya", "Theo")] {
+            XCTAssertFalse(LikelyDoubles.alike(person(a), person(b)), "\(a) and \(b)")
+        }
+        XCTAssertTrue(LikelyDoubles.alike(person("Sara", relation: "friend"), person("Sarah", relation: "coworker")), "one person can be both")
+    }
+
+    func testAPairIsSettledByMergingOrKeepingApart() {
+        var edits = PeopleEdits()
+        edits.keptApart = [PeopleEdits.pair("sara", "sarah lee")]
+        XCTAssertEqual(PeopleEdits.open(["sara", "sarah"], edits: edits, known: ["sara", "sarah"]), ["sara", "sarah"])
+        edits.merge("sara", into: "sarah")
+        XCTAssertNil(PeopleEdits.open(["sara", "sarah"], edits: edits, known: ["sarah"]))
+        XCTAssertNil(PeopleEdits.open(["sara", "sarah lee"], edits: edits, known: ["sarah", "sarah lee"]), "sarah took over what you said about sara")
+    }
+
+    func testComparingHundredsOfPeopleIsQuick() {
+        let people = (0..<400).map { person("Name\($0) \(["Lee", "Kim", "Shah"][$0 % 3])") }
+        let start = Date()
+        _ = LikelyDoubles.find(in: people)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+    }
+}

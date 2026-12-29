@@ -25,10 +25,19 @@ struct Person: Identifiable, Equatable {
     static func gather(from notes: [VoiceNote], edits: PeopleEdits = .init()) -> [Person] {
         struct Tally { var names: [String: Int] = [:]; var relations: [String: Int] = [:]; var notes: [VoiceNote] = []; var feelings: [String: Int] = [:] }
         var tallies: [String: Tally] = [:]
+        // The same names come up again and again, so each is judged once.
+        var vague: [String: Bool] = [:]
+        func isNobody(_ key: String) -> Bool {
+            if let known = vague[key] { return known }
+            let answer = PersonMention.isVague(key) && !edits.touches(key)
+            vague[key] = answer
+            return answer
+        }
         for note in notes {
             for mention in note.insight?.people ?? [] {
                 let key = edits.key(for: mention.name)
-                guard !key.isEmpty, !edits.hidden.contains(key), edits.notInNote[note.id]?.contains(key) != true else { continue }
+                guard !key.isEmpty, !edits.hidden.contains(key), edits.notInNote[note.id]?.contains(key) != true,
+                      !isNobody(key) else { continue }
                 var tally = tallies[key] ?? Tally()
                 guard !tally.notes.contains(where: { $0.id == note.id }) else { continue }
                 tally.names[mention.name, default: 0] += 1
@@ -57,7 +66,9 @@ struct Person: Identifiable, Equatable {
         }
         .sorted {
             if $0.pinned != $1.pinned { return $0.pinned }
-            return $0.notes.count != $1.notes.count ? $0.notes.count > $1.notes.count : $0.last > $1.last
+            if $0.notes.count != $1.notes.count { return $0.notes.count > $1.notes.count }
+            // Two people from one note tie on everything else; without this they'd swap places at random.
+            return $0.last != $1.last ? $0.last > $1.last : $0.id < $1.id
         }
     }
 
@@ -67,6 +78,10 @@ struct Person: Identifiable, Equatable {
         guard total > 0 else { return [] }
         return moods.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key.rawValue < $1.key.rawValue }
             .map { ($0.key, Double($0.value) / total) }
+    }
+
+    func matches(_ search: String) -> Bool {
+        search.isEmpty || ([name, relation ?? ""] + otherNames).contains { $0.localizedCaseInsensitiveContains(search) }
     }
 
     /// Memories that name them.
@@ -82,12 +97,22 @@ struct PeopleView: View {
     @EnvironmentObject private var library: LibraryStore
     @State private var search = ""
     @State private var removing: Person?
+    @State private var merging: Person?
+    @State private var group: RelationGroup?
+    /// Pairs that might be one person. Comparing everyone with everyone takes a moment, so it happens off to the side.
+    @State private var pairs: [[String]] = []
+    @State private var reviewing: Review?
+    private struct Review: Identifiable { let id = UUID(); let pairs: [[String]] }
+    private struct Basis: Equatable { let ids: [String]; let relations: [String?]; let edits: PeopleEdits }
 
     var body: some View {
         let everyone = library.people
-        let people = search.isEmpty ? everyone : everyone.filter { person in
-            ([person.name, person.relation ?? ""] + person.otherNames).contains { $0.localizedCaseInsensitiveContains(search) }
-        }
+        let groups = Dictionary(grouping: everyone, by: RelationGroup.of)
+        // Merging or relabelling can empty the kind you're looking at.
+        let group = group.flatMap { groups[$0] == nil ? nil : $0 }
+        let people = (group.map { groups[$0] ?? [] } ?? everyone).filter { $0.matches(search) }
+        let known = Set(everyone.map(\.id))
+        let open = pairs.compactMap { PeopleEdits.open($0, edits: library.peopleEdits, known: known) }
         return CardList {
             if library.findingPeople {
                 HStack(spacing: 10) { ProgressView(); Text("Looking for people in older notes…").foregroundStyle(.secondary) }
@@ -97,8 +122,9 @@ struct PeopleView: View {
                                        description: Text("The people you talk about show up here."))
                     .listRowBackground(Color.clear)
             } else {
-                if search.isEmpty, let (a, b) = LikelyDoubles.find(in: everyone, edits: library.peopleEdits).first {
-                    Section { doubles(a, b) }
+                if search.isEmpty, group == nil, let pair = open.first,
+                   let a = everyone.first(where: { $0.id == pair[0] }), let b = everyone.first(where: { $0.id == pair[1] }) {
+                    Section { doubles(a, b, open) }
                 }
                 Section {
                     ForEach(people) { person in
@@ -111,9 +137,19 @@ struct PeopleView: View {
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) { removing = person } label: { Label("Remove", systemImage: "person.badge.minus").foregroundStyle(.white) }
                             }
+                            .contextMenu {
+                                Button { merging = person } label: { Label("Merge with…", systemImage: "arrow.triangle.merge") }
+                                Menu {
+                                    ForEach(["friend", "partner", "family", "coworker", "classmate"], id: \.self) { relation in
+                                        Button(relation.capitalized) { library.setRelation(person.id, to: relation) }
+                                    }
+                                } label: { Label("Set relationship", systemImage: "person.2") }
+                                Button(role: .destructive) { removing = person } label: { Label("Remove", systemImage: "person.badge.minus") }
+                            }
                     }
                 }
-                if !library.peopleEdits.hidden.isEmpty {
+                if people.isEmpty, !search.isEmpty { ContentUnavailableView.search(text: search).listRowBackground(Color.clear) }
+                if group == nil, search.isEmpty, !library.peopleEdits.hidden.isEmpty {
                     Section {
                         Button("Show \(library.peopleEdits.hidden.count) removed") { library.unhideAll() }.foregroundStyle(Theme.accent)
                     }
@@ -123,17 +159,48 @@ struct PeopleView: View {
         .listSectionSpacing(14)
         .searchable(text: $search, prompt: "Search people")
         .edgeFades(top: false)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if groups.count > 1 { filter(groups, chosen: group).padding(.vertical, 8).background(Theme.canvas.ignoresSafeArea()) }
+        }
         .navigationTitle("People")
         .navigationBarTitleDisplayMode(.inline)
         .task { await library.findPeopleIfNeeded() }
+        .task(id: Basis(ids: everyone.map(\.id), relations: everyone.map(\.relation), edits: library.peopleEdits)) {
+            let edits = library.peopleEdits
+            let found = await Task.detached(priority: .userInitiated) {
+                LikelyDoubles.find(in: everyone, edits: edits).map { [$0.0.id, $0.1.id] }
+            }.value
+            if !Task.isCancelled, found != pairs { withAnimation { pairs = found } }
+        }
+        .sheet(item: $reviewing) { DoublesReview(pairs: $0.pairs) }
+        .sheet(item: $merging) { PersonMerge(person: $0) }
         .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible, presenting: removing) { person in
             Button("Remove from People", role: .destructive) { library.hidePerson(person.id) }
         } message: { _ in Text("Your notes aren't changed, and you can bring them back.") }
     }
 
-    /// Two names that look like one person, with both ways out.
-    private func doubles(_ a: Person, _ b: Person) -> some View {
+    /// All, then each kind of relationship someone here has.
+    private func filter(_ groups: [RelationGroup: [Person]], chosen: RelationGroup?) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip("All", on: chosen == nil) { group = nil }
+                ForEach(RelationGroup.allCases.filter { groups[$0] != nil }) { kind in
+                    chip("\(kind.rawValue) \(groups[kind]?.count ?? 0)", on: chosen == kind) { group = chosen == kind ? nil : kind }
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func chip(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(title) { Haptics.select(); withAnimation(.snappy(duration: 0.25)) { action() } }
+            .buttonStyle(PillButtonStyle(filled: on))
+            .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// Two names that look like one person: merge them, look closer, or say they're not.
+    private func doubles(_ a: Person, _ b: Person, _ open: [[String]]) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 HStack(spacing: -8) {
@@ -142,11 +209,12 @@ struct PeopleView: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(a.name) and \(b.name)").font(Theme.Fonts.rowTitle)
-                    Text("Same person?").font(.footnote).foregroundStyle(.secondary)
+                    Text(open.count > 1 ? "Same person? \(open.count) to check" : "Same person?").font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            HStack(spacing: 8) {
-                Button("Merge") { Haptics.done(); withAnimation { library.mergePeople([b.id], into: a.id) } }.buttonStyle(PillButtonStyle(filled: true))
+            WrapLayout(spacing: 8) {
+                Button("Compare") { reviewing = Review(pairs: open) }.buttonStyle(PillButtonStyle(filled: true))
+                Button("Merge") { Haptics.done(); withAnimation { library.mergePeople([b.id], into: a.id) } }.buttonStyle(PillButtonStyle())
                 Button("Keep both") { withAnimation { library.keepApart(a.id, b.id) } }.buttonStyle(PillButtonStyle())
             }
         }
@@ -515,50 +583,5 @@ struct PersonNoteRow: View {
             result[lower..<upper].font = .system(.subheadline, design: .serif, weight: .semibold).italic()
         }
         return result
-    }
-}
-
-/// Pick the other names that are really this person ("Mum", "Mom", "Linda").
-struct PersonMerge: View {
-    let person: Person
-    @EnvironmentObject private var library: LibraryStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var chosen: Set<String> = []
-    @State private var search = ""
-
-    var body: some View {
-        NavigationStack {
-            let others = library.people.filter { $0.id != person.id }
-                .filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || ($0.relation ?? "").localizedCaseInsensitiveContains(search) }
-            CardList {
-                Section {
-                    ForEach(others) { other in
-                        Button {
-                            if chosen.contains(other.id) { chosen.remove(other.id) } else { chosen.insert(other.id) }
-                        } label: {
-                            HStack {
-                                PersonRow(person: other)
-                                Spacer()
-                                Image(systemName: chosen.contains(other.id) ? "checkmark.circle.fill" : "circle")
-                                    .font(.title3).foregroundStyle(chosen.contains(other.id) ? Theme.accent : Theme.ink3)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                } footer: {
-                    Text("You can separate them again later.").foregroundStyle(.secondary)
-                }
-            }
-            .searchable(text: $search, prompt: "Search people")
-            .navigationTitle("Merge into \(person.name)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Merge\(chosen.isEmpty ? "" : " \(chosen.count)")") { Haptics.done(); library.mergePeople(Array(chosen), into: person.id); dismiss() }
-                        .fontWeight(.semibold).disabled(chosen.isEmpty)
-                }
-            }
-        }
     }
 }
