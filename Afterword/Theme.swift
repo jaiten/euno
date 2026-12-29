@@ -9,7 +9,7 @@ enum Theme {
     // Roles: oxblood (accent) for everything you can tap; ember only for the AI's voice;
     // feeling families only for feelings; neutrals for topics, people and filters.
 
-    /// Every tappable thing: toolbar icons, links, toggles, Done/Save. Also the asset catalog's AccentColor.
+    /// Things that act: text buttons, links, toggles. Toolbar icons, symbols beside a row and values stay ink. Also the asset catalog's AccentColor.
     static let accent = dynamic(light: 0x8E1B2A, dark: 0xEE8A7A)
     /// Filled primary buttons (record, play, Next): oxblood, lifted in dark mode so it doesn't vanish.
     static let accentFill = dynamic(light: 0x7A1220, dark: 0xB3374A)
@@ -27,12 +27,12 @@ enum Theme {
     static let heroTop = dynamic(light: 0xF3F3F5, dark: 0x221C1A)
     static let heroBottom = dynamic(light: 0xF3F3F5, dark: 0x2A1E1A)
     static let heroEdge = dynamic(light: 0xF3F3F5, dark: 0x45291F)
-    /// Text: warm ink instead of pure black, and two warm greys that stay readable on grey.
-    static let ink = dynamic(light: 0x2A1F1C, dark: 0xF3E9DC)
-    static let ink2 = dynamic(light: 0x6B5F57, dark: 0xA89C93)
-    static let ink3 = dynamic(light: 0x857870, dark: 0x8A7F78)
+    /// Text: a soft neutral black and two neutral greys that stay readable on the cards.
+    static let ink = dynamic(light: 0x1C1B1E, dark: 0xF5F1EC)
+    static let ink2 = dynamic(light: 0x66656B, dark: 0xA8A19C)
+    static let ink3 = dynamic(light: 0x7D7C83, dark: 0x8A837E)
     /// Neutral chips: topics, activities, people.
-    static let chipText = dynamic(light: 0x3A2E28, dark: 0xE6DAD0)
+    static let chipText = dynamic(light: 0x2E2D31, dark: 0xE6E0DA)
     /// Something went wrong (a note couldn't be heard): a muted rust, never the AI's ember.
     static let warning = dynamic(light: 0xA2401F, dark: 0xF3A27F)
     static let warningFill = dynamic(light: 0xFBE9DF, dark: 0x3A2219)
@@ -59,14 +59,16 @@ enum Theme {
         static let taupeText = dynamic(light: 0x6E5C4F, dark: 0xC7B2A1)
     }
 
-    /// The type scale, which grows with the text size set in iOS. New York for headings and the AI's words; SF for the interface.
+    /// The type scale, which grows with the text size set in iOS. New York is only for the journal itself (a note's title,
+    /// reflections, questions, the transcript); everything that is interface is SF, like the rest of iOS.
     enum Fonts {
-        static let display = Font.system(.largeTitle, design: .serif, weight: .bold)
-        static let title = Font.system(.title, design: .serif, weight: .bold)
+        static let display = Font.system(.largeTitle, weight: .bold)
+        static let title = Font.system(.title, weight: .bold)
+        static let noteTitle = Font.system(.title, design: .serif, weight: .semibold)
         static let reflection = Font.system(.title2, design: .serif)
         static let question = Font.system(.title3, design: .serif).italic()
-        static let rowTitle = Font.system(.headline, design: .serif, weight: .semibold)
-        static let eyebrow = Font.system(.footnote, weight: .semibold)
+        static let rowTitle = Font.system(.headline)
+        static let eyebrow = Font.system(.subheadline, weight: .semibold)
     }
 
     /// The spacing scale, in points.
@@ -75,37 +77,33 @@ enum Theme {
         static let section: CGFloat = 32
     }
 
-    /// Serif navigation titles everywhere, warm ink, and a segmented control that matches the cards.
+    /// Neutral ink in navigation bars, and a segmented control that matches the cards.
     static func applyAppearance() {
-        func serif(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
-            let base = UIFont.systemFont(ofSize: size, weight: weight)
-            return UIFont(descriptor: base.fontDescriptor.withDesign(.serif) ?? base.fontDescriptor, size: size)
-        }
-        let ink = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xF3E9DC) : UIColor(hex: 0x2A1F1C) }
+        let ink = UIColor(Theme.ink)
         let bar = UINavigationBar.appearance()
-        bar.tintColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xEE8A7A) : UIColor(hex: 0x8E1B2A) }
-        bar.largeTitleTextAttributes = [.font: serif(34, .bold), .foregroundColor: ink]
-        bar.titleTextAttributes = [.font: serif(17, .semibold), .foregroundColor: ink]
+        bar.tintColor = ink
+        bar.largeTitleTextAttributes = [.foregroundColor: ink]
+        bar.titleTextAttributes = [.foregroundColor: ink]
         // The week carousel's dots: set before any carousel exists, or the first ones stay white.
-        UIPageControl.appearance().currentPageIndicatorTintColor = UIColor(Theme.accent)
+        UIPageControl.appearance().currentPageIndicatorTintColor = UIColor(Theme.ink2)
         UIPageControl.appearance().pageIndicatorTintColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x3A302B) : UIColor(hex: 0xD6D6DB) }
         let seg = UISegmentedControl.appearance()
         seg.selectedSegmentTintColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x3A302B) : UIColor(hex: 0xFFFFFF) }
         seg.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x1D1918) : UIColor(hex: 0xEDEDF0) }
-        seg.setTitleTextAttributes([.foregroundColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xA89C93) : UIColor(hex: 0x6B5F57) }], for: .normal)
+        seg.setTitleTextAttributes([.foregroundColor: UIColor(Theme.ink2)], for: .normal)
         seg.setTitleTextAttributes([.foregroundColor: ink, .font: UIFont.systemFont(ofSize: 14, weight: .semibold)], for: .selected)
     }
 }
 
-/// A small uppercase label: "THIS WEEK", "TODAY", "TRANSCRIPT". Ember when it's the AI speaking, grey otherwise.
+/// A quiet label over a card: "This week", "Today", "Topics". The AI's own are marked by the sparkle beside them.
 struct Eyebrow: View {
     let text: String
     var ai = false
     init(_ text: String, ai: Bool = false) { self.text = text; self.ai = ai }
     var body: some View {
-        Text(text.uppercased())
-            .font(Theme.Fonts.eyebrow).tracking(0.8)
-            .foregroundStyle(ai ? Theme.ember : Theme.ink2)
+        Text(text)
+            .font(Theme.Fonts.eyebrow)
+            .foregroundStyle(ai ? Theme.ink : Theme.ink2)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -150,7 +148,40 @@ struct PrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(enabled ? Theme.onFill : Theme.ink3)
             .frame(maxWidth: .infinity, minHeight: 52)
             .background(enabled ? AnyShapeStyle(Theme.accentFill) : AnyShapeStyle(Theme.well), in: Capsule())
-            .opacity(configuration.isPressed ? 0.85 : 1)
+            .opacity(configuration.isPressed ? 0.9 : 1)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
+            .animation(.snappy(duration: 0.2), value: configuration.isPressed)
+    }
+}
+
+/// A row that opens in place, with the same quiet arrow as every other row.
+struct QuietDisclosure: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { withAnimation(.snappy) { configuration.isExpanded.toggle() } } label: {
+            HStack(spacing: 10) {
+                configuration.label
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink3)
+                    .rotationEffect(.degrees(configuration.isExpanded ? 180 : 0))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(configuration.isExpanded ? "Open" : "Closed")
+        if configuration.isExpanded { configuration.content }
+    }
+}
+
+/// A name on the left and its value in grey on the right. Only for plain values: iOS lays switches and pickers out with
+/// the same style, so setting it on a whole list would push those out of line.
+struct QuietValue: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            configuration.label
+            Spacer(minLength: 8)
+            configuration.content.foregroundStyle(Theme.ink2).multilineTextAlignment(.trailing)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -301,13 +332,13 @@ struct EdgeFades: ViewModifier {
         content.overlay {
             GeometryReader { geo in
                 VStack(spacing: 0) {
-                    LinearGradient(stops: [.init(color: Theme.canvas, location: 0), .init(color: Theme.canvas.opacity(0.92), location: 0.6),
+                    LinearGradient(stops: [.init(color: Theme.canvas, location: 0), .init(color: Theme.canvas.opacity(0.97), location: 0.62),
                                            .init(color: Theme.canvas.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: top ? geo.safeAreaInsets.top + 10 : 0)
+                        .frame(height: top ? geo.safeAreaInsets.top + 14 : 0)
                     Spacer(minLength: 0)
-                    LinearGradient(stops: [.init(color: Theme.canvas.opacity(0), location: 0), .init(color: Theme.canvas.opacity(0.92), location: 0.45),
+                    LinearGradient(stops: [.init(color: Theme.canvas.opacity(0), location: 0), .init(color: Theme.canvas.opacity(0.97), location: 0.45),
                                            .init(color: Theme.canvas, location: 1)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: bottom ? geo.safeAreaInsets.bottom + 30 : 0)
+                        .frame(height: bottom ? geo.safeAreaInsets.bottom + 40 : 0)
                 }
                 .ignoresSafeArea()
             }
@@ -329,9 +360,10 @@ struct CardList<Content: View>: View {
     var top: CGFloat = 10
     @ViewBuilder var content: Content
     var body: some View {
-        // Ink is set on the list itself, so toolbar buttons attached outside it keep the oxblood tint.
+        // Ink is set on the list itself, so toolbar buttons attached outside it keep the app's plain ink.
         List { Group { content }.listRowBackground(Theme.card) }
             .afterwordStyle()
+            .disclosureGroupStyle(QuietDisclosure())
             .afterwordList(tint: tint, top: top)
     }
 }

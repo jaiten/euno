@@ -232,8 +232,8 @@ struct HistoryView: View {
             HStack {
                 Button { picking = true } label: {
                     HStack(spacing: 6) {
-                        Text(title).font(.system(.title3, design: .serif, weight: .semibold)).foregroundStyle(Theme.ink)
-                        Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent)
+                        Text(title).font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
+                        Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink3)
                     }
                 }
                 .accessibilityHint("Choose a month and year")
@@ -374,7 +374,7 @@ struct HistoryView: View {
 
     private func row(_ title: String, _ symbol: String) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).foregroundStyle(Theme.accent).frame(width: 24)
+            Image(systemName: symbol).foregroundStyle(Theme.ink2).frame(width: 24)
             Text(title)
             Spacer(minLength: 0)
         }
@@ -436,7 +436,7 @@ struct MonthPicker: View {
                 HStack {
                     Button { year -= 1 } label: { Image(systemName: "chevron.left") }.disabled(year <= earliest).opacity(year <= earliest ? 0.25 : 1)
                     Spacer()
-                    Text(String(year)).font(.system(.title2, design: .serif, weight: .semibold)).monospacedDigit()
+                    Text(String(year)).font(.title2.weight(.semibold)).monospacedDigit()
                     Spacer()
                     Button { year += 1 } label: { Image(systemName: "chevron.right") }.disabled(year >= thisYear).opacity(year >= thisYear ? 0.25 : 1)
                 }

@@ -13,7 +13,7 @@ struct AfterwordApp: App {
     var body: some Scene {
         WindowGroup {
             RootView().environmentObject(library)
-                .tint(Theme.accent)
+                .tint(Theme.ink)
                 .task { await StorageUse.cleanUp(library); await library.drainInbox(); await library.resumeIfNeeded() }
                 // Share sheet → Afterword: iOS opens the app with the recording.
                 .onOpenURL { url in Task { await library.open(url) } }

@@ -113,7 +113,7 @@ struct DuplicatesView: View {
             let copies = group.extras.compactMap { byID[$0] }
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(keep.title).font(.system(.title3, design: .serif, weight: .semibold)).lineLimit(2)
+                    Text(keep.title).font(Theme.Fonts.rowTitle).lineLimit(2)
                     Text("\(keep.recordedAt.formatted(.dateTime.month(.abbreviated).day().hour().minute())), \(keep.duration.clock)")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
@@ -139,7 +139,7 @@ struct DuplicatesView: View {
     private func side(_ note: VoiceNote, stays: Bool, other: VoiceNote?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(stays ? "Stays" : "Goes").font(.subheadline.weight(.semibold)).foregroundStyle(stays ? Theme.accent : Theme.ink2)
-            PlayButton(url: library.audioURL(note), size: 38, player: player)
+            PlayButton(url: library.audioURL(note), size: 38, quiet: true, player: player)
             Text(has(note)).font(.subheadline)
             if let detail = detail(note, other) { Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(3) }
         }

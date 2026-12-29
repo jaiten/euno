@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "Good evening" in the serif used across Afterword's warmer screens, with the date and a one-line nudge.
+/// "Good evening" as Home's large title, with the date and a one-line nudge.
 struct GreetingHeader: View {
     var now = Date()
     var subtitle: String
@@ -14,9 +14,9 @@ struct GreetingHeader: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Eyebrow(now.formatted(.dateTime.weekday(.wide).month(.wide).day()))
-            Text(greeting).font(Theme.Fonts.title)
-            Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
+            Text(now.formatted(.dateTime.weekday(.wide).month(.wide).day())).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            Text(greeting).font(Theme.Fonts.display)
+            Text(subtitle).font(.subheadline).foregroundStyle(.secondary).padding(.top, 2)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .listRowBackground(Color.clear)
@@ -34,7 +34,7 @@ struct FeelingFilter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(selection.map { "\($0.plainName) notes" } ?? "All notes").font(Theme.Fonts.title)
+                Text(selection.map { "\($0.plainName) notes" } ?? "All notes").font(Theme.Fonts.display)
                     .contentTransition(.opacity)
                 Text("\(count) \(count == 1 ? "note" : "notes")").font(.subheadline).foregroundStyle(.secondary)
                     .contentTransition(.numericText())

@@ -406,15 +406,13 @@ struct CheckInView: View {
                     FeelingField(spot: $spot, touched: $touched).frame(height: size.isAccessibilitySize ? 160 : 214).padding(.top, 12)
                 }
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if touched { wordChips.padding(.bottom, 6) }
-                        ForEach(CheckIn.Measure.allCases.filter { $0 != .sleep || askSleep }) { measure in
-                            RatingBar(measure: measure, value: $checkIn.ratings[measure])
-                        }
+                    VStack(alignment: .leading, spacing: 14) {
+                        if touched { wordChips.padding(.bottom, 2) }
+                        ratings
                         TextField("Anything else?", text: $checkIn.note, axis: .vertical)
                             .lineLimit(1...5).focused($typing)
                             .padding(.horizontal, 16).padding(.vertical, 15)
-                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                     }
                     .padding(.top, 14).padding(.bottom, 24)
                     .animation(.snappy(duration: 0.25), value: touched)
@@ -462,6 +460,21 @@ struct CheckInView: View {
         .confirmationDialog("Delete this check-in?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete check-in", role: .destructive) { library.deleteCheckIn(checkIn.id); dismiss() }
         } message: { Text("This can't be undone.") }
+    }
+
+    /// The questions as one card, like any group of rows in iOS; a drag along a row fills it.
+    private var ratings: some View {
+        let measures = CheckIn.Measure.allCases.filter { $0 != .sleep || askSleep }
+        return VStack(spacing: 0) {
+            ForEach(measures) { measure in
+                RatingBar(measure: measure, value: $checkIn.ratings[measure])
+                    .overlay(alignment: .bottom) {
+                        if measure != measures.last { Rectangle().fill(Theme.line).frame(height: 0.5).padding(.leading, 52) }
+                    }
+            }
+        }
+        .background(Theme.card)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
     private var heading: some View {
@@ -713,7 +726,7 @@ struct CheckInTrendsView: View {
                     }
                     Spacer(minLength: 0)
                     if !large { chart(measure, points, axes: false).frame(width: 110, height: 34) }
-                    Text(number(now)).font(.system(.title3, design: .serif, weight: .bold)).foregroundStyle(Theme.ink).frame(minWidth: 32, alignment: .trailing)
+                    Text(number(now)).font(.title3.weight(.semibold)).foregroundStyle(Theme.ink).frame(minWidth: 32, alignment: .trailing)
                 }
                 if large { chart(measure, points, axes: true).frame(height: 160) }
             }

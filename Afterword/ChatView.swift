@@ -54,19 +54,19 @@ struct ChatView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { typing = false; showChats = true } label: { Image(systemName: "list.bullet").foregroundStyle(Theme.accent) }
+                    Button { typing = false; showChats = true } label: { Image(systemName: "list.bullet") }
                         .accessibilityLabel("Your chats")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { store.current = nil; draft = ""; typing = true } label: { Image(systemName: "square.and.pencil").foregroundStyle(chat == nil ? Theme.ink3 : Theme.accent) }
+                    Button { store.current = nil; draft = ""; typing = true } label: { Image(systemName: "square.and.pencil").opacity(chat == nil ? 0.3 : 1) }
                         .disabled(chat == nil)
                         .accessibilityLabel("New chat")
                 }
             }
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
-            .sheet(isPresented: $showChats) { ChatList(store: store).afterwordStyle().tint(Theme.accent) }
+            .sheet(isPresented: $showChats) { ChatList(store: store).foregroundStyle(Theme.ink, Theme.ink2, Theme.ink3) }
         }
-        .afterwordStyle()
+        .foregroundStyle(Theme.ink, Theme.ink2, Theme.ink3)
         .onChange(of: active) { _, now in if !now { typing = false; showChats = false } }
     }
 
@@ -150,7 +150,7 @@ struct ChatView: View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return HStack(alignment: .bottom, spacing: 10) {
             Button { typing = false; openNotes() } label: {
-                Image(systemName: "waveform").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
+                Image(systemName: "waveform").font(.body.weight(.medium)).foregroundStyle(Theme.ink)
                     .frame(width: 48, height: 48).contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -174,7 +174,7 @@ struct ChatView: View {
                 .padding(.trailing, 4)
                 .accessibilityLabel(answering ? "Stop" : "Send")
             }
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .floatingGlass(cornerRadius: 24)
         }
         // Lined up with the bar on the notes side, so the icon stays put when you switch.
         .padding(.horizontal, typing ? 14 : 27).padding(.top, 8).padding(.bottom, typing ? 8 : -5)

@@ -351,8 +351,8 @@ struct LibraryView: View {
         let week = Calendar.weeks.dateInterval(of: .weekOfYear, for: Date())
         let thisWeek = library.notes.filter { week?.contains($0.recordedAt) == true }.count
         if library.notes.isEmpty { return "Say what's on your mind. Afterword listens." }
-        if library.notes.contains(where: { calendar.isDateInToday($0.recordedAt) }) { return "\(thisWeek) \(thisWeek == 1 ? "note" : "notes") this week. Nice to hear from you." }
-        return thisWeek == 0 ? "How are things?" : "\(thisWeek) \(thisWeek == 1 ? "note" : "notes") this week. What's on your mind today?"
+        if library.notes.contains(where: { calendar.isDateInToday($0.recordedAt) }) { return "\(thisWeek) \(thisWeek == 1 ? "note" : "notes") this week" }
+        return "What's on your mind?"
     }
 
     private var emptyState: some View {
@@ -440,22 +440,22 @@ struct NoteRow: View {
         case .ready: return note.isTooShortToHear ? "Too short to hear anything" : "No words in this one"
         }
     }
-    static let failedText = "Couldn't make out this one. Tap for options."
+    static let failedText = "Couldn't make out this one"
     private var timeText: String {
         Calendar.current.isDateInToday(note.recordedAt) || Calendar.current.isDateInYesterday(note.recordedAt)
             ? note.recordedAt.formatted(date: .omitted, time: .shortened)
             : note.recordedAt.formatted(.dateTime.month(.abbreviated).day())
     }
-    /// The feelings in their colours, then time and length: "tired · nervous · relieved  ·  1:15 AM  ·  0:16".
-    private var meta: Text {
-        let tail = Text("\(timeText) · \(note.duration.clock)").foregroundColor(Theme.ink3)
+    /// The feelings in their colours: "tired · nervous · relieved". Nil when there are none to show.
+    private var feelings: Text? {
         if let mix = note.insight?.mix, !mix.isEmpty, note.mood == .unassigned || note.mood == .mixed {
-            return FeelingWords.text(Array(mix.prefix(3))) + Text("  ·  ").foregroundColor(Theme.ink3) + tail
+            return FeelingWords.text(Array(mix.prefix(3)))
         }
-        if note.mood != .unassigned, note.mood != .mixed {
-            return Text(note.mood.label.lowercased()).foregroundColor(note.mood.textColor) + Text("  ·  ").foregroundColor(Theme.ink3) + tail
-        }
-        return tail
+        guard note.mood != .unassigned, note.mood != .mixed else { return nil }
+        return Text(note.mood.label.lowercased()).foregroundColor(note.mood.textColor)
+    }
+    private var when: some View {
+        Text("\(timeText) · \(note.duration.clock)").monospacedDigit().foregroundStyle(Theme.ink2)
     }
     var body: some View {
         let mood = note.mood != .unassigned ? note.mood : (note.insight?.suggestedMood ?? .unassigned)
@@ -470,13 +470,23 @@ struct NoteRow: View {
                     NoteTitle(note: note).oneLine().contentTransition(.opacity)
                 }
                 if note.status == .failed {
-                    WarningLine(text: NoteRow.failedText)
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.warning)
+                        Text(NoteRow.failedText).foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
                 } else {
                     Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(size.isAccessibilitySize ? 4 : 2)
                 }
+                // Feelings on the left, when and how long on the right, so titles keep the whole first line.
+                if size.isAccessibilitySize, let feelings { feelings.font(.footnote.weight(.medium)).oneLine() }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    meta.font(.footnote.weight(.medium)).oneLine()
-                    Spacer(minLength: 0)
+                    if !size.isAccessibilitySize, let feelings {
+                        feelings.font(.footnote.weight(.medium)).lineLimit(1)
+                        Spacer(minLength: 4)
+                    }
+                    when.font(.footnote).lineLimit(1).fixedSize()
+                    if feelings == nil || size.isAccessibilitySize { Spacer(minLength: 0) }
                     AIStatusIcon(note: note).font(.caption)
                 }
             }
@@ -488,7 +498,7 @@ struct NoteRow: View {
     }
 }
 
-/// A note's title in the row serif. Automatic names ("New Recording 12") show as they are, so recordings
+/// A note's title in a list. Automatic names ("New Recording 12") show as they are, so recordings
 /// stay tellable apart, until the AI gives them a real heading.
 struct NoteTitle: View {
     let note: VoiceNote
@@ -502,7 +512,7 @@ struct NoteTitle: View {
 struct WarningLine: View {
     let text: String
     var body: some View {
-        Label(text, systemImage: "exclamationmark.circle.fill")
+        HStack(alignment: .firstTextBaseline, spacing: 6) { Image(systemName: "exclamationmark.circle.fill"); Text(text) }
             .font(.subheadline)
             .foregroundStyle(Theme.warning)
             .padding(.horizontal, 10).padding(.vertical, 6)
@@ -547,7 +557,7 @@ struct AIStatusIcon: View {
             ProgressView().controlSize(.mini).accessibilityLabel("Working on this note")
         } else if let insight = note.insight {
             if insight.isDeep {
-                Image(systemName: "sparkles").foregroundStyle(Theme.ember)
+                Image(systemName: "sparkles").foregroundStyle(Theme.ink3)
                     .accessibilityLabel("Reflected on by Afterword AI")
             } else if insight.fallbackReason != nil {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)

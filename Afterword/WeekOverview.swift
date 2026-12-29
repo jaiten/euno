@@ -209,7 +209,7 @@ struct WeekCarousel: View {
 /// One week on Home: its dates, the story in a sentence, and the way into the details.
 struct WeekCard: View {
     /// Every week's card is this tall, however much it says: four lines of the reflection fit.
-    static let height: CGFloat = 188
+    static let height: CGFloat = 164
     let period: Period
     var open: () -> Void
     @EnvironmentObject private var library: LibraryStore
@@ -223,6 +223,7 @@ struct WeekCard: View {
                 SectionLabel(period.isCurrent ? "This week" : "Week of \(period.title)", ai: true)
                 Spacer()
                 if loading && overview == nil { ProgressView().controlSize(.small) }
+                else if overview != nil { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink3).accessibilityHidden(true) }
             }
             if let overview {
                 Text(WeekOverview.fit(overview.feeling))
@@ -241,13 +242,6 @@ struct WeekCard: View {
                 Text("Afterword AI will look back once \(period.isCurrent ? "this" : "that") week\u{2019}s notes are read.").font(Font.system(.title3, design: .serif)).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            if overview != nil {
-                HStack(spacing: 4) {
-                    Text(period.isCurrent ? "Your week in detail" : "That week in detail").font(.subheadline.weight(.medium))
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                }
-                .foregroundStyle(Theme.accent)
-            }
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .padding(18)
@@ -261,6 +255,7 @@ struct WeekCard: View {
         .contentShape(Rectangle())
         .onTapGesture { if overview != nil { open() } }
         .accessibilityAddTraits(overview != nil ? .isButton : [])
+        .accessibilityHint(overview != nil ? "Opens the week in detail" : "")
         .task(id: "\(period.id)|\(library.periodsLoading.isEmpty)") { await library.refreshOverview(for: period) }
     }
 }

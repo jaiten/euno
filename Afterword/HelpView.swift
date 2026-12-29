@@ -35,7 +35,7 @@ struct HelpView: View {
             Section {
                 Link(destination: URL(string: "tel:988")!) { Label("Struggling? Call or text 988", systemImage: "heart") }
                 Text(Companion.disclaimer).font(.footnote).foregroundStyle(.secondary)
-                LabeledContent("Version", value: Self.version)
+                LabeledContent("Version", value: Self.version).labeledContentStyle(QuietValue())
             }
         }
         .edgeFades()
@@ -45,7 +45,7 @@ struct HelpView: View {
 
     private func line(_ symbol: String, _ title: String, _ detail: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Image(systemName: symbol).foregroundStyle(symbol == "sparkle" ? Theme.ember : Theme.accent).frame(width: 24)
+            Image(systemName: symbol).foregroundStyle(symbol == "sparkle" ? Theme.ember : Theme.ink2).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                 Text(detail).font(.footnote).foregroundStyle(.secondary)

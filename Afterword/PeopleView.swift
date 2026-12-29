@@ -169,7 +169,9 @@ struct PillButtonStyle: ButtonStyle {
             .foregroundStyle(filled ? Theme.onFill : Theme.ink)
             .padding(.horizontal, 16).frame(minHeight: 38)
             .background(filled ? Theme.accentFill : Theme.well, in: Capsule())
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(.snappy(duration: 0.2), value: configuration.isPressed)
             .contentShape(Capsule())
     }
 }
@@ -182,7 +184,7 @@ struct PersonAvatar: View {
     var body: some View {
         let width = max(2.5, size * 0.06)
         Text(String(name.prefix(1)).uppercased())
-            .font(.system(size: size * 0.4, weight: .semibold, design: .serif))
+            .font(.system(size: size * 0.4, weight: .semibold))
             .foregroundStyle(Theme.chipText)
             .frame(width: size, height: size)
             .background(Theme.canvas, in: Circle())

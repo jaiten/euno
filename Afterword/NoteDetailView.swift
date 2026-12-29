@@ -243,7 +243,7 @@ struct NoteDetailView: View {
                 }
                 if let parent {
                     NavigationLink(value: parent.id) {
-                        Label { Text(parent.title).oneLine() } icon: { Image(systemName: "arrow.turn.up.left").foregroundStyle(Theme.accent) }
+                        Label { Text(parent.title).oneLine() } icon: { Image(systemName: "arrow.turn.up.left").foregroundStyle(Theme.ink2) }
                             .font(.subheadline)
                     }
                 }
@@ -296,7 +296,7 @@ struct NoteDetailView: View {
                 TextField("Title", text: Binding(
                     get: { draft?.title != original?.title ? (draft?.title ?? note.title) : note.title },
                     set: { draft?.title = $0 }), axis: .vertical)
-                    .font(Theme.Fonts.title).foregroundStyle(Theme.ink).lineLimit(1...6).focused($editing)
+                    .font(Theme.Fonts.noteTitle).foregroundStyle(Theme.ink).lineLimit(1...6).focused($editing)
                 // How it felt, tappable to change: the same words the check-in uses.
                 Button { editingFeelings = true } label: {
                     VStack(alignment: .leading, spacing: 8) {
@@ -309,7 +309,7 @@ struct NoteDetailView: View {
                                 Text("How did this feel?").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                             }
                             if (!note.isQuiet && note.status != .failed) || !feelings.isEmpty {
-                                Image(systemName: "pencil").font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
+                                Image(systemName: "pencil").font(.caption.weight(.semibold)).foregroundStyle(Theme.ink3)
                             }
                         }
                         // The same mix as the bar on the home screen, laid flat.
@@ -558,7 +558,7 @@ struct NoteDetailView: View {
                         .overlay(alignment: .leading) { Capsule().fill(Theme.ember).frame(width: 3) }
                     if !library.processing {
                         Button { player.stop(); replying = true } label: {
-                            Label("Answer out loud", systemImage: "mic.fill").font(.subheadline.weight(.semibold))
+                            HStack(spacing: 6) { Image(systemName: "mic.fill"); Text("Answer out loud") }.font(.subheadline.weight(.semibold))
                                 .foregroundStyle(Theme.accent)
                         }
                         .buttonStyle(.plain)
@@ -589,7 +589,7 @@ struct NoteDetailView: View {
                     .datePickerStyle(.graphical)
                     .labelsHidden()
             }
-            if let name = note.originalName, !name.isEmpty, name != note.title { LabeledContent("Original name", value: name) }
+            if let name = note.originalName, !name.isEmpty, name != note.title { LabeledContent("Original name", value: name).labeledContentStyle(QuietValue()) }
             VStack(alignment: .leading, spacing: 4) {
                 Text("Tags")
                 TextField("Separate with commas", text: $topics, axis: .vertical).foregroundStyle(.secondary).focused($editing)
@@ -624,7 +624,7 @@ struct NoteDetailView: View {
                 }
                 LabeledContent("Length", value: note.duration.clock)
             }
-            .tint(Theme.ink3)
+            .labeledContentStyle(QuietValue())
             if note.insight != nil, note.hasWords, !library.reflecting.contains(id), !library.processing {
                 Button("Reflect again") { Task { await library.reflect(id) } }.foregroundStyle(Theme.accent)
             }
@@ -706,7 +706,7 @@ struct TroubleCard<Actions: View>: View {
             VStack(spacing: 8) {
                 Image(systemName: symbol).font(.title).foregroundStyle(Theme.warning).padding(.bottom, 4)
                     .accessibilityHidden(true)
-                Text(title).font(.system(.title3, design: .serif, weight: .semibold))
+                Text(title).font(.title3.weight(.semibold))
                 Text(text).font(.subheadline).foregroundStyle(.secondary)
                 actions.padding(.top, 8)
             }

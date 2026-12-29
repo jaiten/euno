@@ -105,7 +105,7 @@ struct StorageView: View {
                 Section {
                     ForEach(longest) { note in
                         HStack(spacing: 12) {
-                            PlayButton(url: library.audioURL(note), size: 36, player: player)
+                            PlayButton(url: library.audioURL(note), size: 36, quiet: true, player: player)
                             Button { letting = note } label: {
                                 HStack(spacing: 8) {
                                     VStack(alignment: .leading, spacing: 2) {

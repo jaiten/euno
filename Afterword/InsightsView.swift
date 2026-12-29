@@ -82,7 +82,7 @@ struct InsightsView: View {
                     Section {
                         NavigationLink { PeopleFeelingsView(notes: Set(notes.map(\.id))) } label: {
                             HStack(spacing: 12) {
-                                Image(systemName: "person.2").foregroundStyle(Theme.accent)
+                                Image(systemName: "person.2").foregroundStyle(Theme.ink2)
                                 Text("Feelings around people")
                             }
                         }

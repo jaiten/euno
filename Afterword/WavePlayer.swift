@@ -81,14 +81,16 @@ struct WaveScrubber: View {
 struct PlayButton: View {
     let url: URL
     var size: CGFloat = 44
+    /// In lists, where a column of filled circles would shout.
+    var quiet = false
     @ObservedObject var player: AudioPlayer
     var body: some View {
         let playing = player.isPlaying(url)
         Button { player.toggle(url) } label: {
             Image(systemName: playing ? "pause.fill" : "play.fill")
-                .font(.system(size: size * 0.38, weight: .semibold)).foregroundStyle(Theme.onFill)
+                .font(.system(size: size * 0.38, weight: .semibold)).foregroundStyle(quiet ? Theme.ink : Theme.onFill)
                 .frame(width: size, height: size)
-                .background(Theme.accentFill, in: Circle())
+                .background(quiet ? Theme.well : Theme.accentFill, in: Circle())
                 .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.plain)
@@ -116,7 +118,7 @@ struct NotePlayer: View {
                     if open {
                         if note.hasWords {
                             Button(action: openTranscript) {
-                                Image(systemName: "text.quote").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
+                                Image(systemName: "text.quote").font(.body.weight(.medium)).foregroundStyle(Theme.ink)
                                     .frame(width: 44, height: 44).contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -133,7 +135,7 @@ struct NotePlayer: View {
                     } else if note.hasWords {
                         Button(action: openTranscript) {
                             Label("Transcript", systemImage: "text.quote")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
                                 .lineLimit(1).fixedSize()
                                 .frame(minHeight: 44).padding(.leading, 16).padding(.trailing, note.hasAudio ? 4 : 16)
                                 .contentShape(Rectangle())
@@ -201,17 +203,18 @@ struct TranscriptPlayerBar: View {
 }
 
 extension View {
-    /// A capsule that floats over the page: Liquid Glass where iOS has it, frosted elsewhere.
-    @ViewBuilder func floatingGlass() -> some View {
+    /// Something that floats over the page: Liquid Glass where iOS has it, frosted elsewhere. A capsule unless given a radius.
+    @ViewBuilder func floatingGlass(cornerRadius: CGFloat = 200) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         #if compiler(>=6.2)
-        if #available(iOS 26, *) { glassEffect(.regular, in: .capsule) } else { frostedCapsule() }
+        if #available(iOS 26, *) { glassEffect(.regular, in: shape) } else { frosted(shape) }
         #else
-        frostedCapsule()
+        frosted(shape)
         #endif
     }
-    private func frostedCapsule() -> some View {
-        background(.regularMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(Theme.line.opacity(0.8), lineWidth: 0.5))
+    private func frosted(_ shape: RoundedRectangle) -> some View {
+        background(.regularMaterial, in: shape)
+            .overlay(shape.strokeBorder(Theme.line.opacity(0.8), lineWidth: 0.5))
             .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
     }
     fileprivate func playerBarBackground() -> some View {

@@ -29,6 +29,7 @@ struct SettingsView: View {
                         Text("Region (\(WeekStart.dayName(WeekStart.regionDay)))").tag(0)
                         ForEach([2, 1, 7], id: \.self) { Text(WeekStart.dayName($0)).tag($0) }
                     } label: { row("Week starts", "calendar") }
+                    .tint(Theme.ink2)
                     .onChange(of: weekStart) { _, _ in library.objectWillChange.send() }
                 }
                 Section {
@@ -36,7 +37,8 @@ struct SettingsView: View {
                     Picker(selection: $rate) {
                         ForEach(Playback.speeds.sorted(), id: \.self) { Text(Playback.label($0)).tag($0) }
                     } label: { row("Speed", "gauge.with.dots.needle.50percent") }
-                    Toggle(isOn: $skipSilence) { row("Skip silences", "forward.end.alt") }
+                    .tint(Theme.ink2)
+                    Toggle(isOn: $skipSilence) { row("Skip silences", "forward.end") }
                 } header: { SectionLabel("Playback") }
                 Section {
                     Button {
@@ -87,12 +89,11 @@ struct SettingsView: View {
                 if case .success(let url) = result { library.restoreBackup(from: url); notice = library.message }
             }
         }
-        .tint(Theme.accent)
     }
 
     private func row(_ title: String, _ symbol: String, _ value: String = "") -> some View {
         HStack(spacing: 12) {
-            Image(systemName: symbol).foregroundStyle(Theme.accent).frame(width: 26)
+            Image(systemName: symbol).foregroundStyle(Theme.ink2).frame(width: 26)
             Text(title).foregroundStyle(Theme.ink)
             Spacer(minLength: 8)
             if !value.isEmpty { Text(value).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
@@ -159,7 +160,7 @@ struct RecentlyDeletedView: View {
                 Section {
                     ForEach(library.trash) { note in
                         HStack(spacing: 12) {
-                            if note.hasAudio { PlayButton(url: library.audioURL(note), size: 36, player: player) }
+                            if note.hasAudio { PlayButton(url: library.audioURL(note), size: 36, quiet: true, player: player) }
                             VStack(alignment: .leading, spacing: 2) {
                                 NoteTitle(note: note).lineLimit(2)
                                 Text(daysLeft(note)).font(.footnote).foregroundStyle(.secondary)

@@ -172,12 +172,12 @@ struct RatingBar: View {
             Text(value == nil ? measure.question : measure.label).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink)
             Spacer(minLength: 8)
             if let value {
-                Text(measure.levelWords[value - 1]).font(.system(.subheadline, design: .serif, weight: .semibold))
+                Text(measure.levelWords[value - 1]).font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.ink).contentTransition(.opacity)
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 6)
-        .frame(maxWidth: .infinity, minHeight: 48)
+        .frame(maxWidth: .infinity, minHeight: 52)
         .background(alignment: .leading) {
             GeometryReader { geo in
                 Rectangle().fill(measure.color.opacity(0.32)).frame(width: geo.size.width * share)
@@ -185,8 +185,6 @@ struct RatingBar: View {
                     .onChange(of: geo.size.width) { _, new in width = new }
             }
         }
-        .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .contentShape(Rectangle())
         .gesture(SpatialTapGesture().onEnded { tap in
             let level = level(at: tap.location.x)
