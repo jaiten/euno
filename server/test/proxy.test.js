@@ -285,3 +285,28 @@ test("requests that aren't chats don't stream", () => {
   assert.equal("stream" in sanitize(body, "m").body, false);
   assert.equal("stream" in sanitize({ ...body, stream: "yes" }, "m").body, false);
 });
+
+test("a chat whose first model stalls is answered by the other, and the stalled one is cancelled", async () => {
+  const asked = [], cancelled = [];
+  const fetch = (url, { body: sent, signal }) => {
+    const { model } = JSON.parse(sent);
+    asked.push(model);
+    if (asked.length > 1) return Promise.resolve(new Response("data: hi\n\n", { status: 200 }));
+    return new Promise((_, reject) => signal.addEventListener("abort", () => { cancelled.push(model); reject(new Error("aborted")); }));
+  };
+  const started = Date.now();
+  const r = await handle(request({ body: { ...body, stream: true } }), env, { fetch, limiter: memory(), hedge: 20 });
+  assert.equal(await r.text(), "data: hi\n\n");
+  assert.equal(r.headers.get("x-afterword-requests"), "2");
+  assert.equal(new Set(asked).size, 2);
+  assert.deepEqual(cancelled, [asked[0]]);
+  assert.ok(Date.now() - started < 1_000);
+});
+
+test("a chat that starts quickly asks only one model", async () => {
+  let calls = 0;
+  const fetch = async () => { calls += 1; return new Response("data: hi\n\n", { status: 200 }); };
+  await (await handle(request({ body: { ...body, stream: true } }), env, { fetch, limiter: memory(), hedge: 20 })).text();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(calls, 1);
+});

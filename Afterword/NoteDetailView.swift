@@ -771,7 +771,7 @@ enum Playback {
 struct SpeedButton: View {
     @ObservedObject var player: AudioPlayer
     var body: some View {
-        Button { player.cycleRate() } label: {
+        Button { Haptics.select(); player.cycleRate() } label: {
             Text(Playback.label(player.rate))
                 .font(.caption.weight(.bold).monospacedDigit())
                 .foregroundStyle(player.rate == 1 ? Theme.ink2 : Theme.accent)

@@ -33,6 +33,10 @@ final class LibraryStore: ObservableObject {
     /// Afterword AI's short read on each person, by person key.
     @Published var personSummaries: [String: PersonSummary] = [:]
     @Published var summarizingPeople: Set<String> = []
+    /// What Afterword noticed across your notes.
+    @Published var patterns = PatternBook()
+    @Published var findingPatterns = false
+    @Published var patternsFailedAt: Date?
     /// Whether the companion adds new memories after reflecting. Existing ones are still used.
     @Published var learningEnabled = true { didSet { saveMemories() } }
     /// Send each recording (made small) with its transcript, so Afterword AI can hear how you sounded. Off by default.
@@ -120,7 +124,8 @@ final class LibraryStore: ObservableObject {
         let found = entries(in: period)
         let notes = found.notes.filter { $0.hasWords }
         guard !notes.isEmpty || !found.checkIns.isEmpty else { return }
-        let fingerprint = WeekOverview.fingerprint(notes: notes, checkIns: found.checkIns)
+        // Months were first written like weeks; the mark has each rewritten once, when you next look at it.
+        let fingerprint = WeekOverview.fingerprint(notes: notes, checkIns: found.checkIns) + (period.scope == .month ? "-m4" : "")
         if !force, let existing = periodOverviews[period.id], existing.fingerprint == fingerprint,
            !period.isCurrent || Date().timeIntervalSince(existing.generatedAt) < WeekOverview.freshFor { return }
         // A look-back that just failed (AI busy or offline) waits before trying again. Without this, every
@@ -136,9 +141,10 @@ final class LibraryStore: ObservableObject {
         // (it used to, every time, and each cancel counted as a failure and waited ten minutes).
         let memoryLines = MemoryBook.promptLines(memories, at: period.end)
         let cloud = companionCloud, session = companionSession, name = period.promptName, end = min(Date(), period.end)
-        let checkIns = found.checkIns
+        let checkIns = found.checkIns, isMonth = period.scope == .month
+        let health = autoProcess ? HealthSync.shared.lines(from: period.start, to: period.end) : []
         guard var overview = await Task(operation: {
-            await WeekOverview.generate(notes: notes, checkIns: checkIns, memories: memoryLines, period: name,
+            await WeekOverview.generate(notes: notes, checkIns: checkIns, memories: memoryLines, health: health, period: name, month: isMonth,
                                         cloud: cloud, session: session, now: end)
         }).value else {
             overviewFailedAt[period.id] = Date()
@@ -214,6 +220,7 @@ final class LibraryStore: ObservableObject {
         var checkIns: [CheckIn] = []
         var peopleEdits = PeopleEdits()
         var personSummaries: [String: PersonSummary] = [:]
+        var patterns = PatternBook()
     }
 
     nonisolated static func readDisk(root: URL, audio: URL) throws -> OnDisk {
@@ -243,6 +250,7 @@ final class LibraryStore: ObservableObject {
         if let stored = try stored([CheckIn].self, "checkins.json", in: root) { disk.checkIns = stored.sorted { $0.date < $1.date } }
         if let stored = try stored(PeopleEdits.self, "people.json", in: root) { disk.peopleEdits = stored }
         if let stored = try stored([String: PersonSummary].self, "person-summaries.json", in: root) { disk.personSummaries = stored }
+        if let stored = try stored(PatternBook.self, "patterns.json", in: root) { disk.patterns = stored }
         return disk
     }
 
@@ -256,6 +264,7 @@ final class LibraryStore: ObservableObject {
             checkIns = disk.checkIns
             peopleEdits = disk.peopleEdits
             personSummaries = disk.personSummaries
+            patterns = disk.patterns
             canSave = true
             if couldNotOpen { couldNotOpen = false; message = nil }
         case .failure(let error):
@@ -333,6 +342,11 @@ final class LibraryStore: ObservableObject {
         try? JSONEncoder().encode(personSummaries)
             .write(to: root.appendingPathComponent("person-summaries.json"), options: Self.keepSafely)
     }
+    func savePatterns() {
+        guard canSave else { return }
+        try? JSONEncoder().encode(patterns).write(to: root.appendingPathComponent("patterns.json"), options: Self.keepSafely)
+    }
+
     func savePeopleEdits() {
         guard canSave else { return }
         try? JSONEncoder().encode(peopleEdits)

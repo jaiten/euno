@@ -27,6 +27,24 @@ struct Chat: Codable, Identifiable, Equatable {
     }
 }
 
+/// How long chat answers are, chosen in the chat or in Settings.
+enum AnswerLength: String, CaseIterable, Identifiable {
+    case concise, medium, long
+    static let key = "chatAnswerLength"
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+    static var chosen: AnswerLength { UserDefaults.standard.string(forKey: key).flatMap(AnswerLength.init(rawValue:)) ?? .medium }
+
+    /// What the model is told.
+    var rule: String {
+        switch self {
+        case .concise: "They want concise answers: one to three short sentences, straight to the point. Go longer only for something that can't be said in that, like a draft they asked for."
+        case .medium: "Match their length and tone: a short message gets a short answer, and even a big question rarely needs more than two short paragraphs."
+        case .long: "They want full answers: take the room to explain your thinking, bring in what matters from their notes and look at more than one side, usually three to five paragraphs. Small talk still gets a short reply."
+        }
+    }
+}
+
 /// An answer as the model writes it: words for the person, then instructions to the app on lines of their own.
 struct ChatReply: Equatable {
     var text = ""
@@ -75,6 +93,8 @@ struct ChatContext: Sendable {
     var people: [String]
     var weeks: [String]
     var checkIns: [String]
+    var health: [String] = []
+    var patterns: [String] = []
     var canLearn: Bool
 
     @MainActor init(_ library: LibraryStore, now: Date = Date()) {
@@ -92,10 +112,12 @@ struct ChatContext: Sendable {
         }
         checkIns = library.checkIns.filter { $0.date > now.addingTimeInterval(-21 * 86_400) }.suffix(20).map { $0.line(relativeTo: now) }
         canLearn = library.learningEnabled
+        if library.autoProcess { health = HealthSync.shared.lines(from: now.addingTimeInterval(-14 * 86_400), to: now) }
+        patterns = library.patterns.items.map { "\($0.title): \($0.detail)" }
     }
 
     /// Characters each part may take. Together with the system words they stay under the server's 80,000.
-    static let indexRoom = 24_000, fullRoom = 22_000, turnsRoom = 12_000, factsRoom = 14_000
+    static let indexRoom = 22_000, fullRoom = 20_000, turnsRoom = 12_000, factsRoom = 14_000
 
     /// The notes that bear on `queries` (what was just said, or what the model asked to look up), best first, by number.
     func relevant(to queries: [String], limit: Int = 12, now: Date = Date()) -> [Int] {
@@ -207,6 +229,8 @@ struct ChatContext: Sendable {
         if !people.isEmpty { system += "\nPEOPLE IN THEIR LIFE:\n" + people.reduce(into: "") { text, line in if text.count + line.count < 3_500 { text += "- \(line)\n" } } }
         if !weeks.isEmpty { system += "\nRECENT WEEKS:\n" + Self.fit(weeks, room: 2_000) + "\n" }
         if !checkIns.isEmpty { system += "\nRECENT CHECK-INS:\n" + Self.fit(checkIns, room: 2_000) + "\n" }
+        if !health.isEmpty { system += "\nFROM APPLE HEALTH, a line a day:\n" + Self.fit(health, room: 2_200) + "\n" }
+        if !patterns.isEmpty { system += "\nPATTERNS YOU NOTICED:\n" + Self.fit(patterns, room: 1_500) + "\n" }
         if notes.isEmpty { system += "\nThey haven't recorded any voice notes yet.\n" } else {
             system += "\nALL THEIR VOICE NOTES, newest first (\(notes.count)):\n" + index() + "\n"
             system += "\nNOTES THAT MAY MATTER NOW, IN FULL:\n" + full(chosen) + "\n"
@@ -233,14 +257,14 @@ struct ChatContext: Sendable {
         Never do this for general questions or small talk.
         """
 
-    static func instructions(canLearn: Bool, needsTitle: Bool) -> String {
+    static func instructions(canLearn: Bool, needsTitle: Bool, length: AnswerLength = .chosen) -> String {
         var text = """
             You are Afterword, an AI chat inside the person's private voice journal. They can talk to you about anything: \
             their life, a decision, an idea, a question about the world, something to write. Help properly with whatever it is. \
             You have their voice notes, check-ins and what you remember about them.
 
             How to talk:
-            - Like a clear, warm, honest person. Match their length and tone: a short message gets a short answer. Speak to them as "you".
+            - Like a clear, warm, honest person. Speak to them as "you". \(length.rule)
             - Answer what they asked first. Bring in their notes only when it truly helps, and say when it was ("back in October you said…"). A general question usually needs none.
             - Never invent something they said, did or felt. If their notes don't say, tell them so. They are their notes, not yours.
             - Have a view when they want one, and disagree kindly when you do. Don't flatter, cheer or repeat back what they just said.
@@ -265,7 +289,7 @@ struct ChatContext: Sendable {
         } else {
             text += "\nREMEMBER: <one short sentence with what they asked you to remember; leave the line out unless they asked>"
         }
-        text += "\nYou can add memories but not change or delete them: for that, point them to Memory in the menu on the home screen."
+        text += "\nYou can add memories but not change or delete them: for that, point them to Memory in the You tab."
         if needsTitle { text += "\nTITLE: <2 to 5 plain words naming the subject, so they can find this chat again; nothing poetic>\nThis conversation has no title yet, so always end with the TITLE line." }
         return text
     }
@@ -287,6 +311,9 @@ final class ChatStore: ObservableObject {
 
     private let library: LibraryStore
     private var tasks: [UUID: Task<Void, Never>] = [:]
+    /// What has arrived of each answer. `writing` follows it at an even pace, since it arrives in lumps.
+    private var arrived: [UUID: String] = [:]
+    private var pens: [UUID: Task<Void, Never>] = [:]
     private var canSave = true
     private var file: URL { library.root.appendingPathComponent("chats.json") }
     static let lookUpLimit = 2
@@ -376,7 +403,28 @@ final class ChatStore: ObservableObject {
         guard let i = chats.firstIndex(where: { $0.id == id }) else { return }
         change(&chats[i]); save()
     }
-    private func finish(_ id: UUID) { writing[id] = nil; lookingUp.remove(id) }
+    private func finish(_ id: UUID) {
+        pens[id]?.cancel(); pens[id] = nil; arrived[id] = nil
+        writing[id] = nil; lookingUp.remove(id)
+    }
+
+    /// Writes out what has arrived, a few letters at a time, faster the further behind it is.
+    private func write(_ id: UUID) {
+        guard pens[id] == nil else { return }
+        pens[id] = Task { [weak self] in
+            while !Task.isCancelled, let self, let target = self.arrived[id], let now = self.writing[id], now != target {
+                self.writing[id] = Self.next(after: now, toward: target)
+                if id == self.current { Haptics.tick() }
+                try? await Task.sleep(for: .milliseconds(28))
+            }
+            if !Task.isCancelled { self?.pens[id] = nil }
+        }
+    }
+    nonisolated static func next(after now: String, toward target: String) -> String {
+        guard target.hasPrefix(now) else { return target }
+        let behind = target.count - now.count
+        return String(target.prefix(now.count + max(2, behind / 8)))
+    }
 
     private func answer(_ id: UUID) {
         problems[id] = nil
@@ -414,14 +462,20 @@ final class ChatStore: ObservableObject {
                     continue
                 }
                 guard !reply.text.isEmpty else { throw CloudAIError.unreadable }
+                // Let the last words finish appearing before the answer settles into place.
+                arrived[id] = reply.text; write(id)
+                for _ in 0..<40 where writing[id] != reply.text { try await Task.sleep(for: .milliseconds(25)) }
+                try Task.checkCancellation()
                 keep(reply, in: id, notes: context.notes)
                 tasks[id] = nil; finish(id)
+                if id == current { Haptics.done() }
                 return
             }
         } catch {
             // Stopped by you: `stop` has already tidied up, and may even have started another.
             if Task.isCancelled || error is CancellationError { return }
             problems[id] = error.localizedDescription
+            if id == current { Haptics.problem() }
             tasks[id] = nil; finish(id)
         }
     }
@@ -429,7 +483,9 @@ final class ChatStore: ObservableObject {
     private func show(_ raw: String, in id: UUID) {
         guard !Task.isCancelled, writing[id] != nil else { return }
         let text = ChatReply(raw, finished: false).text
-        if writing[id] != text { writing[id] = text }
+        guard arrived[id] != text else { return }
+        arrived[id] = text
+        write(id)
     }
 
     private func keep(_ reply: ChatReply, in id: UUID, notes: [VoiceNote]) {

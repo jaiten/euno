@@ -1,7 +1,8 @@
 import HealthKit
 import SwiftUI
 
-/// Saves check-ins to Apple Health as State of Mind, when you turn it on. Afterword only writes; it never reads Health.
+/// Apple Health, both ways and each only when you turn it on: check-ins saved as State of Mind, and your days' sleep,
+/// exercise and the like read, so Afterword can see what goes with how you feel.
 @MainActor
 final class HealthSync: ObservableObject {
     static let shared = HealthSync()
@@ -11,6 +12,63 @@ final class HealthSync: ObservableObject {
         didSet { UserDefaults.standard.set(enabled, forKey: "healthSync") }
     }
     @Published private(set) var lastError: String?
+
+    // MARK: Reading
+
+    @Published private(set) var reads = UserDefaults.standard.bool(forKey: "healthRead")
+    /// Daily totals by day. Kept on this iPhone so they're there while it's locked; never backed up or put in iCloud.
+    @Published private(set) var days: [Date: HealthDay] = [:]
+    @Published private(set) var reading = false
+    private var readAt: Date?
+    private static var file: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Afterword/health.json")
+    }
+    static let window: TimeInterval = 366 * 86_400
+
+    private init() {
+        guard reads, let data = try? Data(contentsOf: Self.file), let saved = try? JSONDecoder().decode([HealthDay].self, from: data) else { return }
+        days = Dictionary(saved.map { ($0.date, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    func turnOnReading() async {
+        guard HKHealthStore.isHealthDataAvailable() else { lastError = "Apple Health isn't available here."; return }
+        do {
+            try await store.requestAuthorization(toShare: [], read: HealthReader.types)
+            reads = true; UserDefaults.standard.set(true, forKey: "healthRead")
+            await read(force: true)
+        } catch { lastError = error.localizedDescription }
+    }
+
+    /// Stops reading and forgets what was read.
+    func turnOffReading() {
+        reads = false; UserDefaults.standard.set(false, forKey: "healthRead")
+        days = [:]; readAt = nil; lastError = nil
+        try? FileManager.default.removeItem(at: Self.file)
+    }
+
+    /// At most once an hour. Health can't be read while the phone is locked, so what was read before stays.
+    func read(force: Bool = false) async {
+        guard reads, !reading, force || readAt.map({ Date().timeIntervalSince($0) > 3_600 }) ?? true else { return }
+        reading = true
+        defer { reading = false }
+        do {
+            let found = try await HealthReader(store: store).days(from: Date().addingTimeInterval(-Self.window))
+            guard reads else { return }
+            days = found; readAt = Date(); lastError = nil
+            var file = Self.file
+            try JSONEncoder().encode(Array(found.values)).write(to: file, options: LibraryStore.keepSafely)
+            var values = URLResourceValues(); values.isExcludedFromBackup = true
+            try file.setResourceValues(values)
+        } catch { if days.isEmpty { lastError = error.localizedDescription } }
+    }
+
+    /// Days in a stretch of time, oldest first, a line each.
+    func lines(from start: Date, to end: Date, limit: Int = 31) -> [String] {
+        days.values.filter { $0.date >= Calendar.current.startOfDay(for: start) && $0.date < end }
+            .sorted { $0.date < $1.date }.suffix(limit).map(\.line)
+    }
+
+    // MARK: Saving check-ins
 
     /// State of Mind needs iOS 18.
     var available: Bool {

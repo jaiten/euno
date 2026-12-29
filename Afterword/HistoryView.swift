@@ -175,145 +175,171 @@ struct DayEntries {
     }
 }
 
-/// Looking back as a calendar: every day in the colour it mostly felt like. It starts as the month and folds to the
-/// week around the day you picked as you scroll; below it, that day, then the days before it.
+/// Looking back, a month at a time: every day in the colour it mostly felt like, the month's recap right under it,
+/// then its days. Swipe the calendar for another month; tap a day to see only that one.
 struct HistoryView: View {
     @EnvironmentObject private var library: LibraryStore
-    @Environment(\.dismiss) private var dismiss
-    /// The day picked. The calendar shows the month or week around it.
-    @State private var selected = Calendar.weeks.startOfDay(for: Date())
-    @State private var folded = false
+    @EnvironmentObject private var nav: Navigator
+    @ObservedObject private var health = HealthSync.shared
+    /// Any moment in the month shown.
+    @State private var month = Date()
+    /// The one day picked, or nil for the whole month.
+    @State private var picked: Date?
     @State private var picking = false
     @State private var editing: CheckIn?
-    @State private var newCheckIn = false
+    @State private var path = NavigationPath()
     @State private var scroll = OnScreen()
-    @ScaledMetric(relativeTo: .body) private var cell: CGFloat = 34
-    var onQuestion: (String) -> Void = { _ in }
+    /// An arrow was tapped: the calendar turns the way a swipe does.
+    @State private var asked: Int?
+    @ScaledMetric(relativeTo: .body) private var cell: CGFloat = 36
 
     private var calendar: Calendar { .weeks }
-    private var today: Date { calendar.startOfDay(for: Date()) }
-    private var span: DateInterval? { calendar.dateInterval(of: folded ? .weekOfYear : .month, for: selected) }
-    private var canGoForward: Bool { (span?.end ?? .distantFuture) <= Date() }
+    private var span: DateInterval { calendar.dateInterval(of: .month, for: month) ?? DateInterval(start: month, duration: 0) }
+    private var period: Period { Period(scope: .month, start: span.start, end: span.end) }
+    private var isThisMonth: Bool { span.contains(Date()) }
+    private var name: String { month.formatted(.dateTime.month(.wide)) }
 
     var body: some View {
-        NavigationStack {
-            let days = DayEntries.index(notes: library.notes, checkIns: library.checkIns,
-                                        in: DateInterval(start: .distantPast, end: .distantFuture), calendar: calendar)
-            VStack(spacing: 0) {
-                calendarCard(days).padding(.horizontal, Theme.Space.margin).padding(.top, 4).padding(.bottom, 8)
+        NavigationStack(path: $path) {
+            let days = index(span.start)
+            CardList(top: 0) {
+                Section {
+                    calendarView(days)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 10, leading: 2, bottom: 4, trailing: 2))
+                        .background(ScrollViewFinder(onScreen: scroll))
+                }
+                if !days.isEmpty {
+                    Section { NavigationLink(value: period) { MonthRecap(period: period, name: isThisMonth ? "\(name) so far" : name) } }
+                }
                 list(days)
             }
-            .background(Theme.canvas)
-            .afterwordStyle()
-            .background { FoldWatcher(scroll: scroll, folded: $folded) }
-            .navigationTitle("History")
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(14)
+            .edgeFades(bottom: false)
+            .tabBar()
+            .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: Period.self) { period in
-                PeriodDetailView(period: period, onQuestion: { question in dismiss(); onQuestion(question) }, embedded: true)
+                PeriodDetailView(period: period, onQuestion: { nav.record($0) }, embedded: true)
             }
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.fontWeight(.semibold) } }
             .sheet(isPresented: $picking) {
-                MonthPicker(month: selected) { chosen in
-                    folded = false
-                    selected = lastDay(in: calendar.dateInterval(of: .month, for: chosen), days) ?? calendar.startOfDay(for: chosen)
-                }
-                .presentationDetents([.height(400), .large])
+                MonthPicker(month: month) { show($0) }.presentationDetents([.height(400), .large])
             }
             .sheet(item: $editing) { CheckInView(editing: $0) }
-            .sheet(isPresented: $newCheckIn) { CheckInView() }
+            .onChange(of: nav.closeAll) { picking = false; editing = nil }
+            .onChange(of: nav.again) {
+                guard nav.tab == .history else { return }
+                if !path.isEmpty { path = NavigationPath() }
+                else if scroll.metrics.offset > scroll.metrics.minOffset + 40 { scroll.scrollToTop() }
+                else { show(Date()) }
+            }
+            .task(id: "\(period.id)|\(library.periodsLoading.isEmpty)|\(library.loaded)") { await library.refreshOverview(for: period) }
         }
     }
+
+    private func show(_ date: Date) {
+        withAnimation(.snappy) { month = min(date, Date()); picked = nil }
+    }
+    private func beside(_ step: Int) -> Date { calendar.date(byAdding: .month, value: step, to: span.start) ?? span.start }
 
     // MARK: Calendar
 
-    private func calendarCard(_ days: [Date: DayEntries]) -> some View {
-        VStack(spacing: 10) {
-            HStack {
+    private func calendarView(_ days: [Date: DayEntries]) -> some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 6) {
                 Button { picking = true } label: {
-                    HStack(spacing: 6) {
-                        Text(title).font(.title3.weight(.semibold)).foregroundStyle(Theme.ink)
-                        Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink3)
+                    HStack(spacing: 8) {
+                        let thisYear = calendar.isDate(month, equalTo: Date(), toGranularity: .year)
+                        // Shortened where the whole name won't fit, rather than cut off.
+                        ViewThatFits(in: .horizontal) {
+                            Text(thisYear ? name : month.formatted(.dateTime.month(.wide).year())).lineLimit(1)
+                            Text(month.formatted(thisYear ? .dateTime.month(.abbreviated) : .dateTime.month(.abbreviated).year())).lineLimit(1).minimumScaleFactor(0.6)
+                        }
+                        .font(Theme.Fonts.display)
+                        Image(systemName: "chevron.down").font(.footnote.weight(.bold)).foregroundStyle(Theme.ink3)
                     }
+                    .contentShape(Rectangle())
                 }
                 .accessibilityHint("Choose a month and year")
                 Spacer()
-                if selected != today {
-                    Button("Today") { withAnimation(.snappy) { selected = today } }
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                // On this line, so it never pushes the calendar down when it appears.
+                if !isThisMonth {
+                    Button("Today") { Haptics.select(); show(Date()) }.font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                        .frame(minHeight: 44).padding(.trailing, 4).fixedSize()
                 }
+                arrow("chevron.left", "Previous month", on: true) { asked = -1 }
+                arrow("chevron.right", "Next month", on: !isThisMonth) { asked = 1 }
             }
+            .foregroundStyle(Theme.ink)
             .buttonStyle(.plain)
-            VStack(spacing: 4) {
-                HStack(spacing: 0) {
-                    ForEach(Array(CalendarGrid.weekdayLetters(calendar: calendar).enumerated()), id: \.offset) { _, letter in
-                        Text(letter).font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity)
-                    }
-                }
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    HStack(spacing: 0) {
-                        ForEach(Array(row.enumerated()), id: \.offset) { _, day in
-                            if let day { dayCell(day, days[day]) } else { Color.clear.frame(maxWidth: .infinity).frame(height: 1) }
-                        }
-                    }
-                }
+            Turnable(on: nav.tab == .history && path.isEmpty, page: grid(span.start, days), before: grid(beside(-1), index(beside(-1))),
+                     after: isThisMonth ? nil : grid(beside(1), index(beside(1))), asked: $asked) { step in
+                month = beside(step); picked = nil
             }
-            // Seven across has to fit, so days stop growing where they'd touch.
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            Button { withAnimation(.snappy) { folded.toggle() } } label: {
-                Capsule().fill(Theme.ink3.opacity(0.45)).frame(width: 36, height: 5)
-                    .frame(maxWidth: .infinity, minHeight: 22).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(folded ? "Show the month" : "Show only this week")
         }
-        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 2)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .contentShape(Rectangle())
-        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-            let across = value.translation.width, down = value.translation.height
-            if abs(across) > abs(down) * 1.5 {
-                if across < -40, canGoForward { move(1, days) } else if across > 40 { move(-1, days) }
-            } else if abs(down) > abs(across) * 1.5 {
-                withAnimation(.snappy) { folded = down < 0 }
+    }
+
+    private func index(_ start: Date) -> [Date: DayEntries] {
+        guard let span = calendar.dateInterval(of: .month, for: start) else { return [:] }
+        return DayEntries.index(notes: library.notes, checkIns: library.checkIns, in: span, calendar: calendar).filter { $0.key < span.end }
+    }
+
+    private func grid(_ start: Date, _ days: [Date: DayEntries]) -> some View {
+        let cells = CalendarGrid.days(inMonthOf: start, calendar: calendar)
+        return Grid(horizontalSpacing: 0, verticalSpacing: 6) {
+            GridRow {
+                ForEach(Array(CalendarGrid.weekdayLetters(calendar: calendar).enumerated()), id: \.offset) { _, letter in
+                    Text(letter).font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink3).frame(maxWidth: .infinity)
+                }
             }
-        })
-        .accessibilityElement(children: .contain)
-        .accessibilityAction(named: folded ? "Previous week" : "Previous month") { move(-1, days) }
-        .accessibilityAction(named: folded ? "Next week" : "Next month") { if canGoForward { move(1, days) } }
+            .accessibilityHidden(true)
+            ForEach(Array(stride(from: 0, to: cells.count, by: 7)), id: \.self) { row in
+                GridRow {
+                    ForEach(row..<min(row + 7, cells.count), id: \.self) { i in
+                        if let day = cells[i] { dayCell(day, days[day]) } else { Color.clear.frame(maxWidth: .infinity).frame(height: 1) }
+                    }
+                }
+            }
+        }
+        // Seven across has to fit, so days stop growing where they'd touch.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .contentShape(Rectangle())
     }
 
-    private var rows: [[Date?]] {
-        if folded { return [CalendarGrid.days(inWeekOf: selected, calendar: calendar)] }
-        let cells = CalendarGrid.days(inMonthOf: selected, calendar: calendar)
-        return stride(from: 0, to: cells.count, by: 7).map { Array(cells[$0..<min($0 + 7, cells.count)]) }
-    }
-
-    private var title: String {
-        calendar.isDate(selected, equalTo: Date(), toGranularity: .year) ? selected.formatted(.dateTime.month(.wide))
-            : selected.formatted(.dateTime.month(.wide).year())
+    private func arrow(_ symbol: String, _ label: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.body.weight(.semibold)).frame(width: 42, height: 44).contentShape(Rectangle())
+        }
+        .disabled(!on).opacity(on ? 1 : 0.25)
+        .accessibilityLabel(label)
     }
 
     private func dayCell(_ day: Date, _ entries: DayEntries?) -> some View {
-        let isSelected = selected == day, future = day > Date()
+        let isPicked = picked == day, today = calendar.isDateInToday(day)
         let area = entries?.area
         let text: Color = area.map { $0 == .highPleasant ? Color(UIColor(hex: 0x2A1F1C)) : .white }
-            ?? (future ? Theme.ink3.opacity(0.5) : calendar.isDateInToday(day) ? Theme.accent : Theme.ink)
-        return Button { withAnimation(.snappy(duration: 0.2)) { selected = day } } label: {
+            ?? (entries == nil ? (day > Date() ? Theme.ink3.opacity(0.45) : Theme.ink2) : Theme.ink)
+        return Button { Haptics.select(); withAnimation(.snappy(duration: 0.2)) { picked = isPicked ? nil : day } } label: {
             Text(day.formatted(.dateTime.day()))
-                .font(.subheadline.weight(area != nil || isSelected || calendar.isDateInToday(day) ? .semibold : .regular))
+                .font(.subheadline.weight(area != nil || isPicked || today ? .semibold : .regular))
                 .foregroundStyle(text)
                 .frame(width: min(cell, 42), height: min(cell, 42))
                 .background { Circle().fill(area?.color ?? (entries == nil ? .clear : Theme.well)) }
                 .padding(3)
-                .overlay { if isSelected { Circle().strokeBorder(Theme.ink, lineWidth: 2) } }
+                .overlay {
+                    if isPicked { Circle().strokeBorder(Theme.ink, lineWidth: 2) }
+                    else if today { Circle().strokeBorder(Theme.ink3.opacity(0.6), lineWidth: 1) }
+                }
+                .opacity(picked == nil || isPicked ? 1 : 0.55)
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(future)
+        .disabled(entries == nil)
         .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day()) + describe(entries))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
     }
 
     private func describe(_ entries: DayEntries?) -> String {
@@ -325,58 +351,29 @@ struct HistoryView: View {
         return ", " + parts.joined(separator: ", ")
     }
 
-    private func move(_ step: Int, _ days: [Date: DayEntries]) {
-        let unit: Calendar.Component = folded ? .weekOfYear : .month
-        guard let next = calendar.date(byAdding: unit, value: step, to: selected) else { return }
-        // The last day with something in it, so moving always lands on something to read.
-        let landing = lastDay(in: calendar.dateInterval(of: unit, for: next), days) ?? calendar.startOfDay(for: min(next, Date()))
-        withAnimation(.snappy) { selected = landing }
-    }
-
-    private func lastDay(in span: DateInterval?, _ days: [Date: DayEntries]) -> Date? {
-        guard let span else { return nil }
-        return days.keys.filter { $0 >= span.start && $0 < span.end && $0 <= Date() }.max()
-    }
-
     // MARK: Days
 
-    private func list(_ days: [Date: DayEntries]) -> some View {
-        let earlier = days.keys.filter { $0 < selected }.sorted(by: >).prefix(40)
-        return CardList {
+    @ViewBuilder private func list(_ days: [Date: DayEntries]) -> some View {
+        let shown = days.keys.filter { picked == nil || $0 == picked }.sorted(by: >)
+        if shown.isEmpty, library.loaded {
             Section {
-                if let entries = days[selected] { rows(for: entries) }
-                else {
-                    Text(calendar.isDateInToday(selected) ? "Nothing recorded yet today." : "Nothing recorded on this day.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-            } header: { SectionLabel(dayTitle(selected)).background(ScrollViewFinder(onScreen: scroll)) }
-            Section {
-                if let week = period(.week) {
-                    NavigationLink(value: week) { row(week.isCurrent ? "This week in detail" : "\(week.spokenTitle) in detail", "text.alignleft") }
-                }
-                if let month = period(.month) {
-                    NavigationLink(value: month) { row("\(selected.formatted(.dateTime.month(.wide))) in detail", "calendar") }
-                }
-                NavigationLink { CheckInTrendsView() } label: { row("Check-in trends", "chart.xyaxis.line") }
-                Button { newCheckIn = true } label: { row("Check in now", "plus.circle").contentShape(Rectangle()) }.buttonStyle(.plain)
-            }
-            ForEach(Array(earlier), id: \.self) { day in
-                Section { if let entries = days[day] { rows(for: entries) } } header: { SectionLabel(dayTitle(day)) }
+                Text(isThisMonth ? "Nothing recorded yet this month." : "Nothing recorded in \(name).").font(.subheadline).foregroundStyle(.secondary)
             }
         }
-        .listStyle(.insetGrouped)
-        .listSectionSpacing(14)
-        .contentMargins(.top, 6, for: .scrollContent)
-        .edgeFades(top: false)
-        // A newly picked day starts at the top.
-        .id(selected)
-    }
-
-    private func row(_ title: String, _ symbol: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol).foregroundStyle(Theme.ink2).frame(width: 24)
-            Text(title)
-            Spacer(minLength: 0)
+        ForEach(shown, id: \.self) { day in
+            Section { if let entries = days[day] { rows(for: entries) } } header: {
+                VStack(alignment: .leading, spacing: 2) {
+                    SectionLabel(dayTitle(day))
+                    if let line = health.days[day]?.short { Text(line).font(.footnote).foregroundStyle(Theme.ink2).textCase(nil) }
+                }
+            }
+        }
+        if picked != nil {
+            Section {
+                Button { withAnimation(.snappy) { picked = nil } } label: {
+                    Text("Show all of \(name)").foregroundStyle(Theme.accent).frame(maxWidth: .infinity)
+                }
+            }
         }
     }
 
@@ -389,10 +386,6 @@ struct HistoryView: View {
         }
     }
 
-    private func period(_ scope: Period.Scope) -> Period? {
-        calendar.dateInterval(of: scope == .week ? .weekOfYear : .month, for: selected).map { Period(scope: scope, start: $0.start, end: $0.end) }
-    }
-
     private func dayTitle(_ day: Date) -> String {
         if calendar.isDateInToday(day) { return "Today" }
         if calendar.isDateInYesterday(day) { return "Yesterday" }
@@ -400,18 +393,36 @@ struct HistoryView: View {
     }
 }
 
-/// Folds the month to a week once you scroll into the days, and opens it again when you pull down past the top.
-/// Its own small view, so following the scroll never redraws the calendar.
-private struct FoldWatcher: View {
-    let scroll: OnScreen
-    @Binding var folded: Bool
+/// Afterword AI's look back over the month, in a sentence, with the way into all of it.
+private struct MonthRecap: View {
+    let period: Period
+    let name: String
+    @EnvironmentObject private var library: LibraryStore
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        Color.clear
-            .onChange(of: scroll.moves) {
-                let past = scroll.metrics.offset - scroll.metrics.minOffset
-                if !folded, past > 30 { withAnimation(.snappy) { folded = true } }
-                else if folded, past < -55 { withAnimation(.snappy) { folded = false } }
+        let mix = library.feelingMix(in: period)
+        VStack(alignment: .leading, spacing: 10) {
+            SectionLabel(name, ai: true)
+            ZStack(alignment: .topLeading) {
+                // Four lines are kept free, so the days below don't jump when the recap arrives.
+                Text("\n\n\n").font(Font.system(.title3, design: .serif)).hidden()
+                Text(text).font(Font.system(.title3, design: .serif)).lineLimit(typeSize.isAccessibilitySize ? nil : 5).fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(library.periodOverviews[period.id] == nil ? Theme.ink2 : Theme.ink)
             }
+            if !mix.isEmpty { AreaStrip(shares: FeelingArea.shares(of: mix), height: 6) }
+        }
+        .padding(.vertical, 8)
+    }
+
+    private var text: String {
+        if let overview = library.periodOverviews[period.id] { return WeekOverview.fit(overview.feeling) }
+        if library.periodsLoading.contains(period.id) { return "Looking back over the month\u{2026}" }
+        let found = library.entries(in: period)
+        if found.checkIns.isEmpty, !found.notes.contains(where: { $0.hasWords || $0.status == .queued || $0.status == .processing }) {
+            return "No words to look back on from this month."
+        }
+        return "Afterword AI will look back once this month\u{2019}s notes are read."
     }
 }
 

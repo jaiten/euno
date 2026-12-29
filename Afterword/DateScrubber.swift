@@ -63,6 +63,11 @@ struct ScrollMetrics: Equatable {
         settingOffset = false
     }
 
+    func scrollToTop() {
+        guard let view = scrollView else { return }
+        view.setContentOffset(CGPoint(x: view.contentOffset.x, y: metrics.minOffset), animated: true)
+    }
+
     /// Stops a fling in its tracks when you grab the handle.
     func stopMomentum() {
         guard let view = scrollView else { return }

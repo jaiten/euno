@@ -30,6 +30,9 @@ const QUICK_TIMEOUT_MS = 15_000;
 // Long notes, recordings and the slower backups get longer.
 const ATTEMPT_TIMEOUT_MS = 25_000;
 const LONG_CHARS = 30_000;
+// Someone is watching a chat's answer: if the first model hasn't begun by now, ask the other as well and use
+// whichever starts first, rather than waiting out a stall.
+const HEDGE_MS = 4_000;
 // A model that fails this many times in a row is left alone for a while instead of slowing every request down.
 const FAILURES_BEFORE_REST = 2;
 const REST_MS = 30_000;
@@ -247,7 +250,22 @@ export async function handle(request, rawEnv, deps = {}) {
     if (count >= FAILURES_BEFORE_REST) { state.failures.delete(m); state.outUntil.set(m, Date.now() + REST_MS); }
   };
   let upstream, model, attempts = 0;
-  for (const [index, candidate] of plan.entries()) {
+  const pair = body.stream ? round.filter((m) => !isOut(m)).slice(0, 2) : [];
+  if (pair.length === 2) {
+    const won = await firstToStart(pair, {
+      send: (candidate, signal) => fetchImpl(url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ ...body, model: candidate }),
+        signal,
+      }),
+      hedge: deps.hedge ?? HEDGE_MS, patience: ATTEMPT_TIMEOUT_MS, deadline: DEADLINE_MS - (Date.now() - started) - 1_000,
+      onStart: () => { attempts += 1; },
+      onFail: (candidate, status) => { failed(candidate); log(status, started, `${candidate} didn't start`); },
+    });
+    if (won) { state.failures.delete(won.model); upstream = won.response; model = won.model; }
+  }
+  for (const [index, candidate] of upstream ? [] : plan.entries()) {
     if (isOut(candidate)) continue;
     const left = DEADLINE_MS - (Date.now() - started);
     if (attempts > 0 && left < 8_000) break;
@@ -331,6 +349,47 @@ export async function handle(request, rawEnv, deps = {}) {
   }
   // Key or model problems are ours to fix, not the person's.
   return error(upstream.status >= 500 ? 503 : 502, "Afterword AI is having trouble right now. Try again later.", used);
+}
+
+/**
+ * Asks the first model, and the second too once `hedge` ms pass (or the first fails). Resolves to
+ * { model, response } for the first to begin answering, or undefined if neither does. The loser is cancelled.
+ */
+async function firstToStart(models, { send, hedge, patience, deadline, onStart, onFail }) {
+  const stops = models.map(() => new AbortController());
+  let settled = false;
+  return new Promise((resolve) => {
+    let running = 0, next = 0, timer;
+    const start = () => {
+      clearTimeout(timer);
+      if (settled || next >= models.length) return;
+      const i = next++, model = models[i];
+      running += 1;
+      onStart();
+      const giveUp = setTimeout(() => stops[i].abort(), Math.max(1_000, Math.min(patience, deadline)));
+      if (next < models.length) timer = setTimeout(start, hedge);
+      const lost = (status) => {
+        clearTimeout(giveUp);
+        if (settled) return;
+        running -= 1;
+        // A limit (429) or a refusal isn't a stall: the usual loop reads those properly.
+        if (status >= 500) onFail(model, status);
+        if (next < models.length) start();
+        else if (running === 0) { settled = true; resolve(undefined); }
+      };
+      Promise.resolve().then(() => send(model, stops[i].signal)).then((response) => {
+        if (!response.ok) { response.body?.cancel?.().catch(() => {}); return lost(response.status); }
+        clearTimeout(giveUp);
+        if (settled) { response.body?.cancel?.().catch(() => {}); return; }
+        settled = true;
+        clearTimeout(timer);
+        stops.forEach((stop, j) => { if (j !== i) stop.abort(); });
+        setTimeout(() => stops[i].abort(), Math.max(1_000, deadline)).unref?.();
+        resolve({ model, response });
+      }).catch(() => lost(504));
+    };
+    start();
+  });
 }
 
 /// Seconds from `now` until the next midnight in Los Angeles, plus a few minutes' margin.

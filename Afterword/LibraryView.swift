@@ -2,12 +2,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
-    var openChat: () -> Void = {}
     @EnvironmentObject private var library: LibraryStore
+    @EnvironmentObject private var nav: Navigator
     @State private var query = ""
     /// Search results, worked out once you pause typing rather than on every key and every redraw.
     @State private var hits: [NoteSearch.Hit] = []
     /// A question in the search field: the notes that answer it and Afterword AI's short recap.
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var smart: SmartSearch.Result?
     @State private var recap: String?
     @State private var recapping = false
@@ -18,20 +19,13 @@ struct LibraryView: View {
     @State private var filtering = false
     @State private var bringingIn = false
     @State private var recapOpen = false
-    @State private var showInsights = false
-    @State private var showHistory = false
-    @State private var recording = false
-    @State private var recordingPrompt: String?
-    @State private var showAI = false
-    @State private var showPeople = false
-    @State private var showSettings = false
+    @State private var searching = false
+    @State private var path = NavigationPath()
     @State private var pendingDelete: VoiceNote?
-    @State private var checkingIn = false
     @State private var showAIProblem = false
     @State private var openWeek: Period?
     @State private var showActivity = false
     @State private var showProgress = false
-    @ObservedObject private var reminder = CheckInReminder.shared
 
     private var filtered: [VoiceNote] { visibleNotes }
     private var visibleNotes: [VoiceNote] {
@@ -50,7 +44,7 @@ struct LibraryView: View {
         // Sorted and grouped once per redraw; with hundreds of notes this used to happen several times over.
         let filtered = self.filtered
         let scrubbable = query.isEmpty && filtered.count >= 12
-        NavigationStack {
+        NavigationStack(path: $path) {
             CardList(top: 0) {
                 statusSection
                 if query.isEmpty && filtering {
@@ -83,7 +77,7 @@ struct LibraryView: View {
                                     .onAppear { onScreen.ids.insert(note.id) }
                                     .onDisappear { onScreen.ids.remove(note.id) }
                                     .swipeActions(edge: .trailing) {
-                                        Button(role: .destructive) { pendingDelete = note } label: { Label("Delete", systemImage: "trash") }
+                                        Button(role: .destructive) { pendingDelete = note } label: { Label("Delete", systemImage: "trash").foregroundStyle(.white) }
                                     }
                             }
                         } header: { SectionLabel(group.title) }
@@ -92,23 +86,30 @@ struct LibraryView: View {
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(Theme.Space.section - 14)
-            .edgeFades()
+            .edgeFades(bottom: false)
             .overlay(alignment: .trailing) {
                 if scrubbable {
                     DateScrubber(notes: filtered, onScreen: onScreen)
-                    .padding(.top, 8).padding(.bottom, 64).padding(.trailing, 10)
+                    .padding(.top, 8).padding(.bottom, 16).padding(.trailing, 10)
                 }
             }
             .scrollIndicators(scrubbable ? .hidden : .automatic)
             .animation(.default, value: library.notes.map(\.id))
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "Search or ask")
+            .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: typeSize > .large ? .always : .automatic),
+                        // With larger text iOS takes the taller bar for one that's half scrolled away, and leaves it blank.
+                        prompt: "Search or ask")
+            .tabBar()
             .task(id: "\(query)|\(moodFilter?.rawValue ?? "")|\(library.notes.count)") {
+                recapping = false
+                guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { hits = []; searchedFor = ""; return }
+                // Always waits at least a moment, then reads the field afresh: when two letters land in one frame,
+                // SwiftUI starts this for the first and never says there was a second.
+                try? await Task.sleep(for: .milliseconds(searchedFor.isEmpty ? 50 : 180))
+                guard !Task.isCancelled else { return }
                 let text = query.trimmingCharacters(in: .whitespaces)
                 guard !text.isEmpty else { hits = []; searchedFor = ""; return }
-                if !searchedFor.isEmpty { try? await Task.sleep(for: .milliseconds(180)) }
-                guard !Task.isCancelled else { return }
                 let pool = library.notes.filter { moodFilter == nil || FeelingArea.of($0) == moodFilter }
                 if SmartSearch.isQuestion(text) {
                     let result = await Task.detached(priority: .userInitiated) { SmartSearch.find(text, in: pool) }.value
@@ -147,7 +148,7 @@ struct LibraryView: View {
                 ImportSheet { DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { importer = true } }
             }
             .sheet(item: $openWeek) { week in
-                PeriodDetailView(period: week) { question in answer(question) }
+                PeriodDetailView(period: week) { question in nav.recordAfterClosing(question) }
             }
             .task(id: library.message) {
                 // Notices clear themselves; nothing at the top of the list waits to be dismissed.
@@ -155,59 +156,30 @@ struct LibraryView: View {
                 try? await Task.sleep(for: .seconds(5))
                 if !Task.isCancelled { withAnimation { library.message = nil } }
             }
-            .sheet(isPresented: $showInsights) { InsightsView() }
-            .sheet(isPresented: $showHistory) { HistoryView { question in answer(question) } }
-            .sheet(isPresented: $showAI) { AISettingsView() }
-            .sheet(isPresented: $showPeople) { PeopleView() }
-            .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showProgress) { ProgressDetailView() }
-            .fullScreenCover(isPresented: $recording, onDismiss: { recordingPrompt = nil }) { RecorderView(prompt: recordingPrompt) }
             .task(id: "\(library.weekFingerprint)|\(library.processing)") {
                 // In its own task: this re-runs whenever analysis starts or stops, and that must not cancel
                 // work already under way (it used to, turning AI readings into simple ones). Each step guards
                 // against running twice.
                 await Task {
                     library.purge(); await library.refreshWeekOverview(); await library.deepenIfNeeded(); await library.nameNotesIfNeeded()
-                    await library.addDetailsIfNeeded(); await library.fillWeekSummaries()
+                    await library.addDetailsIfNeeded(); await library.fillWeekSummaries(); await library.findPatternsIfNeeded()
                 }.value
             }
             // On its own, not behind the AI's backlog: tidying up and shrinking recordings needs no AI.
             .task(id: "\(library.shrinkable)|\(library.reflecting.count)") { await Task { await library.compactAudioIfNeeded() }.value }
-            .sheet(isPresented: $checkingIn) { CheckInView() }
-            .onChange(of: reminder.recordRequested, initial: true) { _, requested in
-                guard requested else { return }
-                reminder.recordRequested = false
-                // Close anything open so the recorder can appear on top.
-                checkingIn = false; showHistory = false; showInsights = false; showAI = false; showPeople = false; showSettings = false; bringingIn = false
-                recording = true
-            }
-            .onChange(of: reminder.openRequested, initial: true) { _, requested in
-                guard requested else { return }
-                reminder.openRequested = false
-                // Opened from the reminder at launch: wait for the check-ins to load before deciding.
-                Task { await library.untilLoaded(); if CheckIns.today(library.checkIns) == nil { checkingIn = true } }
+            .onChange(of: nav.closeAll) { bringingIn = false; openWeek = nil; showProgress = false; importer = false; showActivity = false }
+            // Tapping Notes again: back from a note, then to the top, then into search, all from the bottom of the screen.
+            .onChange(of: nav.again) {
+                guard nav.tab == .notes else { return }
+                if !path.isEmpty { path = NavigationPath() }
+                else if onScreen.metrics.offset > onScreen.metrics.minOffset + 80 { onScreen.scrollToTop() }
+                else { searching = true }
             }
         }
-    }
-
-    /// Answer a question out loud, once the sheet it came from has finished closing.
-    private func answer(_ question: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { recordingPrompt = question; recording = true }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            Menu {
-                Button { checkingIn = true } label: { Label("Check in", systemImage: "checkmark.circle") }
-                Button { showHistory = true } label: { Label("History", systemImage: "calendar") }
-                Button { showPeople = true } label: { Label("People", systemImage: "person.2") }
-                Button { showInsights = true } label: { Label("Patterns", systemImage: "chart.bar.xaxis") }
-                Button { showAI = true } label: { Label("Memory", systemImage: "brain") }
-                Divider()
-                Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
-            } label: { Image(systemName: "ellipsis") }
-            .accessibilityLabel("More")
-        }
         ToolbarItemGroup(placement: .topBarTrailing) {
             if busy || queued > 0 {
                 Button { showActivity = true } label: {
@@ -235,22 +207,6 @@ struct LibraryView: View {
             Button { bringingIn = true } label: { Image(systemName: "plus") }
                 .disabled(library.importing).accessibilityLabel("Bring in recordings")
         }
-        #if compiler(>=6.2)
-        if #available(iOS 26, *) {
-            // iOS 26: chat, search and Record share the bottom toolbar, like Notes and Mail.
-            ToolbarItem(placement: .bottomBar) { chatButton }
-            ToolbarSpacer(.fixed, placement: .bottomBar)
-            DefaultToolbarItem(kind: .search, placement: .bottomBar)
-            ToolbarSpacer(.fixed, placement: .bottomBar)
-        } else {
-            ToolbarItem(placement: .bottomBar) { chatButton }
-            ToolbarItem(placement: .bottomBar) { Spacer() }
-        }
-        #else
-        ToolbarItem(placement: .bottomBar) { chatButton }
-        ToolbarItem(placement: .bottomBar) { Spacer() }
-        #endif
-        ToolbarItem(placement: .bottomBar) { recordButton }
     }
 
     /// Search results with the matching words in context, best first.
@@ -373,20 +329,6 @@ struct LibraryView: View {
             }
         }
         .padding(.top, 40)
-    }
-
-    private var chatButton: some View {
-        Button(action: openChat) { Image(systemName: "bubble.left") }
-            .accessibilityLabel("Chat with Afterword")
-    }
-
-    private var recordButton: some View {
-        Button { recording = true } label: {
-            Image(systemName: "mic.fill").font(.body.weight(.semibold)).foregroundStyle(Theme.onFill)
-        }
-        .prominentGlass()
-        .tint(Theme.accentFill)
-        .accessibilityLabel("Record a voice note")
     }
 }
 

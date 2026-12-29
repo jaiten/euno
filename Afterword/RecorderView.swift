@@ -15,9 +15,12 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private var meter: Timer?
     private(set) var fileURL: URL?
     private var interruptions: NSObjectProtocol?
-    private let presence = RecordingPresence()
+    /// The lock screen's "still recording". Nil when you're only speaking a chat message.
+    private let presence: RecordingPresence?
 
-    override init() {
+    override convenience init() { self.init(onLockScreen: true) }
+    init(onLockScreen: Bool) {
+        presence = onLockScreen ? RecordingPresence() : nil
         super.init()
         // A call, Siri or an alarm stops the microphone. Show that as paused, so the screen never claims
         // to be recording when it isn't; Resume picks up where it stopped.
@@ -29,7 +32,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 guard let self, began, self.state == .recording else { return }
                 self.recorder?.pause()
                 self.state = .paused
-                self.presence.update(elapsed: self.elapsed, paused: true, levels: self.levels)
+                self.presence?.update(elapsed: self.elapsed, paused: true, levels: self.levels)
                 self.error = "Paused because something else needed the microphone. Tap play to carry on."
             }
         }
@@ -55,6 +58,8 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker, .allowBluetooth])
+            // Otherwise iOS mutes every vibration while the microphone is on.
+            try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try session.setActive(true)
             let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -70,7 +75,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             fileURL = url
             state = .recording
             startMeter()
-            presence.begin()
+            presence?.begin()
         } catch {
             self.error = "Couldn't start recording: \(error.localizedDescription)"
             state = .idle
@@ -84,7 +89,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
             try? AVAudioSession.sharedInstance().setActive(true)
             if recorder.record() { state = .recording; error = nil }
         }
-        presence.update(elapsed: elapsed, paused: state == .paused, levels: levels)
+        presence?.update(elapsed: elapsed, paused: state == .paused, levels: levels)
     }
 
     /// Stops and returns the finished file, or nil if nothing was recorded.
@@ -92,7 +97,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         guard let recorder else { return nil }
         recorder.stop()
         stopMeter()
-        presence.end()
+        presence?.end()
         state = .idle
         self.recorder = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -104,7 +109,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         recorder?.deleteRecording()
         if let folder = fileURL?.deletingLastPathComponent() { try? FileManager.default.removeItem(at: folder) }
         recorder = nil; fileURL = nil
-        presence.end()
+        presence?.end()
         stopMeter(); state = .idle; elapsed = 0; level = 0
         levels = Array(repeating: 0, count: Self.waveformLength)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -120,7 +125,7 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 self.level = self.state == .recording ? max(0, min(1, (recorder.averagePower(forChannel: 0) + 50) / 50)) : 0
                 if self.state == .recording { self.levels.append(self.level); self.levels.removeFirst() }
                 if self.state == .recording {
-                    self.presence.tick(elapsed: self.elapsed, levels: self.levels,
+                    self.presence?.tick(elapsed: self.elapsed, levels: self.levels,
                                        visible: UIApplication.shared.applicationState == .active)
                 }
             }
@@ -229,7 +234,10 @@ struct RecorderView: View {
                 PauseRecordingIntent.toggle = { if active { recorder.togglePause() } }
             }
             .onDisappear { StopRecordingIntent.stop = nil; PauseRecordingIntent.toggle = nil }
-            .sensoryFeedback(.impact, trigger: recorder.state)
+            // Firm when it's listening, light when it pauses. Saving has its own.
+            .sensoryFeedback(trigger: recorder.state) { _, now in
+                now == .recording ? .impact(weight: .medium) : now == .paused ? .impact(weight: .light) : nil
+            }
         }
     }
 
@@ -243,7 +251,7 @@ struct RecorderView: View {
                     .background(Theme.well, in: Circle())
                     .contentTransition(.symbolEffect(.replace))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .opacity(active ? 1 : 0).disabled(!active)
             .accessibilityLabel(recorder.state == .paused ? "Resume recording" : "Pause recording")
             Button(action: primaryAction) {
@@ -256,7 +264,7 @@ struct RecorderView: View {
                 }
                 .animation(.spring(duration: 0.3), value: recorder.state)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .accessibilityLabel(active ? "Stop and save" : "Start recording")
             Button { confirmDiscard = true } label: {
                 Image(systemName: "trash")
@@ -267,7 +275,7 @@ struct RecorderView: View {
             .confirmationDialog("Discard this recording?", isPresented: $confirmDiscard, titleVisibility: .visible) {
                 Button("Discard", role: .destructive) { recorder.discard(); dismiss() }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
             .opacity(active ? 1 : 0).disabled(!active)
             .accessibilityLabel("Discard recording")
         }
@@ -300,6 +308,7 @@ struct RecorderView: View {
 
     private func saveRecording() async {
         guard let url = recorder.finish() else { recorder.discard(); dismiss(); return }
+        Haptics.saved()
         dismiss()
         await library.addRecording(url, prompt: prompt, replyTo: replyTo)
     }

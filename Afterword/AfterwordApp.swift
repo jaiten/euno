@@ -20,6 +20,7 @@ struct AfterwordApp: App {
                 .onChange(of: phase) { _, phase in
                     if phase == .active {
                         Background.appBecameActive(library)
+                        Task { await HealthSync.shared.read() }
                         Task { await library.reopenIfNeeded(); await library.drainInbox(); await library.resumeIfNeeded() }
                     }
                     // Leaving the app no longer stops Afterword AI: it carries on while iOS allows.

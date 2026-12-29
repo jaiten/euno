@@ -19,6 +19,7 @@ struct HelpView: View {
                                               : "Your words go to Google\u{2019}s Gemini through Afterword\u{2019}s server")
                 line("bubble.left", "Chat",
                      "Goes to Gemini too, with your memories and related notes")
+                if HealthSync.shared.reads { line("heart", "Apple Health", "Daily totals, like hours slept, go to Gemini along with your notes") }
                 line("person.crop.circle.badge.xmark", "No account", "Nothing to sign in to, no ads, no tracking")
             }
             Section {

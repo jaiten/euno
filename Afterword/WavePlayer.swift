@@ -86,14 +86,14 @@ struct PlayButton: View {
     @ObservedObject var player: AudioPlayer
     var body: some View {
         let playing = player.isPlaying(url)
-        Button { player.toggle(url) } label: {
+        Button { Haptics.tap(); player.toggle(url) } label: {
             Image(systemName: playing ? "pause.fill" : "play.fill")
                 .font(.system(size: size * 0.38, weight: .semibold)).foregroundStyle(quiet ? Theme.ink : Theme.onFill)
                 .frame(width: size, height: size)
                 .background(quiet ? Theme.well : Theme.accentFill, in: Circle())
                 .contentTransition(.symbolEffect(.replace))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .accessibilityLabel(playing ? "Pause" : "Play recording")
     }
 }
@@ -193,11 +193,11 @@ struct TranscriptPlayerBar: View {
     }
 
     private func skip(_ seconds: Double, _ symbol: String, _ label: String) -> some View {
-        Button { player.seek(url, to: player.currentTime + seconds) } label: {
+        Button { Haptics.tap(); player.seek(url, to: player.currentTime + seconds) } label: {
             Image(systemName: symbol).font(.title2).foregroundStyle(Theme.ink)
                 .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .accessibilityLabel(label)
     }
 }

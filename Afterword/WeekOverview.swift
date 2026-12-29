@@ -71,13 +71,15 @@ struct WeekOverview: Codable, Equatable {
     // MARK: Writing it
 
     /// Asks Apple's on-device model, or the cloud model, for the overview. Nil if neither can.
-    static func generate(notes: [VoiceNote], checkIns: [CheckIn], memories: [String], period: String = "the last 7 days",
+    static func generate(notes: [VoiceNote], checkIns: [CheckIn], memories: [String], health: [String] = [], period: String = "the last 7 days", month: Bool = false,
                          cloud: CloudAI.Configuration?? = .none, session: URLSession = .shared, now: Date = Date()) async -> WeekOverview? {
         guard !notes.isEmpty || !checkIns.isEmpty else { return nil }
         let cloud: CloudAI.Configuration? = cloud ?? CloudAI.Configuration.current()
         // With only check-ins to go on, things remembered from other weeks would be told as if they happened in this one.
         let memories = notes.isEmpty ? [] : memories
-        let prompt = Self.prompt(notes: notes, checkIns: checkIns, memories: memories, brief: cloud == nil, now: now, period: period)
+        // A month is more than a mood. Last of all, where the model weighs it most.
+        let prompt = Self.prompt(notes: notes, checkIns: checkIns, memories: memories, health: health, brief: cloud == nil, now: now, period: period)
+            + (month ? "\n" + monthRule : "")
         let system = Self.system(period)
         #if canImport(FoundationModels)
         if #available(iOS 26, *), SystemLanguageModel.default.isAvailable, cloud?.preferOverApple != true,
@@ -111,7 +113,7 @@ struct WeekOverview: Codable, Equatable {
             .filter { !$0.isEmpty }.prefix(4))
     }
 
-    static func prompt(notes: [VoiceNote], checkIns: [CheckIn], memories: [String], brief: Bool, now: Date,
+    static func prompt(notes: [VoiceNote], checkIns: [CheckIn], memories: [String], health: [String] = [], brief: Bool, now: Date,
                        period: String = "the last 7 days") -> String {
         var text = CompanionContext(memories: Array(memories.suffix(brief ? 20 : 50))).prompt
         let long = notes.count > 0 && (notes.last!.recordedAt.timeIntervalSince(notes.first!.recordedAt) > 8 * 86_400)
@@ -130,8 +132,18 @@ struct WeekOverview: Codable, Equatable {
             text += "My daily check-ins (ratings out of 5; for stress, higher is harder):\n"
             text += checkIns.suffix(long ? 31 : 14).map { "- " + $0.line(relativeTo: now) }.joined(separator: "\n") + "\n"
         }
+        if !health.isEmpty {
+            text += "\nFrom Apple Health, a line a day (mention it only where it clearly goes with how I felt):\n"
+            text += health.suffix(brief ? 7 : 31).map { "- " + $0 }.joined(separator: "\n") + "\n"
+        }
         return text
     }
+
+    private static let monthRule = """
+        This is a whole month. "feeling" must say what happened: name the two things that shaped it most (an event, a project, a person, \
+        a trip), and let the feeling show through them. Use only what my notes and check-ins above say; if they name no such things, \
+        say plainly how the month went and nothing more. Never a list of feelings. "story" goes through the month from start to end.
+        """
 
     private static func system(_ period: String) -> String { """
         You are Afterword, a warm, calm reflection companion inside a private voice journal. You are looking \

@@ -108,7 +108,8 @@ struct CheckIn: Codable, Identifiable, Equatable {
         if let emotions, !emotions.isEmpty {
             let families = Set(emotions.compactMap { FeelingColor.area(of: $0) })
             parts.append("feeling " + (intensityWord.map { "\($0) " } ?? "") + emotions.joined(separator: ", ")
-                         + (families.count > 1 ? " (a mix)" : area.map { " (\($0.title.lowercased()))" } ?? ""))
+                         // Its place on the field ("low energy, pleasant") only when there's no energy rating of your own to contradict.
+                         + (families.count > 1 ? " (a mix)" : ratings[.energy] == nil ? area.map { " (\($0.title.lowercased()))" } ?? "" : ""))
         } else if mood != .unassigned { parts.append("feeling \(mood.rawValue)") }
         if let doing, !doing.isEmpty { parts.append("doing: \(doing.joined(separator: ", ").lowercased())") }
         if let with, !with.isEmpty { parts.append("with: \(with.joined(separator: ", ").lowercased())") }
@@ -821,7 +822,7 @@ struct CheckInListView: View {
             ForEach(library.checkIns.sorted { $0.date > $1.date }) { checkIn in
                 Button { editing = checkIn } label: { CheckInSummary(checkIn: checkIn) }
                     .buttonStyle(.plain)
-                    .swipeActions { Button(role: .destructive) { library.deleteCheckIn(checkIn.id) } label: { Label("Delete", systemImage: "trash") } }
+                    .swipeActions { Button(role: .destructive) { library.deleteCheckIn(checkIn.id) } label: { Label("Delete", systemImage: "trash").foregroundStyle(.white) } }
             }
         }
         .navigationTitle("Check-ins")

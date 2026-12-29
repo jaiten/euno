@@ -162,6 +162,8 @@ struct RatingBar: View {
     let measure: CheckIn.Measure
     @Binding var value: Int?
     @State private var width: CGFloat = 1
+    /// Decided once, as a drag sets off. Scrolling past an answer must never change it.
+    @GestureState private var sideways: Bool?
 
     var body: some View {
         let share = Double(value ?? 0) / 5
@@ -190,10 +192,14 @@ struct RatingBar: View {
             let level = level(at: tap.location.x)
             set(level == value ? nil : level)
         })
-        .gesture(DragGesture(minimumDistance: 12).onChanged { drag in
-            guard abs(drag.translation.width) > abs(drag.translation.height) || value != nil else { return }
-            set(level(at: drag.location.x))
-        })
+        .gesture(DragGesture(minimumDistance: 12)
+            .updating($sideways) { drag, state, _ in
+                if state == nil { state = abs(drag.translation.width) > abs(drag.translation.height) }
+            }
+            .onChanged { drag in
+                guard sideways ?? (abs(drag.translation.width) > abs(drag.translation.height)) else { return }
+                set(level(at: drag.location.x))
+            })
         .sensoryFeedback(.selection, trigger: value)
         .accessibilityElement()
         .accessibilityLabel(measure.question)

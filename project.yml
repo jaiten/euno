@@ -50,7 +50,7 @@ targets:
         NSSpeechRecognitionUsageDescription: Afterword transcribes imported recordings on your device so you can search your thoughts.
         NSMicrophoneUsageDescription: Afterword records voice notes on your iPhone so you can transcribe and reflect on them.
         NSHealthUpdateUsageDescription: Afterword saves your check-ins to Apple Health as State of Mind, when you turn that on in Settings.
-        NSHealthShareUsageDescription: Afterword only saves check-ins to Apple Health; it doesn't read your health data.
+        NSHealthShareUsageDescription: Afterword reads daily sleep, exercise, steps, heart rate and mindful minutes, when you turn that on, to find patterns in how you feel. Daily totals are sent to its AI, Google's Gemini.
         # "Still recording" on the lock screen and in the Dynamic Island.
         NSSupportsLiveActivities: true
         # Keep recording when the screen locks.

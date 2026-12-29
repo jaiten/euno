@@ -80,61 +80,56 @@ struct Person: Identifiable, Equatable {
 
 struct PeopleView: View {
     @EnvironmentObject private var library: LibraryStore
-    @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     @State private var removing: Person?
 
     var body: some View {
-        NavigationStack {
-            let everyone = library.people
-            let people = search.isEmpty ? everyone : everyone.filter { person in
-                ([person.name, person.relation ?? ""] + person.otherNames).contains { $0.localizedCaseInsensitiveContains(search) }
-            }
-            CardList {
-                if library.findingPeople {
-                    HStack(spacing: 10) { ProgressView(); Text("Looking for people in older notes…").foregroundStyle(.secondary) }
-                }
-                if everyone.isEmpty, !library.findingPeople {
-                    ContentUnavailableView("No people yet", systemImage: "person.2",
-                                           description: Text("The people you talk about show up here."))
-                        .listRowBackground(Color.clear)
-                } else {
-                    if search.isEmpty, let (a, b) = LikelyDoubles.find(in: everyone, edits: library.peopleEdits).first {
-                        Section { doubles(a, b) }
-                    }
-                    Section {
-                        ForEach(people) { person in
-                            NavigationLink(value: person.id) { PersonRow(person: person) }
-                                .swipeActions(edge: .leading) {
-                                    Button { library.togglePin(person.id) } label: {
-                                        Label(person.pinned ? "Unpin" : "Pin", systemImage: person.pinned ? "pin.slash" : "pin")
-                                    }.tint(Theme.accent)
-                                }
-                                .swipeActions(edge: .trailing) {
-                                    Button(role: .destructive) { removing = person } label: { Label("Remove", systemImage: "person.badge.minus") }
-                                }
-                        }
-                    }
-                    if !library.peopleEdits.hidden.isEmpty {
-                        Section {
-                            Button("Show \(library.peopleEdits.hidden.count) removed") { library.unhideAll() }.foregroundStyle(Theme.accent)
-                        }
-                    }
-                }
-            }
-            .listSectionSpacing(14)
-            .searchable(text: $search, prompt: "Search people")
-            .edgeFades(top: false)
-            .navigationTitle("People")
-            .navigationDestination(for: String.self) { id in PersonView(id: id) }
-            .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
-            .toolbar { Button("Done") { dismiss() }.fontWeight(.semibold) }
-            .task { await library.findPeopleIfNeeded() }
-            .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                                titleVisibility: .visible, presenting: removing) { person in
-                Button("Remove from People", role: .destructive) { library.hidePerson(person.id) }
-            } message: { _ in Text("Your notes aren't changed, and you can bring them back.") }
+        let everyone = library.people
+        let people = search.isEmpty ? everyone : everyone.filter { person in
+            ([person.name, person.relation ?? ""] + person.otherNames).contains { $0.localizedCaseInsensitiveContains(search) }
         }
+        return CardList {
+            if library.findingPeople {
+                HStack(spacing: 10) { ProgressView(); Text("Looking for people in older notes…").foregroundStyle(.secondary) }
+            }
+            if everyone.isEmpty, !library.findingPeople {
+                ContentUnavailableView("No people yet", systemImage: "person.2",
+                                       description: Text("The people you talk about show up here."))
+                    .listRowBackground(Color.clear)
+            } else {
+                if search.isEmpty, let (a, b) = LikelyDoubles.find(in: everyone, edits: library.peopleEdits).first {
+                    Section { doubles(a, b) }
+                }
+                Section {
+                    ForEach(people) { person in
+                        NavigationLink(value: person.id) { PersonRow(person: person) }
+                            .swipeActions(edge: .leading) {
+                                Button { library.togglePin(person.id) } label: {
+                                    Label(person.pinned ? "Unpin" : "Pin", systemImage: person.pinned ? "pin.slash" : "pin")
+                                }.tint(Theme.accent)
+                            }
+                            .swipeActions(edge: .trailing) {
+                                Button(role: .destructive) { removing = person } label: { Label("Remove", systemImage: "person.badge.minus").foregroundStyle(.white) }
+                            }
+                    }
+                }
+                if !library.peopleEdits.hidden.isEmpty {
+                    Section {
+                        Button("Show \(library.peopleEdits.hidden.count) removed") { library.unhideAll() }.foregroundStyle(Theme.accent)
+                    }
+                }
+            }
+        }
+        .listSectionSpacing(14)
+        .searchable(text: $search, prompt: "Search people")
+        .edgeFades(top: false)
+        .navigationTitle("People")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await library.findPeopleIfNeeded() }
+        .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { person in
+            Button("Remove from People", role: .destructive) { library.hidePerson(person.id) }
+        } message: { _ in Text("Your notes aren't changed, and you can bring them back.") }
     }
 
     /// Two names that look like one person, with both ways out.
@@ -151,7 +146,7 @@ struct PeopleView: View {
                 }
             }
             HStack(spacing: 8) {
-                Button("Merge") { withAnimation { library.mergePeople([b.id], into: a.id) } }.buttonStyle(PillButtonStyle(filled: true))
+                Button("Merge") { Haptics.done(); withAnimation { library.mergePeople([b.id], into: a.id) } }.buttonStyle(PillButtonStyle(filled: true))
                 Button("Keep both") { withAnimation { library.keepApart(a.id, b.id) } }.buttonStyle(PillButtonStyle())
             }
         }
@@ -277,7 +272,7 @@ struct PersonView: View {
                 Section {
                     ForEach(known) { memory in
                         EditableLine(text: memory.text, placeholder: "Memory") { library.editMemory(memory.id, text: $0) }
-                            .swipeActions { Button(role: .destructive) { library.forgetMemory(memory.id) } label: { Label("Forget", systemImage: "trash") } }
+                            .swipeActions { Button(role: .destructive) { library.forgetMemory(memory.id) } label: { Label("Forget", systemImage: "trash").foregroundStyle(.white) } }
                     }
                 } header: { SectionLabel("Remembered") }
             }
@@ -560,7 +555,7 @@ struct PersonMerge: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Merge\(chosen.isEmpty ? "" : " \(chosen.count)")") { library.mergePeople(Array(chosen), into: person.id); dismiss() }
+                    Button("Merge\(chosen.isEmpty ? "" : " \(chosen.count)")") { Haptics.done(); library.mergePeople(Array(chosen), into: person.id); dismiss() }
                         .fontWeight(.semibold).disabled(chosen.isEmpty)
                 }
             }
