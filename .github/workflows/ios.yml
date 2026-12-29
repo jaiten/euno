@@ -1,7 +1,7 @@
 name: iOS build and tests
+# Only when started by hand (Actions > Run workflow): GitHub often has no Mac free, and each miss sent a failure email.
+# The same tests are run locally before every push.
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
