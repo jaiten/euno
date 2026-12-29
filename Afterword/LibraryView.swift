@@ -40,95 +40,118 @@ struct LibraryView: View {
     @State private var onScreen = OnScreen()
     private var scrubbable: Bool { query.isEmpty && filtered.count >= 12 }
 
+    // In pieces, each quick to compile: as one expression it took seconds, and older versions of Xcode give up.
     var body: some View {
+        NavigationStack(path: $path) { upkeep(sheets(searching(list))) }
+    }
+
+    private var list: some View {
         // Sorted and grouped once per redraw; with hundreds of notes this used to happen several times over.
         let filtered = self.filtered
         let scrubbable = query.isEmpty && filtered.count >= 12
-        NavigationStack(path: $path) {
-            CardList(top: 0) {
-                statusSection
-                if query.isEmpty && filtering {
-                    Section {
-                        FeelingFilter(selection: $moodFilter, count: filtered.count)
-                            .onAppear { onScreen.header = true }
-                            .onDisappear { onScreen.header = false }
-                    }
-                } else if query.isEmpty {
-                    Section { GreetingHeader(subtitle: headerLine) }
-                    if !library.notes.isEmpty || !library.checkIns.isEmpty {
-                        WeekCarousel { openWeek = $0 }
-                            // The last of Home's top cards: while it's on screen, the date scrubber stays out of the way.
-                            .onAppear { onScreen.header = true }
-                            .onDisappear { onScreen.header = false }
-                    }
-                }
-                if !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    searchResults
-                } else if filtered.isEmpty {
-                    // A blank moment while the library loads, not a flash of "nothing here yet".
-                    if library.loaded { emptyState.listRowBackground(Color.clear) }
-                    else { HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 40).listRowBackground(Color.clear) }
-                } else {
-                    ForEach(LibraryGroup.make(filtered)) { group in
-                        Section {
-                            ForEach(group.notes) { note in
-                                NavigationLink(value: note.id) { NoteRow(note: note) }
-                                    .background(ScrollViewFinder(onScreen: onScreen))
-                                    .onAppear { onScreen.ids.insert(note.id) }
-                                    .onDisappear { onScreen.ids.remove(note.id) }
-                                    .swipeActions(edge: .trailing) {
-                                        Button(role: .destructive) { pendingDelete = note } label: { Label("Delete", systemImage: "trash").foregroundStyle(.white) }
-                                    }
-                            }
-                        } header: { SectionLabel(group.title) }
-                    }
-                }
+        return CardList(top: 0) {
+            statusSection
+            homeTop(filtered.count)
+            if !query.trimmingCharacters(in: .whitespaces).isEmpty {
+                searchResults
+            } else if filtered.isEmpty {
+                // A blank moment while the library loads, not a flash of "nothing here yet".
+                if library.loaded { emptyState.listRowBackground(Color.clear) }
+                else { HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 40).listRowBackground(Color.clear) }
+            } else {
+                noteRows(filtered)
             }
-            .listStyle(.insetGrouped)
-            .listSectionSpacing(Theme.Space.section - 14)
-            .edgeFades(bottom: false)
-            .overlay(alignment: .trailing) {
-                if scrubbable {
-                    DateScrubber(notes: filtered, onScreen: onScreen)
-                    .padding(.top, 8).padding(.bottom, 16).padding(.trailing, 10)
-                }
+        }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(Theme.Space.section - 14)
+        .edgeFades(bottom: false)
+        .overlay(alignment: .trailing) {
+            if scrubbable {
+                DateScrubber(notes: filtered, onScreen: onScreen)
+                .padding(.top, 8).padding(.bottom, 16).padding(.trailing, 10)
             }
-            .scrollIndicators(scrubbable ? .hidden : .automatic)
-            .animation(.default, value: library.notes.map(\.id))
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
+        }
+        .scrollIndicators(scrubbable ? .hidden : .automatic)
+        .animation(.default, value: library.notes.map(\.id))
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// Above the notes: the greeting and the weeks, or the feelings to filter by.
+    @ViewBuilder private func homeTop(_ count: Int) -> some View {
+        if query.isEmpty && filtering {
+            Section {
+                FeelingFilter(selection: $moodFilter, count: count)
+                    .onAppear { onScreen.header = true }
+                    .onDisappear { onScreen.header = false }
+            }
+        } else if query.isEmpty {
+            Section { GreetingHeader(subtitle: headerLine) }
+            if !library.notes.isEmpty || !library.checkIns.isEmpty {
+                WeekCarousel { openWeek = $0 }
+                    // The last of Home's top cards: while it's on screen, the date scrubber stays out of the way.
+                    .onAppear { onScreen.header = true }
+                    .onDisappear { onScreen.header = false }
+            }
+        }
+    }
+
+    private func noteRows(_ filtered: [VoiceNote]) -> some View {
+        ForEach(LibraryGroup.make(filtered)) { group in
+            Section {
+                ForEach(group.notes) { note in
+                    NavigationLink(value: note.id) { NoteRow(note: note) }
+                        .background(ScrollViewFinder(onScreen: onScreen))
+                        .onAppear { onScreen.ids.insert(note.id) }
+                        .onDisappear { onScreen.ids.remove(note.id) }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) { pendingDelete = note } label: { Label("Delete", systemImage: "trash").foregroundStyle(.white) }
+                        }
+                }
+            } header: { SectionLabel(group.title) }
+        }
+    }
+
+    private func searching(_ content: some View) -> some View {
+        content
             .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: typeSize > .large ? .always : .automatic),
                         // With larger text iOS takes the taller bar for one that's half scrolled away, and leaves it blank.
                         prompt: "Search or ask")
             .tabBar()
-            .task(id: "\(query)|\(moodFilter?.rawValue ?? "")|\(library.notes.count)") {
-                recapping = false
-                guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { hits = []; searchedFor = ""; return }
-                // Always waits at least a moment, then reads the field afresh: when two letters land in one frame,
-                // SwiftUI starts this for the first and never says there was a second.
-                try? await Task.sleep(for: .milliseconds(searchedFor.isEmpty ? 50 : 180))
-                guard !Task.isCancelled else { return }
-                let text = query.trimmingCharacters(in: .whitespaces)
-                guard !text.isEmpty else { hits = []; searchedFor = ""; return }
-                let pool = library.notes.filter { moodFilter == nil || FeelingArea.of($0) == moodFilter }
-                if SmartSearch.isQuestion(text) {
-                    let result = await Task.detached(priority: .userInitiated) { SmartSearch.find(text, in: pool) }.value
-                    guard !Task.isCancelled else { return }
-                    if smart?.notes.map(\.id) != result.notes.map(\.id) { recap = nil; recapOpen = false }
-                    smart = result; hits = []; searchedFor = text
-                    // The recap waits until you've stopped typing for a moment.
-                    try? await Task.sleep(for: .milliseconds(900))
-                    guard !Task.isCancelled, !result.notes.isEmpty, recap == nil else { return }
-                    recapping = true
-                    let answer = await Pacer.$urgent.withValue(true) { await SmartSearch.recap(text, result: result) }
-                    guard !Task.isCancelled else { return }
-                    recap = answer; recapping = false
-                } else {
-                    let found = await Task.detached(priority: .userInitiated) { NoteSearch.search(text, in: pool) }.value
-                    guard !Task.isCancelled else { return }
-                    smart = nil; recap = nil; hits = found; searchedFor = text
-                }
-            }
+            .task(id: "\(query)|\(moodFilter?.rawValue ?? "")|\(library.notes.count)") { await find() }
+    }
+
+    private func find() async {
+        recapping = false
+        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { hits = []; searchedFor = ""; return }
+        // Always waits at least a moment, then reads the field afresh: when two letters land in one frame,
+        // SwiftUI starts this for the first and never says there was a second.
+        try? await Task.sleep(for: .milliseconds(searchedFor.isEmpty ? 50 : 180))
+        guard !Task.isCancelled else { return }
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { hits = []; searchedFor = ""; return }
+        let pool = library.notes.filter { moodFilter == nil || FeelingArea.of($0) == moodFilter }
+        if SmartSearch.isQuestion(text) {
+            let result = await Task.detached(priority: .userInitiated) { SmartSearch.find(text, in: pool) }.value
+            guard !Task.isCancelled else { return }
+            if smart?.notes.map(\.id) != result.notes.map(\.id) { recap = nil; recapOpen = false }
+            smart = result; hits = []; searchedFor = text
+            // The recap waits until you've stopped typing for a moment.
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled, !result.notes.isEmpty, recap == nil else { return }
+            recapping = true
+            let answer = await Pacer.$urgent.withValue(true) { await SmartSearch.recap(text, result: result) }
+            guard !Task.isCancelled else { return }
+            recap = answer; recapping = false
+        } else {
+            let found = await Task.detached(priority: .userInitiated) { NoteSearch.search(text, in: pool) }.value
+            guard !Task.isCancelled else { return }
+            smart = nil; recap = nil; hits = found; searchedFor = text
+        }
+    }
+
+    private func sheets(_ content: some View) -> some View {
+        content
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
             .navigationDestination(for: NoteRoute.self) { NoteDetailView(id: $0.id, match: $0.match) }
             .toolbar { toolbar }
@@ -150,6 +173,11 @@ struct LibraryView: View {
             .sheet(item: $openWeek) { week in
                 PeriodDetailView(period: week) { question in nav.recordAfterClosing(question) }
             }
+    }
+
+    /// What Home keeps going while it's open, and what the tab bar asks of it.
+    private func upkeep(_ content: some View) -> some View {
+        content
             .task(id: library.message) {
                 // Notices clear themselves; nothing at the top of the list waits to be dismissed.
                 guard library.message != nil else { return }
@@ -176,7 +204,6 @@ struct LibraryView: View {
                 else if onScreen.metrics.offset > onScreen.metrics.minOffset + 80 { onScreen.scrollToTop() }
                 else { searching = true }
             }
-        }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {

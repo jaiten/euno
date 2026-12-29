@@ -154,90 +154,114 @@ struct RecorderView: View {
     @State private var countdown: Int?
     private var active: Bool { recorder.state == .recording || recorder.state == .paused }
 
+    // In pieces, each quick to compile: as one expression, older versions of Xcode gave up on it.
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if let prompt {
-                    VStack(spacing: 14) {
-                        if let lead, countdown != nil {
-                            Text(lead).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
-                        }
-                        Text(prompt).font(countdown == nil ? Theme.Fonts.question : Font.system(.title, design: .serif).italic()).uncutItalics()
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 28).padding(.top, countdown == nil ? 24 : 48)
+            page
+                .navigationTitle(active || prompt != nil ? "" : "New recording").navigationBarTitleDisplayMode(.inline)
+                .toolbar { toolbar }
+                .interactiveDismissDisabled(recorder.state != .idle)
+                .task { await begin() }
+                // The Stop button on the lock screen and in the Dynamic Island.
+                .onAppear {
+                    StopRecordingIntent.stop = { await stopFromOutside() }
+                    PauseRecordingIntent.toggle = { if active { recorder.togglePause() } }
                 }
+                .onDisappear { StopRecordingIntent.stop = nil; PauseRecordingIntent.toggle = nil }
+                .sensoryFeedback(trigger: recorder.state) { _, now in Self.feedback(for: now) }
+        }
+    }
+
+    private var page: some View {
+        VStack(spacing: 0) {
+            question
+            Spacer()
+            if let countdown {
+                CountdownRing(count: countdown, start: startNow)
                 Spacer()
-                if let countdown {
-                    CountdownRing(count: countdown, start: startNow)
-                    Spacer()
-                } else {
-                Waveform(levels: recorder.levels, live: recorder.state == .recording)
-                    .frame(height: 140)
-                    .padding(.horizontal, 24)
-                    .accessibilityHidden(true)
-                Text(recorder.elapsed.clock)
-                    .font(.system(size: 64, weight: .light).monospacedDigit())
-                    .contentTransition(.numericText())
-                    .padding(.top, 36)
-                    .accessibilityLabel("Recorded \(Int(recorder.elapsed)) seconds")
-                Text(statusText).font(.subheadline).foregroundStyle(.secondary).padding(.top, 4)
-                if let error = recorder.error {
-                    Text(error).font(.footnote).foregroundStyle(Theme.warning).multilineTextAlignment(.center).padding(.horizontal).padding(.top, 12)
-                }
+            } else {
+                meter
                 Spacer()
                 controls
+            }
+            Text("Recordings are transcribed on this iPhone after you save.")
+                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                .padding(.horizontal, 32).padding(.top, 28).padding(.bottom, 8)
+        }
+        .frame(maxWidth: .infinity)
+        .afterwordStyle()
+        .background { Backdrop(tint: Theme.accent) }
+        .animation(.snappy, value: countdown == nil)
+    }
+
+    @ViewBuilder private var question: some View {
+        if let prompt {
+            VStack(spacing: 14) {
+                if let lead, countdown != nil {
+                    Text(lead).font(.subheadline).foregroundStyle(.secondary).lineLimit(4)
                 }
-                Text("Recordings are transcribed on this iPhone after you save.")
-                    .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    .padding(.horizontal, 32).padding(.top, 28).padding(.bottom, 8)
+                Text(prompt).font(countdown == nil ? Theme.Fonts.question : Font.system(.title, design: .serif).italic()).uncutItalics()
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity)
-            .afterwordStyle()
-            .background { Backdrop(tint: Theme.accent) }
-            .animation(.snappy, value: countdown == nil)
-            .navigationTitle(active || prompt != nil ? "" : "New recording").navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { recorder.state == .idle ? dismiss() : (confirmCancel = true) }
-                        .confirmationDialog("Discard this recording?", isPresented: $confirmCancel, titleVisibility: .visible) {
-                            Button("Discard", role: .destructive) { recorder.discard(); dismiss() }
-                        }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 28).padding(.top, countdown == nil ? 24 : 48)
+        }
+    }
+
+    /// The live waveform, the time so far, and anything that went wrong.
+    @ViewBuilder private var meter: some View {
+        Waveform(levels: recorder.levels, live: recorder.state == .recording)
+            .frame(height: 140)
+            .padding(.horizontal, 24)
+            .accessibilityHidden(true)
+        Text(recorder.elapsed.clock)
+            .font(.system(size: 64, weight: .light).monospacedDigit())
+            .contentTransition(.numericText())
+            .padding(.top, 36)
+            .accessibilityLabel("Recorded \(Int(recorder.elapsed)) seconds")
+        Text(statusText).font(.subheadline).foregroundStyle(.secondary).padding(.top, 4)
+        if let error = recorder.error {
+            Text(error).font(.footnote).foregroundStyle(Theme.warning).multilineTextAlignment(.center).padding(.horizontal).padding(.top, 12)
+        }
+    }
+
+    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel") { recorder.state == .idle ? dismiss() : (confirmCancel = true) }
+                .confirmationDialog("Discard this recording?", isPresented: $confirmCancel, titleVisibility: .visible) {
+                    Button("Discard", role: .destructive) { recorder.discard(); dismiss() }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    if active {
-                        Button("Save") { save() }.fontWeight(.semibold)
-                            .foregroundStyle(Theme.onFill).tint(Theme.accentFill).buttonStyle(.borderedProminent)
-                    }
-                }
+        }
+        ToolbarItem(placement: .confirmationAction) {
+            if active {
+                Button("Save") { save() }.fontWeight(.semibold)
+                    .foregroundStyle(Theme.onFill).tint(Theme.accentFill).buttonStyle(.borderedProminent)
             }
-            .interactiveDismissDisabled(recorder.state != .idle)
-            // Opening the recorder (the Record button or the voice check-in reminder) starts recording
-            // straight away; the big button then stops and saves. If the microphone isn't allowed yet,
-            // iOS asks first, and a refusal leaves the "Tap to record" state with an explanation.
-            // A question gets three seconds to be read first.
-            .task {
-                guard recorder.state == .idle, recorder.fileURL == nil else { return }
-                if prompt != nil {
-                    for number in [3, 2, 1] {
-                        countdown = number
-                        guard (try? await Task.sleep(for: .seconds(1))) != nil, countdown != nil else { return }
-                    }
-                    countdown = nil
-                }
-                await recorder.start()
+        }
+    }
+
+    /// Opening the recorder (the Record button or the voice check-in reminder) starts recording
+    /// straight away; the big button then stops and saves. If the microphone isn't allowed yet,
+    /// iOS asks first, and a refusal leaves the "Tap to record" state with an explanation.
+    /// A question gets three seconds to be read first.
+    private func begin() async {
+        guard recorder.state == .idle, recorder.fileURL == nil else { return }
+        if prompt != nil {
+            for number in [3, 2, 1] {
+                countdown = number
+                guard (try? await Task.sleep(for: .seconds(1))) != nil, countdown != nil else { return }
             }
-            // The Stop button on the lock screen and in the Dynamic Island.
-            .onAppear {
-                StopRecordingIntent.stop = { await stopFromOutside() }
-                PauseRecordingIntent.toggle = { if active { recorder.togglePause() } }
-            }
-            .onDisappear { StopRecordingIntent.stop = nil; PauseRecordingIntent.toggle = nil }
-            // Firm when it's listening, light when it pauses. Saving has its own.
-            .sensoryFeedback(trigger: recorder.state) { _, now in
-                now == .recording ? .impact(weight: .medium) : now == .paused ? .impact(weight: .light) : nil
-            }
+            countdown = nil
+        }
+        await recorder.start()
+    }
+
+    /// Firm when it's listening, light when it pauses. Saving has its own.
+    private static func feedback(for state: VoiceRecorder.State) -> SensoryFeedback? {
+        switch state {
+        case .recording: .impact(weight: .medium)
+        case .paused: .impact(weight: .light)
+        case .idle, .starting: nil
         }
     }
 
