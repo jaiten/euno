@@ -72,11 +72,11 @@ test("sanitize drops unknown fields and clamps limits", () => {
     messages: [{ role: "user", content: "hi", name: "x" }], max_completion_tokens: 99_999, temperature: 9,
     tools: [{}], stream: true, reasoning_effort: "extreme", response_format: { type: "json_schema" },
   }, "m");
-  assert.deepEqual(clean, { model: "m", messages: [{ role: "user", content: "hi" }], max_completion_tokens: 4000, temperature: 1.2 });
+  assert.deepEqual(clean, { model: "m", messages: [{ role: "user", content: "hi" }], max_completion_tokens: 4000, temperature: 1.2, stream: true });
   assert.ok(sanitize({ messages: [] }, "m").error);
   assert.ok(sanitize({ messages: [{ role: "tool", content: "x" }] }, "m").error);
   assert.ok(sanitize({ messages: [{ role: "user", content: "x".repeat(80_001) }] }, "m").error);
-  assert.ok(sanitize({ messages: Array(5).fill({ role: "user", content: "x" }) }, "m").error);
+  assert.ok(sanitize({ messages: Array(41).fill({ role: "user", content: "x" }) }, "m").error);
 });
 
 test("per-install hourly limit returns 429 with a long Retry-After and a readable message", async () => {
@@ -258,4 +258,30 @@ test("a retired backup doesn't hide that everything else is used up for the day"
   assert.equal(r.status, 429);
   assert.ok(Number(r.headers.get("retry-after")) > 60);
   assert.match((await r.json()).error.message, /today's free allowance/);
+});
+
+test("a chat keeps its earlier turns and streams the answer through untouched", async () => {
+  const events = 'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\ndata: {"choices":[{"delta":{"content":"lo"}}]}\n\ndata: [DONE]\n\n';
+  const calls = [];
+  const fetch = async (url, init) => { calls.push(JSON.parse(init.body)); return new Response(events, { status: 200 }); };
+  const messages = [{ role: "system", content: "s" }, ...Array.from({ length: 21 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: `turn ${i}` }))];
+  const r = await handle(request({ body: { messages, stream: true } }), env, { fetch, limiter: memory() });
+  assert.equal(r.headers.get("content-type"), "text/event-stream");
+  assert.equal(r.headers.get("x-afterword-requests"), "1");
+  assert.equal(await r.text(), events);
+  assert.equal(calls[0].stream, true);
+  assert.equal(calls[0].messages.length, 22);
+});
+
+test("a chat that fails still tries the other model, and errors aren't streamed", async () => {
+  const g = gemini(() => [503, {}]);
+  const r = await handle(request({ body: { ...body, stream: true } }), env, { fetch: g.fetch, limiter: memory(), pause: async () => {} });
+  assert.equal(r.status, 503);
+  assert.ok(g.models.length > 1);
+  assert.match((await r.json()).error.message, /trouble/);
+});
+
+test("requests that aren't chats don't stream", () => {
+  assert.equal("stream" in sanitize(body, "m").body, false);
+  assert.equal("stream" in sanitize({ ...body, stream: "yes" }, "m").body, false);
 });

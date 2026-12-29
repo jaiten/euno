@@ -17,5 +17,6 @@ createServer(async (req, res) => {
     response = Response.json({ error: { message: "Not found." } }, { status: 404 });
   }
   res.writeHead(response.status, Object.fromEntries(response.headers));
-  res.end(Buffer.from(await response.arrayBuffer()));
+  if (response.body) for await (const chunk of response.body) res.write(chunk);
+  res.end();
 }).listen(port, "127.0.0.1", () => console.log(`Afterword AI dev server on http://127.0.0.1:${port}/api/v1`));

@@ -35,7 +35,8 @@ const FAILURES_BEFORE_REST = 2;
 const REST_MS = 30_000;
 const DEADLINE_MS = 55_000;
 const SECOND_ROUND_PAUSE_MS = 1_500;
-const MAX_MESSAGES = 4;
+// A chat sends its earlier turns along; everything else sends two messages.
+const MAX_MESSAGES = 40;
 const MAX_CHARS = 80_000;
 const MAX_TOKENS = 4_000;
 const EFFORTS = new Set(["minimal", "low", "medium", "high"]);
@@ -113,6 +114,8 @@ export function sanitize(input, model) {
     temperature: Math.min(Math.max(Number.isFinite(input.temperature) ? input.temperature : 0.6, 0), 1.2),
   };
   if (input.response_format?.type === "json_object") body.response_format = { type: "json_object" };
+  // A chat's answer is passed on as it's written.
+  if (input.stream === true) body.stream = true;
   if (EFFORTS.has(input.reasoning_effort)) body.reasoning_effort = input.reasoning_effort;
   return { body };
 }
@@ -252,13 +255,21 @@ export async function handle(request, rawEnv, deps = {}) {
     model = candidate;
     const patience = quick.includes(model) && text.length < LONG_CHARS ? QUICK_TIMEOUT_MS : ATTEMPT_TIMEOUT_MS;
     attempts += 1;
+    // Patience covers the wait for an answer to begin. One that's being written gets the rest of the deadline.
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), Math.max(1_000, Math.min(patience, left - 1_000)));
+    timer.unref?.();
     try {
       upstream = await fetchImpl(url, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
         body: JSON.stringify({ ...body, model }),
-        signal: AbortSignal.timeout(Math.max(1_000, Math.min(patience, left - 1_000))),
+        signal: stop.signal,
       });
+      if (body.stream && upstream.ok) {
+        clearTimeout(timer);
+        setTimeout(() => stop.abort(), Math.max(1_000, left - 1_000)).unref?.();
+      }
     } catch {
       upstream = undefined;
       failed(model);
@@ -305,6 +316,10 @@ export async function handle(request, rawEnv, deps = {}) {
   }
   if (!upstream) return error(504, "Afterword AI took too long to answer. Try again.", used);
 
+  if (body.stream && upstream.ok) {
+    log(200, started, `${model} stream`);
+    return new Response(upstream.body, { status: 200, headers: { ...used, "Content-Type": "text/event-stream", "Cache-Control": "no-cache" } });
+  }
   const reply = await upstream.text();
   log(upstream.status, started, model);
   if (upstream.ok) return new Response(reply, { status: 200, headers: { ...used, "Content-Type": "application/json" } });
