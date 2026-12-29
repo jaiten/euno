@@ -184,10 +184,8 @@ struct RecorderView: View {
                 Spacer()
                 controls
             }
-            Text("Recordings are transcribed on this iPhone after you save.")
-                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                .padding(.horizontal, 32).padding(.top, 28).padding(.bottom, 8)
         }
+        .padding(.bottom, 40)
         .frame(maxWidth: .infinity)
         .afterwordStyle()
         .background { Backdrop(tint: Theme.accent) }

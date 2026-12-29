@@ -8,7 +8,6 @@ struct LibraryView: View {
     /// Search results, worked out once you pause typing rather than on every key and every redraw.
     @State private var hits: [NoteSearch.Hit] = []
     /// A question in the search field: the notes that answer it and Afterword AI's short recap.
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var smart: SmartSearch.Result?
     @State private var recap: String?
     @State private var recapping = false
@@ -19,7 +18,7 @@ struct LibraryView: View {
     @State private var filtering = false
     @State private var bringingIn = false
     @State private var recapOpen = false
-    @State private var searching = false
+    @FocusState private var searching: Bool
     @State private var path = NavigationPath()
     @State private var pendingDelete: VoiceNote?
     @State private var showAIProblem = false
@@ -114,10 +113,11 @@ struct LibraryView: View {
 
     private func searching(_ content: some View) -> some View {
         content
-            .searchable(text: $query, isPresented: $searching, placement: .navigationBarDrawer(displayMode: typeSize > .large ? .always : .automatic),
-                        // With larger text iOS takes the taller bar for one that's half scrolled away, and leaves it blank.
-                        prompt: "Search or ask")
-            .tabBar()
+            .scrollDismissesKeyboard(.immediately)
+            .safeAreaInset(edge: .top, spacing: 0) { searchBar }
+            // The search bar is the top of this page. Pages opened from it have their own bar.
+            .toolbar(.hidden, for: .navigationBar)
+            .tabBar(.notes)
             .task(id: "\(query)|\(moodFilter?.rawValue ?? "")|\(library.notes.count)") { await find() }
     }
 
@@ -154,7 +154,6 @@ struct LibraryView: View {
         content
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
             .navigationDestination(for: NoteRoute.self) { NoteDetailView(id: $0.id, match: $0.match) }
-            .toolbar { toolbar }
             .fileImporter(isPresented: $importer, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
                 switch result {
                 case .success(let urls): Task { await library.importFiles(urls) }
@@ -206,34 +205,66 @@ struct LibraryView: View {
             }
     }
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .topBarTrailing) {
-            if busy || queued > 0 {
-                Button { showActivity = true } label: {
+    /// Search, with what you can do to the list at its right end. While you search, those make way for a clear button.
+    private var searchBar: some View {
+        HStack(spacing: 0) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).padding(.trailing, 8).accessibilityHidden(true)
+            TextField("Search or ask", text: $query)
+                .focused($searching).submitLabel(.search).autocorrectionDisabled()
+                .frame(maxWidth: .infinity, minHeight: 44).accessibilityAddTraits(.isSearchField)
+            if searching || !query.isEmpty {
+                barButton("xmark.circle.fill", "Close search") { query = ""; searching = false }.foregroundStyle(.secondary)
+            } else {
+                barButtons
+            }
+        }
+        .padding(.leading, 14).padding(.trailing, 4)
+        .background(Theme.card, in: Capsule())
+        .contentShape(Capsule())
+        .onTapGesture { searching = true }
+        .animation(.snappy(duration: 0.2), value: searching || !query.isEmpty)
+        .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8) // In line with the cards
+        .background {
+            // Notes fade out just under the bar instead of being cut off.
+            VStack(spacing: 0) {
+                Theme.canvas
+                LinearGradient(colors: [Theme.canvas, Theme.canvas.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 14)
+            }
+            .padding(.bottom, -14).ignoresSafeArea(edges: .top).allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private var barButtons: some View {
+        if busy || queued > 0 {
+            Button { showActivity = true } label: {
+                Group {
                     if busy { ProgressView().controlSize(.small) }
                     else { Image(systemName: "waveform.badge.magnifyingglass") }
                 }
-                .accessibilityLabel(busy ? "Working: show what's in progress" : "\(queued) waiting to be analyzed")
-                .popover(isPresented: $showActivity) {
-                    ActivityView { showActivity = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showProgress = true } }
-                        .presentationCompactAdaptation(.popover)
-                }
+                .frame(width: 40, height: 44).contentShape(Rectangle())
             }
-            if library.aiProblem != nil {
-                Button { showAIProblem = true } label: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
-                }
-                .accessibilityLabel("AI reflection didn't work")
+            .buttonStyle(.plain)
+            .accessibilityLabel(busy ? "Working: show what's in progress" : "\(queued) waiting to be analyzed")
+            .popover(isPresented: $showActivity) {
+                ActivityView { showActivity = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showProgress = true } }
+                    .presentationCompactAdaptation(.popover)
             }
-            Button {
-                withAnimation(.snappy) { filtering.toggle(); if !filtering { moodFilter = nil } }
-            } label: {
-                Image(systemName: filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
-            }
-            .accessibilityLabel(filtering ? "Close the feeling filter" : "Filter by feeling")
-            Button { bringingIn = true } label: { Image(systemName: "plus") }
-                .disabled(library.importing).accessibilityLabel("Bring in recordings")
         }
+        if library.aiProblem != nil {
+            barButton("exclamationmark.triangle.fill", "AI reflection didn't work") { showAIProblem = true }.foregroundStyle(Theme.warning)
+        }
+        barButton(filtering ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease",
+                  filtering ? "Close the feeling filter" : "Filter by feeling") {
+            withAnimation(.snappy) { filtering.toggle(); if !filtering { moodFilter = nil } }
+        }
+        barButton("plus", "Bring in recordings") { bringingIn = true }.disabled(library.importing)
+    }
+
+    private func barButton(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 18, weight: .medium)).frame(width: 40, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityLabel(label)
     }
 
     /// Search results with the matching words in context, best first.

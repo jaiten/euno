@@ -217,7 +217,7 @@ struct HistoryView: View {
             .listStyle(.insetGrouped)
             .listSectionSpacing(14)
             .edgeFades(bottom: false)
-            .tabBar()
+            .tabBar(.history)
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: Period.self) { period in

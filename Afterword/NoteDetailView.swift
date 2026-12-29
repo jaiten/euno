@@ -11,12 +11,20 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var rate = Playback.rate
     private var quietTicks = 0
+    /// Recordings play without sound while the app is being tested in the simulator.
+    private func hushIfTesting() {
+        #if targetEnvironment(simulator)
+        let run = ProcessInfo.processInfo.environment
+        if run["AFTERWORD_SILENT"] != nil || run["XCTestConfigurationFilePath"] != nil { player?.volume = 0 }
+        #endif
+    }
+
     func play(_ url: URL, at time: Double = 0) {
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
             if player?.url != url {
-                player = try AVAudioPlayer(contentsOf: url); player?.delegate = self
+                player = try AVAudioPlayer(contentsOf: url); player?.delegate = self; hushIfTesting()
                 player?.enableRate = true
                 player?.prepareToPlay()
             }
@@ -57,7 +65,7 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func seek(_ url: URL, to time: Double) {
         do {
             if player?.url != url {
-                player = try AVAudioPlayer(contentsOf: url); player?.delegate = self
+                player = try AVAudioPlayer(contentsOf: url); player?.delegate = self; hushIfTesting()
                 player?.enableRate = true
                 player?.prepareToPlay()
             }

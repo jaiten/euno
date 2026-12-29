@@ -208,7 +208,7 @@ struct YouView: View {
             .listStyle(.insetGrouped)
             .listSectionSpacing(18)
             .edgeFades(bottom: false)
-            .tabBar()
+            .tabBar(.you)
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: Page.self) { page in
