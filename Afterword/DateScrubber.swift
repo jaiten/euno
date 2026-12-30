@@ -17,6 +17,31 @@ struct ScrollMetrics: Equatable {
     }
 }
 
+/// Whether the search bar is out. It's put away until you scroll up, or pull down at the top, and goes again as you scroll on.
+struct SearchReveal: Equatable {
+    private(set) var shown = false
+    /// How far you've gone one way without turning round.
+    private var travel: CGFloat = 0
+    private var last: ScrollMetrics?
+    /// Near the top it stays until it can go without pulling the page along.
+    static let height: CGFloat = 60
+
+    mutating func moved(to now: ScrollMetrics, holding: Bool) {
+        defer { last = now }
+        // Pulled down past the top.
+        if holding, now.offset < now.minOffset - 24 { set(true); return }
+        // The bar coming or going changes where the top is; that isn't you scrolling.
+        guard let last, last.minOffset == now.minOffset else { travel = 0; return }
+        // Bouncing at either end doesn't count.
+        func inside(_ offset: CGFloat) -> CGFloat { min(max(offset, now.minOffset), max(now.minOffset, now.maxOffset)) }
+        let step = inside(now.offset) - inside(last.offset)
+        if step * travel < 0 { travel = 0 }
+        travel += step
+        if travel < -24 { set(true) } else if travel > 24, now.offset > now.minOffset + Self.height { set(false) }
+    }
+    mutating func set(_ on: Bool) { travel = 0; if shown != on { shown = on } }
+}
+
 /// Which notes are on screen, and the list's own scroll view. Observed only by the scrubber, so
 /// scrolling never redraws Home.
 @Observable final class OnScreen {
@@ -27,6 +52,10 @@ struct ScrollMetrics: Equatable {
     var metrics = ScrollMetrics(offset: 0, minOffset: 0, maxOffset: 0)
     /// Bumped every time you move the list, so the scrubber knows to show itself.
     var moves = 0
+
+    private(set) var searchShown = false
+    @ObservationIgnored private var reveal = SearchReveal()
+    func showSearch(_ on: Bool) { reveal.set(on); if searchShown != on { searchShown = on } }
 
     @ObservationIgnored private weak var scrollView: UIScrollView?
     @ObservationIgnored private var observation: NSKeyValueObservation?
@@ -52,7 +81,11 @@ struct ScrollMetrics: Equatable {
         let next = ScrollMetrics(offset: view.contentOffset.y, minOffset: -inset.top,
                                  maxOffset: max(-inset.top, view.contentSize.height + inset.bottom - view.bounds.height))
         if next != metrics { metrics = next }
-        if moved, !settingOffset, view.isTracking || view.isDecelerating { moves &+= 1 }
+        if moved, !settingOffset, view.isTracking || view.isDecelerating {
+            moves &+= 1
+            reveal.moved(to: next, holding: view.isTracking)
+            if searchShown != reveal.shown { searchShown = reveal.shown }
+        }
     }
 
     /// Moves the list to a point along its whole length: 0 is the top, 1 the bottom. No animation, so it tracks the finger.

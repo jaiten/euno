@@ -114,7 +114,12 @@ struct LibraryView: View {
     private func searching(_ content: some View) -> some View {
         content
             .scrollDismissesKeyboard(.immediately)
-            .safeAreaInset(edge: .top, spacing: 0) { searchBar }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                // Out while you're using it, or when there's nothing to scroll.
+                PutAwayBar(onScreen: onScreen, stays: searching || !query.isEmpty || filtering || (library.loaded && library.notes.isEmpty)) { searchBar }
+            }
+            .onChange(of: searching) { _, now in if now { onScreen.showSearch(true) } }
+            .onChange(of: nav.tab) { _, tab in if tab != .notes { onScreen.showSearch(false) } }
             // The search bar is the top of this page. Pages opened from it have their own bar.
             .toolbar(.hidden, for: .navigationBar)
             .tabBar(.notes)
@@ -201,7 +206,10 @@ struct LibraryView: View {
                 guard nav.tab == .notes else { return }
                 if !path.isEmpty { path = NavigationPath() }
                 else if onScreen.metrics.offset > onScreen.metrics.minOffset + 80 { onScreen.scrollToTop() }
-                else { searching = true }
+                else {
+                    onScreen.showSearch(true)
+                    DispatchQueue.main.async { searching = true }
+                }
             }
     }
 
@@ -224,14 +232,6 @@ struct LibraryView: View {
         .onTapGesture { searching = true }
         .animation(.snappy(duration: 0.2), value: searching || !query.isEmpty)
         .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 8) // In line with the cards
-        .background {
-            // Notes fade out just under the bar instead of being cut off.
-            VStack(spacing: 0) {
-                Theme.canvas
-                LinearGradient(colors: [Theme.canvas, Theme.canvas.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 14)
-            }
-            .padding(.bottom, -14).ignoresSafeArea(edges: .top).allowsHitTesting(false).accessibilityHidden(true)
-        }
     }
 
     @ViewBuilder private var barButtons: some View {
@@ -387,6 +387,33 @@ struct LibraryView: View {
             }
         }
         .padding(.top, 40)
+    }
+}
+
+/// The search bar's place at the top, closed up until you scroll up. On its own, so opening it doesn't redraw Home.
+private struct PutAwayBar<Bar: View>: View {
+    let onScreen: OnScreen
+    let stays: Bool
+    @ViewBuilder let bar: Bar
+    /// Nothing to discover by scrolling when you can't see it: with VoiceOver it's always there.
+    @Environment(\.accessibilityVoiceOverEnabled) private var spoken
+
+    var body: some View {
+        let out = stays || spoken || onScreen.searchShown
+        bar
+            .frame(height: out ? nil : 0, alignment: .bottom)
+            .opacity(out ? 1 : 0)
+            .allowsHitTesting(out).accessibilityHidden(!out)
+            .frame(maxWidth: .infinity)
+            .background {
+                // Notes fade out just under the top instead of being cut off.
+                VStack(spacing: 0) {
+                    Theme.canvas
+                    LinearGradient(colors: [Theme.canvas, Theme.canvas.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                }
+                .padding(.bottom, -14).ignoresSafeArea(edges: .top).allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .animation(.snappy(duration: 0.28), value: out)
     }
 }
 

@@ -183,6 +183,25 @@ final class PeopleSortingTests: XCTestCase {
         XCTAssertNil(PeopleEdits.open(["sara", "sarah lee"], edits: edits, known: ["sarah", "sarah lee"]), "sarah took over what you said about sara")
     }
 
+    func testSearchComesOutWhenYouScrollUp() {
+        var bar = SearchReveal()
+        func at(_ offset: CGFloat, top: CGFloat = -60, holding: Bool = true) { bar.moved(to: .init(offset: offset, minOffset: top, maxOffset: 2_000), holding: holding) }
+        at(-60); at(300); at(600)
+        XCTAssertFalse(bar.shown)
+        at(590); XCTAssertFalse(bar.shown)          // a small wobble isn't scrolling up
+        at(560); XCTAssertTrue(bar.shown)
+        at(560, top: -120); at(590, top: -120)      // the bar itself moved the top; then on down the page
+        XCTAssertFalse(bar.shown)
+        // Pulling down at the top brings it out, and letting go doesn't put it away again.
+        at(-60); bar.set(false); at(-60); at(-90)
+        XCTAssertTrue(bar.shown)
+        at(-150, top: -120, holding: false); at(-120, top: -120, holding: false); at(-90, top: -120)
+        XCTAssertTrue(bar.shown)
+        // Bouncing at the bottom isn't scrolling up.
+        bar.set(false); at(2_000); at(2_080, holding: false); at(2_000, holding: false)
+        XCTAssertFalse(bar.shown)
+    }
+
     func testSlidingAlongTheBarStopsAtTheEnds() {
         XCTAssertEqual(BarSlide.place(from: 0, moved: -2), 0)
         XCTAssertEqual(BarSlide.place(from: 2, moved: 5), 3)
