@@ -325,13 +325,14 @@ private struct SpokenWave: View {
     }
 }
 
-/// Yours in a grey bubble on the right; Afterword's straight on the page, with the notes it used under it.
+/// Yours in a grey bubble on the right; Afterword's straight on the page, with one small line under it for the notes it used and what it remembered.
 private struct MessageView: View {
     let message: Chat.Message
     let chat: UUID
     /// Not observed: an answer being written must not redraw every message above it.
     let store: ChatStore
     @EnvironmentObject private var library: LibraryStore
+    @State private var open = false
 
     var body: some View {
         switch message.role {
@@ -346,30 +347,50 @@ private struct MessageView: View {
                 if Companion.mentionsCrisis(message.text) { support }
             }
         case .afterword:
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
                 AnswerText(text: message.text).textSelection(.enabled).contextMenu { copy }
                 let used = message.notes.compactMap { id in library.notes.first { $0.id == id } }
-                if !used.isEmpty {
-                    VStack(spacing: 0) {
-                        ForEach(used) { note in
-                            if note.id != used.first?.id { Divider().overlay(Theme.line).padding(.leading, 34) }
-                            NavigationLink(value: note.id) { source(note) }.buttonStyle(.plain)
+                if !used.isEmpty || !message.saved.isEmpty {
+                    extras(notes: used.count, memories: message.saved.count)
+                    if open {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(used) { note in NavigationLink(value: note.id) { source(note) }.buttonStyle(.plain) }
+                            ForEach(message.saved) { memory in remembered(memory) }
                         }
+                        .transition(.opacity)
                     }
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                }
-                ForEach(message.saved) { memory in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Image(systemName: "brain").foregroundStyle(Theme.ink3).accessibilityHidden(true)
-                        Text("Remembered: \(memory.text)").foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 4)
-                        Button("Undo") { withAnimation { store.unsave(memory.id, in: message.id, chat: chat) } }
-                            .fontWeight(.semibold).foregroundStyle(Theme.accent).buttonStyle(.plain)
-                    }
-                    .font(.footnote)
                 }
             }
         }
+    }
+
+    /// "3 notes · 1 memory", closed until you ask, so the answer has the page.
+    private func extras(notes: Int, memories: Int) -> some View {
+        let parts = [notes > 0 ? "\(notes) \(notes == 1 ? "note" : "notes")" : nil,
+                     memories > 0 ? "\(memories) \(memories == 1 ? "memory" : "memories") saved" : nil].compactMap { $0 }
+        return Button { Haptics.tap(); withAnimation(.snappy(duration: 0.25)) { open.toggle() } } label: {
+            HStack(spacing: 5) {
+                Text(parts.joined(separator: " \u{00B7} "))
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .font(.footnote).foregroundStyle(Theme.ink2)
+            .frame(minHeight: 32).padding(.trailing, 16)
+            .contentShape(Rectangle().inset(by: -6))
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(open ? "Open" : "Closed")
+    }
+
+    private func remembered(_ memory: Chat.Message.Saved) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "brain").font(.caption2).foregroundStyle(Theme.ink3).accessibilityHidden(true)
+            Text(memory.text).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button("Undo") { withAnimation { store.unsave(memory.id, in: message.id, chat: chat) } }
+                .fontWeight(.semibold).foregroundStyle(Theme.accent).buttonStyle(.plain)
+                .contentShape(Rectangle().inset(by: -8))
+        }
+        .font(.footnote).padding(.vertical, 7)
     }
 
     private var copy: some View {
@@ -378,13 +399,13 @@ private struct MessageView: View {
 
     private func source(_ note: VoiceNote) -> some View {
         HStack(spacing: 10) {
-            FeelingBar(mix: note.insight?.mix ?? [], fallback: Theme.line).frame(height: 18)
-            Text(note.title).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).oneLine()
+            FeelingBar(mix: note.insight?.mix ?? [], fallback: Theme.line).frame(height: 14)
+            Text(note.title).font(.footnote.weight(.medium)).foregroundStyle(Theme.ink).oneLine()
             Spacer(minLength: 8)
-            Text(note.recordedAt.formatted(.dateTime.month(.abbreviated).day())).font(.footnote).foregroundStyle(Theme.ink2)
-            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.ink3)
+            Text(note.recordedAt.formatted(.dateTime.month(.abbreviated).day())).font(.caption).foregroundStyle(Theme.ink2)
+            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink3)
         }
-        .padding(.horizontal, 14).padding(.vertical, 11)
+        .padding(.vertical, 9)
         .contentShape(Rectangle())
     }
 
