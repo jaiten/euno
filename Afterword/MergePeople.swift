@@ -1,119 +1,156 @@
 import SwiftUI
 
-/// Two or more people next to each other, with what you've said about each, so you can tell whether they're one person.
-/// Tap whose name to keep, then merge.
+/// Two or more people side by side: who they are, Afterword's short read on each, and what you've said about them.
+/// Each row lines up across the columns, so the same thing is always next to its counterpart.
 struct ComparePeople: View {
     let ids: [String]
-    /// Called with true once they're merged, false when you say they're different people.
-    let decided: (Bool) -> Void
+    /// Called once they're merged, or you say they're different people.
+    let decided: () -> Void
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dynamicTypeSize) private var size
-    @State private var keep: String?
-    @State private var open: Set<String> = []
+    @State private var overviewsOpen = false
+    @State private var mentionsOpen = false
+    @State private var naming = false
 
     var body: some View {
         let everyone = library.people
         let people = ids.compactMap { id in everyone.first { $0.id == id } }
-        let kept = people.first { $0.id == keep } ?? people.first
-        CardList {
-            Section {
-                cards(people, kept: kept)
-                    .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
-            } footer: {
+        let byID = Dictionary(library.notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let mentions = people.map { person in person.notes.compactMap { byID[$0] } }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
                 let together = shared(people)
                 if together > 0 {
                     Text("\(people.count == 2 ? "Both" : "Some of them") come up in \(together == 1 ? "one of the same notes" : "\(together) of the same notes"), so they may be different people.")
-                        .foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, Theme.Space.margin)
+                }
+                if size.isAccessibilitySize {
+                    ForEach(Array(people.enumerated()), id: \.element.id) { index, person in
+                        VStack(spacing: 10) { who(person); overview(person); said(person, mentions[index]) }
+                    }
+                    .padding(.horizontal, 16)
+                } else if people.count == 2 {
+                    rows(people, mentions, width: nil).padding(.horizontal, 16)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) { rows(people, mentions, width: 164).padding(.horizontal, 16) }
                 }
             }
-            ForEach(people) { person in
-                let notes = notes(of: person)
-                let all = open.contains(person.id)
-                Section {
-                    ForEach(all ? notes : Array(notes.prefix(2))) { note in
-                        NavigationLink(value: note.id) { PersonNoteRow(note: note, words: person.mentionWords) }
-                    }
-                    if notes.count > 2 {
-                        Button(all ? "Show less" : "Show all \(notes.count) notes") {
-                            withAnimation(.snappy) { if all { open.remove(person.id) } else { open.insert(person.id) } }
-                        }
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
-                    }
-                } header: { SectionLabel("What you've said about \(person.name)") }
-            }
+            .padding(.top, 8).padding(.bottom, 28)
         }
-        .listSectionSpacing(14)
-        .safeAreaInset(edge: .bottom, spacing: 0) { if people.count > 1, let kept { actions(people, kept: kept) } }
+        .background(Theme.canvas)
+        .foregroundStyle(Theme.ink)
+        .safeAreaInset(edge: .bottom, spacing: 0) { if people.count > 1 { actions(people) } }
     }
 
-    @ViewBuilder private func cards(_ people: [Person], kept: Person?) -> some View {
-        if size.isAccessibilitySize {
-            VStack(spacing: 10) { ForEach(people) { card($0, kept: $0.id == kept?.id) } }
-        } else if people.count <= 2 {
-            HStack(alignment: .top, spacing: 10) { ForEach(people) { card($0, kept: $0.id == kept?.id) } }.fixedSize(horizontal: false, vertical: true)
-        } else {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 10) { ForEach(people) { card($0, kept: $0.id == kept?.id).frame(width: 156) } }
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    private func rows(_ people: [Person], _ mentions: [[VoiceNote]], width: CGFloat?) -> some View {
+        VStack(spacing: 10) {
+            row { ForEach(people) { who($0).frame(width: width) } }
+            row { ForEach(people) { overview($0).frame(width: width) } }
+            row { ForEach(Array(people.enumerated()), id: \.element.id) { index, person in said(person, mentions[index]).frame(width: width) } }
         }
     }
 
-    private func card(_ person: Person, kept: Bool) -> some View {
-        Button { Haptics.select(); withAnimation(.snappy(duration: 0.2)) { keep = person.id } } label: {
-            VStack(spacing: 5) {
-                PersonAvatar(name: person.name, size: 54, shares: person.shares).padding(.bottom, 3)
-                Text(person.name).font(Theme.Fonts.rowTitle).multilineTextAlignment(.center).lineLimit(2)
-                Text(person.relation ?? "No relationship").font(.subheadline).foregroundStyle(person.relation == nil ? Theme.ink3 : Theme.ink2).lineLimit(1)
-                Text("\(person.notes.count) \(person.notes.count == 1 ? "note" : "notes")").font(.footnote).foregroundStyle(.secondary)
-                Text(ComparePeople.span(person)).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                if !person.feelings.isEmpty {
-                    FeelingWords.text(person.feelings.prefix(2).map { FeelingShare(feeling: $0, share: 0.5) })
-                        .font(.footnote.weight(.semibold)).multilineTextAlignment(.center).lineLimit(2)
-                }
-                Spacer(minLength: 6)
-                HStack(spacing: 6) { Image(systemName: kept ? "checkmark.circle.fill" : "circle"); Text("Keep name") }
-                    .font(.footnote.weight(.semibold)).foregroundStyle(kept ? Theme.accent : Theme.ink3)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 14)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 27, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 27, style: .continuous).strokeBorder(kept ? Theme.accent : .clear, lineWidth: 2) }
-            .contentShape(RoundedRectangle(cornerRadius: 27, style: .continuous))
+    private func row<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(alignment: .top, spacing: 10, content: content).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func who(_ person: Person) -> some View {
+        VStack(spacing: 4) {
+            PersonAvatar(name: person.name, size: 54, shares: person.shares).padding(.bottom, 4)
+            Text(person.name).font(Theme.Fonts.rowTitle).lineLimit(2)
+            if let relation = person.relation { Text(relation).font(.subheadline).foregroundStyle(.secondary).lineLimit(2) }
+            Text("\(person.notes.count) \(person.notes.count == 1 ? "note" : "notes")\n\(ComparePeople.span(person))").font(.footnote).foregroundStyle(.secondary)
         }
-        .buttonStyle(.plain)
+        .multilineTextAlignment(.center)
+        .modifier(CompareCard(alignment: .top))
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(kept ? .isSelected : [])
     }
 
-    private func actions(_ people: [Person], kept: Person) -> some View {
-        VStack(spacing: 8) {
-            Button {
-                Haptics.done()
-                library.mergePeople(people.map(\.id).filter { $0 != kept.id }, into: kept.id)
-                decided(true)
-            } label: { wide("Merge as \(kept.name)", filled: true) }
+    /// Written when you open this, if it hasn't been already or their notes have changed.
+    private func overview(_ person: Person) -> some View {
+        let summary = library.personSummaries[person.id]
+        let loading = library.summarizingPeople.contains(person.id)
+        return VStack(alignment: .leading, spacing: 8) {
+            SectionLabel("Overview", ai: true)
+            if let summary {
+                Text(summary.text).font(.footnote).lineSpacing(2).lineLimit(overviewsOpen ? nil : 9).opacity(loading ? 0.5 : 1)
+                if summary.text.count > 190 { more(overviewsOpen ? "Less" : "More") { overviewsOpen.toggle() } }
+            } else if loading {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 90)
+            } else {
+                Text("No overview yet").font(.footnote).foregroundStyle(.secondary)
+                if library.deepReflectionAvailable { more("Try again") { Task { await library.summarize(person) } } }
+            }
+        }
+        .modifier(CompareCard(alignment: .topLeading))
+        .task(id: PersonSummary.fingerprint(for: person)) { await library.summarize(person) }
+    }
+
+    /// The words where they come up, newest first. Each opens its note.
+    private func said(_ person: Person, _ notes: [VoiceNote]) -> some View {
+        let words = person.mentionWords
+        return VStack(alignment: .leading, spacing: 14) {
+            SectionLabel("Mentioned")
+            ForEach(mentionsOpen ? notes : Array(notes.prefix(3))) { note in
+                NavigationLink(value: note.id) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(note.recordedAt.formatted(.dateTime.month(.abbreviated).day().year())).font(.caption).foregroundStyle(.secondary)
+                        mention(note, words)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+            }
+            if notes.count > 3 { more(mentionsOpen ? "Less" : "All \(notes.count)") { mentionsOpen.toggle() } }
+        }
+        .modifier(CompareCard(alignment: .topLeading))
+    }
+
+    /// Your own words if they name them, otherwise what the note was about.
+    @ViewBuilder private func mention(_ note: VoiceNote, _ words: [String]) -> some View {
+        if let quote = PersonMentions.snippets(in: note.transcript, words: words, limit: 1).first {
+            Text(PersonNoteRow.highlighted(quote, words: words, style: .footnote))
+                .font(.system(.footnote, design: .serif).italic()).foregroundStyle(Theme.ink2).lineLimit(6)
+        } else {
+            Text(PersonMentions.whatWasSaid(in: note.insight, words: words).first ?? note.insight?.summary ?? note.title)
+                .font(.footnote).foregroundStyle(Theme.ink2).lineLimit(6)
+        }
+    }
+
+    private func more(_ title: String, _ action: @escaping () -> Void) -> some View {
+        Button(title) { withAnimation(.snappy) { action() } }
+            .font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent).buttonStyle(.plain)
+            .frame(minHeight: 28).contentShape(Rectangle())
+    }
+
+    private func actions(_ people: [Person]) -> some View {
+        HStack(spacing: 10) {
             Button {
                 for (i, a) in people.enumerated() { for b in people.dropFirst(i + 1) { library.keepApart(a.id, b.id) } }
-                decided(false)
-            } label: { wide("Different people", filled: false) }
+                decided()
+            } label: { wide("Keep both", filled: false) }
+            Button { naming = true } label: { wide("Merge", filled: true) }
+                .confirmationDialog("Which name should they have?", isPresented: $naming, titleVisibility: .visible) {
+                    ForEach(people) { person in
+                        Button(person.name) {
+                            Haptics.done()
+                            library.mergePeople(people.map(\.id).filter { $0 != person.id }, into: person.id)
+                            decided()
+                        }
+                    }
+                } message: { Text("You can separate them again on their page.") }
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
+        .buttonStyle(PressStyle())
+        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
         .background(BarBackdrop())
     }
 
     private func wide(_ title: String, filled: Bool) -> some View {
-        Text(title).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+        Text(title == "Keep both" && ids.count > 2 ? "Keep all" : title).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .foregroundStyle(filled ? Theme.onFill : Theme.ink)
-            .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 48)
+            .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 50)
             .background(filled ? Theme.accentFill : Theme.well, in: Capsule()).contentShape(Capsule())
-    }
-
-    private func notes(of person: Person) -> [VoiceNote] {
-        let wanted = Set(person.notes)
-        return library.notes.filter { wanted.contains($0.id) }.sorted { $0.recordedAt > $1.recordedAt }
     }
 
     /// How many notes name more than one of them.
@@ -131,6 +168,15 @@ struct ComparePeople: View {
     }
 }
 
+private struct CompareCard: ViewModifier {
+    let alignment: Alignment
+    func body(content: Content) -> some View {
+        content.padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+}
+
 /// Goes through every pair that might be one person, one after another.
 struct DoublesReview: View {
     let pairs: [[String]]
@@ -142,7 +188,7 @@ struct DoublesReview: View {
         NavigationStack {
             Group {
                 if let ids = current(from: index)?.ids {
-                    ComparePeople(ids: ids) { _ in next() }
+                    ComparePeople(ids: ids) { next() }
                         .id(ids).transition(.opacity)
                 } else { Color.clear }
             }
@@ -218,7 +264,7 @@ struct PersonMerge: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .navigationDestination(for: [String].self) { ids in
-                ComparePeople(ids: ids) { _ in dismiss() }
+                ComparePeople(ids: ids) { dismiss() }
                     .navigationTitle("Same person?").navigationBarTitleDisplayMode(.inline)
             }
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }

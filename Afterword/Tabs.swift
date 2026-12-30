@@ -21,8 +21,8 @@ final class Navigator: ObservableObject {
             let all = Tab.allCases
             fromRight = all.firstIndex(of: newValue)! > all.firstIndex(of: tab)!
             order.removeAll { $0 == newValue }; order.append(newValue)
-            // Between two pages with a bar, one bar stays put on top while the pages move beneath it.
-            if tab != .chat, newValue != .chat { holdBar() } else { turning = false }
+            // One bar stays put on top while the pages move beneath it.
+            holdBar()
         }
     }
     /// While one tab gives way to another, the pages leave drawing the bar to the one on top.
@@ -47,13 +47,9 @@ final class Navigator: ObservableObject {
     /// Goes up when anything open over a tab should close.
     @Published private(set) var closeAll = 0
 
-    /// Where Chat's way back leads.
-    @Published private(set) var beforeChat = Tab.notes
-
     func go(_ next: Tab) {
         if next == tab { again += 1; return }
         Haptics.select()
-        if next == .chat { beforeChat = tab }
         tab = next
     }
 
@@ -207,7 +203,7 @@ final class Keyboard: ObservableObject {
     }
 }
 
-/// The bar at the bottom of Notes, History and You: the tabs, and a round button to record. Chat keeps the bottom for your message.
+/// The bar at the bottom of every tab: the tabs, and a round button to record. In Chat it sits under your message.
 struct TabBar: View {
     /// The page this bar is on. Each has its own, all in the same place, so they look like one.
     /// Nil for the one that covers the change from one to another.

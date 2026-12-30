@@ -151,32 +151,16 @@ struct ChatView: View {
 
     // MARK: Writing
 
-    /// One row at the bottom: the way back to the other tabs, and the message. While you type or speak, just the message.
+    /// Your message above the tabs. While you type or speak, just the message.
     private var bottomRow: some View {
-        let alone = typing || voice.stage != .off
-        return HStack(alignment: .bottom, spacing: 8) {
-            if !alone { wayBack.transition(.scale(scale: 0.6).combined(with: .opacity)) }
-            composer
-        }
-        .padding(.horizontal, alone ? 12 : 16).padding(.top, 8).padding(.bottom, typing ? 8 : 0)
-        .animation(.snappy(duration: 0.25), value: alone)
-    }
-
-    /// Tap for the tab you came from; hold to pick another.
-    private var wayBack: some View {
-        Button { nav.go(nav.beforeChat) } label: {
-            // An arrow, not the tab's own symbol: a waveform beside a message field reads as "voice mode".
-            Image(systemName: "chevron.left").font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.ink)
-                .frame(width: 52, height: 52).contentShape(Circle())
-        }
-        .buttonStyle(PressStyle())
-        .floatingGlass()
-        .contextMenu {
-            ForEach(Navigator.Tab.allCases.filter { $0 != .chat }) { tab in
-                Button { nav.go(tab) } label: { Label(tab.title, systemImage: tab.symbol) }
+        VStack(spacing: 2) {
+            composer.padding(.horizontal, typing ? 12 : 20).padding(.top, 8).padding(.bottom, typing || voice.stage != .off ? 8 : 0)
+            if voice.stage == .off {
+                TabBar(home: .chat).opacity(nav.turning ? 0 : 1).transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .accessibilityLabel("Back to \(nav.beforeChat.title)")
+        .animation(.snappy(duration: 0.25), value: typing)
+        .animation(.snappy(duration: 0.25), value: voice.stage)
     }
 
     @ViewBuilder private var composer: some View {

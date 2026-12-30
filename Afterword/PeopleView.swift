@@ -557,7 +557,7 @@ struct PersonNoteRow: View {
                 Text(mark).font(.caption.weight(.semibold)).foregroundStyle(mark == "Best" ? Theme.Palette.sageText : Theme.Palette.brickText)
             }
             ForEach(snippets, id: \.self) { snippet in
-                Text(highlighted(snippet)).font(.system(.subheadline, design: .serif, weight: .regular).italic()).foregroundStyle(Theme.ink2).uncutItalics()
+                Text(PersonNoteRow.highlighted(snippet, words: words)).font(.system(.subheadline, design: .serif, weight: .regular).italic()).foregroundStyle(Theme.ink2).uncutItalics()
             }
             ForEach(said, id: \.self) { line in
                 Text(line).font(.subheadline)
@@ -571,7 +571,7 @@ struct PersonNoteRow: View {
         .padding(.vertical, 4)
     }
 
-    private func highlighted(_ text: String) -> AttributedString {
+    static func highlighted(_ text: String, words: [String], style: Font.TextStyle = .subheadline) -> AttributedString {
         var result = AttributedString("“" + text + "”")
         let plain = String(result.characters)
         guard let regex = try? NSRegularExpression(pattern: PersonMentions.pattern(words), options: .caseInsensitive) else { return result }
@@ -580,7 +580,7 @@ struct PersonNoteRow: View {
                   let lower = AttributedString.Index(range.lowerBound, within: result),
                   let upper = AttributedString.Index(range.upperBound, within: result) else { continue }
             result[lower..<upper].foregroundColor = Theme.ink
-            result[lower..<upper].font = .system(.subheadline, design: .serif, weight: .semibold).italic()
+            result[lower..<upper].font = .system(style, design: .serif, weight: .semibold).italic()
         }
         return result
     }
