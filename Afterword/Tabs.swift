@@ -13,13 +13,13 @@ final class Navigator: ObservableObject {
         var symbol: String {
             switch self { case .notes: "waveform"; case .history: "calendar"; case .chat: "bubble.left"; case .you: "person" }
         }
+        var place: Int { Self.allCases.firstIndex(of: self)! }
         var filled: String { self == .notes || self == .history ? symbol : symbol + ".fill" }
     }
     @Published private(set) var tab = Tab.notes {
         willSet {
             guard newValue != tab else { return }
-            let all = Tab.allCases
-            fromRight = all.firstIndex(of: newValue)! > all.firstIndex(of: tab)!
+            fromRight = newValue.place > tab.place
             order.removeAll { $0 == newValue }; order.append(newValue)
             // One bar stays put on top while the pages move beneath it.
             holdBar()
@@ -203,24 +203,64 @@ final class Keyboard: ObservableObject {
     }
 }
 
+/// A thumb sliding along the tab bar. Shared by the bars of all the pages, and apart from `Navigator`
+/// so that the pages themselves aren't redrawn as it moves.
+@MainActor
+final class BarSlide: ObservableObject {
+    static let shared = BarSlide()
+    typealias Tab = Navigator.Tab
+    /// Where the highlight is, in tabs from the left. Nil when nobody's sliding.
+    @Published private(set) var at: CGFloat?
+    private var start = Tab.notes
+
+    /// `moved` is in tab widths. The highlight goes along with the thumb, and the page changes as it reaches each tab.
+    func move(_ moved: CGFloat, _ nav: Navigator) {
+        if at == nil { start = nav.tab }
+        let place = Self.place(from: start.place, moved: moved)
+        at = place
+        go(to: Self.tab(at: place, now: nav.tab.place), nav)
+    }
+
+    /// `heading` is where it would have ended up: a short flick is enough for the next tab.
+    func end(heading: CGFloat?, _ nav: Navigator) {
+        guard at != nil else { return }
+        if let heading { go(to: Self.landing(from: start.place, now: nav.tab.place, heading: heading), nav) }
+        at = nil
+    }
+
+    private func go(to place: Int, _ nav: Navigator) { if place != nav.tab.place { nav.go(Tab.allCases[place]) } }
+
+    nonisolated static let last = Navigator.Tab.allCases.count - 1
+    /// It stops at the first and last tabs.
+    nonisolated static func place(from start: Int, moved: CGFloat) -> CGFloat { min(max(CGFloat(start) + moved, 0), CGFloat(last)) }
+    /// A little past halfway, so a thumb resting between two tabs doesn't flicker from one to the other.
+    nonisolated static func tab(at place: CGFloat, now: Int) -> Int { abs(place - CGFloat(now)) > 0.6 ? Int(place.rounded()) : now }
+    nonisolated static func landing(from start: Int, now: Int, heading: CGFloat) -> Int {
+        guard now == start, abs(heading) > 0.35 else { return now }
+        return min(max(start + (heading > 0 ? 1 : -1), 0), last)
+    }
+}
+
 /// The bar at the bottom of every tab: the tabs, and a round button to record. In Chat it sits under your message.
 struct TabBar: View {
     /// The page this bar is on. Each has its own, all in the same place, so they look like one.
     /// Nil for the one that covers the change from one to another.
     let home: Navigator.Tab?
+    /// Whether sliding along it changes tabs.
+    var slides = true
     @EnvironmentObject private var nav: Navigator
     @Environment(\.recordZoom) private var zoom
-    @Namespace private var bar
+    @ObservedObject private var slide = BarSlide.shared
     @ObservedObject private var keyboard = Keyboard.shared
 
     var body: some View {
         if !keyboard.up {
             HStack(spacing: 10) {
                 HStack(spacing: 0) { ForEach(Navigator.Tab.allCases) { item($0) } }
+                    .animation(.snappy(duration: 0.3), value: nav.tab)
+                    .background { highlight }
                     .padding(4)
                     .floatingGlass()
-                    // The highlight glides to the tab you pick.
-                    .animation(.snappy(duration: 0.3), value: nav.tab)
                 action
             }
             .padding(.horizontal, 20).padding(.top, 8)
@@ -228,6 +268,22 @@ struct TabBar: View {
             .padding(.bottom, -6)
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    /// Glides to the tab you pick, or goes along under your thumb.
+    private var highlight: some View {
+        GeometryReader { geo in
+            let width = geo.size.width / CGFloat(Navigator.Tab.allCases.count)
+            Capsule().fill(Theme.ink.opacity(0.08))
+                .frame(width: width)
+                .offset(x: width * (slide.at ?? CGFloat(nav.tab.place)))
+                .animation(slide.at == nil ? .snappy(duration: 0.3) : nil, value: slide.at ?? CGFloat(nav.tab.place))
+            if let home {
+                SidePan(on: slides && nav.tab == home, first: true, moved: { slide.move($0 / width, nav) }) { end in
+                    slide.end(heading: end.map { $0.heading / width }, nav)
+                }
+            }
         }
     }
 
@@ -240,7 +296,6 @@ struct TabBar: View {
             }
             .foregroundStyle(on ? Theme.ink : Theme.ink2)
             .frame(maxWidth: .infinity, minHeight: 50)
-            .background { if on { Capsule().fill(Theme.ink.opacity(0.08)).matchedGeometryEffect(id: "on", in: bar) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())

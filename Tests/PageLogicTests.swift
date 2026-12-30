@@ -183,6 +183,23 @@ final class PeopleSortingTests: XCTestCase {
         XCTAssertNil(PeopleEdits.open(["sara", "sarah lee"], edits: edits, known: ["sarah", "sarah lee"]), "sarah took over what you said about sara")
     }
 
+    func testSlidingAlongTheBarStopsAtTheEnds() {
+        XCTAssertEqual(BarSlide.place(from: 0, moved: -2), 0)
+        XCTAssertEqual(BarSlide.place(from: 2, moved: 5), 3)
+        // Halfway isn't there yet, whichever side it came from.
+        XCTAssertEqual(BarSlide.tab(at: 0.55, now: 0), 0)
+        XCTAssertEqual(BarSlide.tab(at: 0.45, now: 1), 1)
+        XCTAssertEqual(BarSlide.tab(at: 0.7, now: 0), 1)
+        XCTAssertEqual(BarSlide.tab(at: 2.9, now: 0), 3)
+        // A flick is one tab, never past the ends, and never one more after a slide.
+        XCTAssertEqual(BarSlide.landing(from: 1, now: 1, heading: 0.5), 2)
+        XCTAssertEqual(BarSlide.landing(from: 1, now: 1, heading: -3), 0)
+        XCTAssertEqual(BarSlide.landing(from: 3, now: 3, heading: 1), 3)
+        XCTAssertEqual(BarSlide.landing(from: 0, now: 0, heading: -1), 0)
+        XCTAssertEqual(BarSlide.landing(from: 1, now: 1, heading: 0.2), 1)
+        XCTAssertEqual(BarSlide.landing(from: 0, now: 2, heading: 3), 2)
+    }
+
     func testFirstNamesStillCountAfterARename() {
         func words(_ id: String, _ name: String) -> [String] {
             Person(id: id, name: name, notes: [], first: Date(), last: Date(), moods: [:], feelings: []).spokenWords.map { $0.lowercased() }

@@ -5,6 +5,8 @@ import UIKit
 /// so a swipe that starts on a button never also presses it. Up-and-down movement is left to the page.
 struct SidePan: UIViewRepresentable {
     var on = true
+    /// Goes ahead of any other sideways swipe here: the bar at the bottom lies over pages that have their own.
+    var first = false
     /// Whether a swipe setting off this way (-1 left, 1 right) means anything here.
     var starts: (CGFloat) -> Bool = { _ in true }
     let moved: (CGFloat) -> Void
@@ -40,6 +42,10 @@ struct SidePan: UIViewRepresentable {
             guard let pan, pan.on, bounds.contains(recognizer.location(in: self)) else { return false }
             let speed = recognizer.velocity(in: self)
             return abs(speed.x) > abs(speed.y) * 1.3 && pan.starts(speed.x < 0 ? -1 : 1)
+        }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            pan?.first == true && (other.delegate as? Catcher)?.pan?.first == false
         }
 
         @objc private func swiped() {

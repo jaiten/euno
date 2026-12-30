@@ -156,7 +156,7 @@ struct ChatView: View {
         VStack(spacing: 2) {
             composer.padding(.horizontal, typing ? 12 : 20).padding(.top, 8).padding(.bottom, typing || voice.stage != .off ? 8 : 0)
             if voice.stage == .off {
-                TabBar(home: .chat).opacity(nav.turning ? 0 : 1).transition(.move(edge: .bottom).combined(with: .opacity))
+                TabBar(home: .chat, slides: !sidebar && path.isEmpty).opacity(nav.turning ? 0 : 1).transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.snappy(duration: 0.25), value: typing)
