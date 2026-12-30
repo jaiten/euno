@@ -23,7 +23,7 @@ enum Background {
 
     /// Asks iOS for background time, if there's anything left to do.
     static func schedule(_ library: LibraryStore) {
-        guard library.hasAIWork, !library.pausedByYou else { return }
+        guard ChatStore.app.hasWaiting || (library.hasAIWork && !library.pausedByYou) else { return }
         let processing = BGProcessingTaskRequest(identifier: processingID)
         processing.requiresNetworkConnectivity = true
         processing.requiresExternalPower = false
@@ -35,12 +35,12 @@ enum Background {
 
     private static func run(_ task: BGTask) async {
         let library = LibraryStore.app
-        let work = Task { await library.backgroundWork() }
+        let work = Task { await ChatStore.app.answerWaiting(); await library.backgroundWork() }
         task.expirationHandler = {
             Task { @MainActor in library.paused = true; work.cancel() }
         }
         await work.value
-        task.setTaskCompleted(success: !library.hasAIWork)
+        task.setTaskCompleted(success: !library.hasAIWork && !ChatStore.app.hasWaiting)
         schedule(library)
     }
 
@@ -49,6 +49,7 @@ enum Background {
     /// When you leave the app: keep going for as long as iOS allows (usually around half a minute),
     /// then stop cleanly and ask for more time later.
     static func appWentToBackground(_ library: LibraryStore) {
+        ChatStore.app.appLeft()
         schedule(library)
         guard leaving == .invalid, library.hasAIWork || library.processing else { return }
         leaving = UIApplication.shared.beginBackgroundTask(withName: "Afterword AI") {
@@ -64,6 +65,7 @@ enum Background {
 
     /// Back in the app: the foreground takes over.
     static func appBecameActive(_ library: LibraryStore) {
+        ChatStore.app.resume()
         library.inBackground = false   // notes that need transcribing can go again
         end()
     }

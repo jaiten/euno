@@ -19,6 +19,8 @@ struct Chat: Codable, Identifiable, Equatable {
     var title = ""
     var messages: [Message] = []
     var updatedAt = Date()
+    /// The last message is still owed an answer. Saved, so one cut off by leaving the app is picked up again.
+    var waiting: Bool? = nil
 
     var shownTitle: String {
         if !title.isEmpty { return title }
@@ -314,6 +316,8 @@ final class ChatStore: ObservableObject {
     /// What has arrived of each answer. `writing` follows it at an even pace, since it arrives in lumps.
     private var arrived: [UUID: String] = [:]
     private var pens: [UUID: Task<Void, Never>] = [:]
+    /// Answers that were under way while you were out of the app, where iOS may have cut the connection.
+    private var left: Set<UUID> = []
     private var canSave = true
     private var file: URL { library.root.appendingPathComponent("chats.json") }
     static let lookUpLimit = 2
@@ -349,7 +353,7 @@ final class ChatStore: ObservableObject {
             guard let read = try? JSONDecoder().decode([Chat].self, from: Data(contentsOf: file)) else { return }
             here = read
         }
-        let ids = Set(here.map(\.id)), new = saved.filter { !ids.contains($0.id) }
+        let ids = Set(here.map(\.id)), new = saved.filter { !ids.contains($0.id) }.map { chat in var chat = chat; chat.waiting = nil; return chat }
         guard !new.isEmpty else { return }
         try? write(here + new, to: file)
         NotificationCenter.default.post(name: restored, object: nil)
@@ -372,6 +376,30 @@ final class ChatStore: ObservableObject {
     }
 
     func retry(_ id: UUID) { if !isAnswering(id), chat(id)?.messages.last?.role == .you { answer(id) } }
+
+    // MARK: Leaving the app
+
+    var hasWaiting: Bool { chats.contains { $0.waiting == true } }
+
+    /// The app is out of sight. Answers carry on for as long as iOS allows.
+    func appLeft() { left.formUnion(tasks.keys) }
+
+    /// Picks up every answer that was cut off: by iOS after a while in the background, or by the app being closed.
+    func resume() {
+        if !canSave, tasks.isEmpty { load() }   // the phone may have been locked when they were first read
+        for chat in chats where chat.waiting == true && tasks[chat.id] == nil {
+            if chat.messages.last?.role == .you {
+                answer(chat.id)
+                if current == nil { current = chat.id }   // the app was closed: open Chat where you left it
+            } else { edit(chat.id) { $0.waiting = nil } }
+        }
+    }
+
+    /// For when iOS wakes the app by itself: answers what's waiting, and returns once that's done.
+    func answerWaiting() async {
+        resume()
+        for task in tasks.values { await task.value }
+    }
 
     /// Stops the answer, keeping what was already written.
     func stop(_ id: UUID) {
@@ -405,7 +433,8 @@ final class ChatStore: ObservableObject {
     }
     private func finish(_ id: UUID) {
         pens[id]?.cancel(); pens[id] = nil; arrived[id] = nil
-        writing[id] = nil; lookingUp.remove(id)
+        writing[id] = nil; lookingUp.remove(id); left.remove(id)
+        if chat(id)?.waiting != nil { edit(id) { $0.waiting = nil } }
     }
 
     /// Writes out what has arrived, a few letters at a time, faster the further behind it is.
@@ -429,6 +458,8 @@ final class ChatStore: ObservableObject {
     private func answer(_ id: UUID) {
         problems[id] = nil
         writing[id] = ""
+        if chat(id)?.waiting != true { edit(id) { $0.waiting = true } }
+        if UIApplication.shared.applicationState == .background { left.insert(id) }
         tasks[id] = Task { [weak self] in
             // Leaving the app mid-answer: iOS gives it a little longer to finish.
             var time = UIBackgroundTaskIdentifier.invalid
@@ -474,6 +505,12 @@ final class ChatStore: ObservableObject {
         } catch {
             // Stopped by you: `stop` has already tidied up, and may even have started another.
             if Task.isCancelled || error is CancellationError { return }
+            if left.contains(id) {
+                // You were out of the app, so it isn't a problem to show: ask again now, or when you're back.
+                tasks[id] = nil; finish(id); edit(id) { $0.waiting = true }
+                if UIApplication.shared.applicationState == .active { answer(id) }
+                return
+            }
             problems[id] = error.localizedDescription
             if id == current { Haptics.problem() }
             tasks[id] = nil; finish(id)

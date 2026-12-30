@@ -146,6 +146,34 @@ final class ChatTests: XCTestCase {
         XCTAssertEqual(store.chat(id)?.messages.last?.text, "Hi.")
     }
 
+    /// The app was closed mid-answer: the question is still there, and gets its answer next time.
+    func testAnAnswerCutOffByClosingTheAppIsPickedUp() async throws {
+        let library = library([])
+        let stuck = Chat(messages: [.init(role: .you, text: "Hello")], waiting: true)
+        let stopped = Chat(messages: [.init(role: .you, text: "Never mind")])
+        try JSONEncoder().encode([stuck, stopped]).write(to: root.appendingPathComponent("chats.json"))
+        MockURLProtocol.handler = { _, _ in (200, Self.stream, Self.events(["Hi."])) }
+        let store = ChatStore(library: library)
+        XCTAssertTrue(store.hasWaiting)
+        await store.answerWaiting()
+        XCTAssertEqual(store.current, stuck.id)
+        XCTAssertEqual(store.chat(stuck.id)?.messages.last?.text, "Hi.")
+        XCTAssertEqual(store.chat(stopped.id)?.messages.count, 1)
+        XCTAssertFalse(store.hasWaiting)
+        XCTAssertFalse(ChatStore(library: library).hasWaiting)
+    }
+
+    /// iOS cut the connection while you were elsewhere: no error, it just asks again.
+    func testAnAnswerCutOffInTheBackgroundIsAskedForAgain() async {
+        MockURLProtocol.handler = { _, n in n == 1 ? (403, [:], Data()) : (200, Self.stream, Self.events(["Hi."])) }
+        let store = ChatStore(library: library([]))
+        store.send("Hello"); store.appLeft()
+        for _ in 0..<200 where store.chat(store.current)?.messages.count != 2 { store.resume(); try? await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertEqual(store.chat(store.current)?.messages.last?.text, "Hi.")
+        XCTAssertNil(store.problems[store.current!])
+        XCTAssertFalse(store.hasWaiting)
+    }
+
     /// Gemini really does this when it's busy: half an answer, then an error in the body, all under a 200.
     func testAnAnswerCutOffHalfwayIsAskedForAgain() async {
         MockURLProtocol.handler = { _, n in

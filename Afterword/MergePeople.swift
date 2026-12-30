@@ -11,6 +11,11 @@ struct ComparePeople: View {
     @State private var overviewsOpen = false
     @State private var mentionsOpen = false
     @State private var naming = false
+    /// Whose name is being typed: one of them, or all of them for a merge under a new name.
+    @State private var renaming: [String] = []
+    @State private var newName = ""
+    /// Someone else who already has the name you typed.
+    @State private var taken: Person?
     /// Held, not watched: only the quotes redraw while one plays.
     @State private var player = AudioPlayer()
 
@@ -46,6 +51,15 @@ struct ComparePeople: View {
         .background(Theme.canvas)
         .foregroundStyle(Theme.ink)
         .safeAreaInset(edge: .bottom, spacing: 0) { if people.count > 1 { actions(people) } }
+        .alert(renaming.count > 1 ? "Merge as" : "Edit name", isPresented: Binding(get: { !renaming.isEmpty && taken == nil }, set: { if !$0, taken == nil { renaming = [] } })) {
+            TextField("Name", text: $newName).textInputAutocapitalization(.words)
+            Button(renaming.count > 1 ? "Merge" : "Save") { [renaming] in save(newName, for: renaming) }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("You already have someone called \(taken?.name ?? "")", isPresented: Binding(get: { taken != nil }, set: { if !$0 { taken = nil; renaming = [] } }),
+                            titleVisibility: .visible, presenting: taken) { [renaming] other in
+            Button("Merge into \(other.name)") { merge(renaming, into: other.id) }
+        } message: { _ in Text("Are they the same person?") }
         .onChange(of: ids) { player.stop() }
         .onDisappear { player.stop() }
     }
@@ -78,17 +92,48 @@ struct ComparePeople: View {
         SectionLabel(title, ai: ai).padding(.horizontal, 16).padding(.top, 22).padding(.bottom, 8)
     }
 
+    /// Tap to change the name.
     private func who(_ person: Person) -> some View {
-        HStack(spacing: 10) {
-            PersonAvatar(name: person.name, size: 40, shares: person.shares)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(person.name).font(Theme.Fonts.rowTitle).lineLimit(2).minimumScaleFactor(0.8)
-                if let relation = person.relation { Text(relation).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
-                Text("\(person.notes.count) \(person.notes.count == 1 ? "note" : "notes")").font(.footnote).foregroundStyle(.secondary)
+        Button { newName = person.name; renaming = [person.id] } label: {
+            HStack(spacing: 10) {
+                PersonAvatar(name: person.name, size: 40, shares: person.shares)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text(person.name).font(Theme.Fonts.rowTitle).lineLimit(2).minimumScaleFactor(0.8)
+                        Image(systemName: "pencil").font(.caption.weight(.semibold)).foregroundStyle(Theme.ink3)
+                    }
+                    if let relation = person.relation { Text(relation).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+                    Text("\(person.notes.count) \(person.notes.count == 1 ? "note" : "notes")").font(.footnote).foregroundStyle(.secondary)
+                }
             }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .buttonStyle(PressStyle())
+        .accessibilityHint("Edits their name")
+    }
+
+    /// A name someone else already has is never taken over without asking: that would be a merge.
+    private func save(_ name: String, for editing: [String]) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let first = editing.first else { return }
+        let key = library.peopleEdits.key(for: name)
+        if !editing.contains(key), let other = library.people.first(where: { $0.id == key }) {
+            // Once the box for typing has gone.
+            Task { try? await Task.sleep(for: .milliseconds(350)); renaming = editing; taken = other }
+        } else if editing.count > 1 {
+            let target = editing.contains(key) ? key : first
+            library.mergePeople(editing.filter { $0 != target }, into: target)
+            library.renamePerson(target, to: name)
+            Haptics.done(); decided()
+        } else {
+            library.renamePerson(first, to: name)
+        }
+    }
+
+    private func merge(_ editing: [String], into target: String) {
+        library.mergePeople(editing.filter { $0 != target }, into: target)
+        Haptics.done(); decided()
     }
 
     /// Who they are to you, in a sentence; tap for the rest. Written when you open this, if it hasn't been already.
@@ -122,9 +167,7 @@ struct ComparePeople: View {
 
     /// The few words around their name, newest first.
     private func said(_ person: Person, _ notes: [VoiceNote]) -> some View {
-        // "Dev Patel" is usually just "Dev" out loud.
-        let first = person.name.split(separator: " ").first.map(String.init) ?? ""
-        let words = person.mentionWords + (first.count > 2 && first != person.name && !first.hasSuffix("'s") ? [first] : [])
+        let words = person.spokenWords
         return VStack(alignment: .leading, spacing: 20) {
             ForEach(mentionsOpen ? notes : Array(notes.prefix(4))) { note in
                 Mention(id: "\(person.id) \(note.id)", note: note, words: words, url: library.audioURL(note), player: player)
@@ -146,11 +189,11 @@ struct ComparePeople: View {
             Button { naming = true } label: { wide("Merge", filled: true) }
                 .confirmationDialog("Which name should they have?", isPresented: $naming, titleVisibility: .visible) {
                     ForEach(people) { person in
-                        Button(person.name) {
-                            Haptics.done()
-                            library.mergePeople(people.map(\.id).filter { $0 != person.id }, into: person.id)
-                            decided()
-                        }
+                        Button(person.name) { merge(people.map(\.id), into: person.id) }
+                    }
+                    Button("Another name…") {
+                        newName = ""
+                        Task { try? await Task.sleep(for: .milliseconds(350)); renaming = people.map(\.id) }
                     }
                 } message: { Text("You can separate them again on their page.") }
         }

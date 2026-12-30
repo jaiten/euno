@@ -183,6 +183,15 @@ final class PeopleSortingTests: XCTestCase {
         XCTAssertNil(PeopleEdits.open(["sara", "sarah lee"], edits: edits, known: ["sarah", "sarah lee"]), "sarah took over what you said about sara")
     }
 
+    func testFirstNamesStillCountAfterARename() {
+        func words(_ id: String, _ name: String) -> [String] {
+            Person(id: id, name: name, notes: [], first: Date(), last: Date(), moods: [:], feelings: []).spokenWords.map { $0.lowercased() }
+        }
+        XCTAssertEqual(words("dev patel", "Devan"), ["devan", "dev patel", "dev"])
+        XCTAssertEqual(words("dr. lin", "Dr. Lin"), ["dr. lin"])
+        XCTAssertEqual(words("maya", "Maya"), ["maya"])
+    }
+
     func testAQuoteKnowsWhereItStartsAndEnds() {
         let segments = [TranscriptSegment(start: 0, text: "Long day."), TranscriptSegment(start: 4, text: "I handed them to Dev,"),
                         TranscriptSegment(start: 7, text: "and he said go home."), TranscriptSegment(start: 11, text: "So I did.")]

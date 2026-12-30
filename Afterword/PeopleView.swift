@@ -91,6 +91,17 @@ struct Person: Identifiable, Equatable {
     }
     /// The words that point at them in a transcript.
     var mentionWords: [String] { PersonMentions.words(name: name, otherNames: [id] + otherNames, relation: relation) }
+    /// The same, and first names alone: "Dev Patel" is usually just "Dev" out loud, even after you've renamed them here.
+    var spokenWords: [String] {
+        let notNames: Set<String> = ["the", "dr", "mr", "mrs", "miss", "prof", "professor", "doctor", "coach", "uncle", "aunt", "auntie", "grandma", "grandpa", "old", "little", "big"]
+        let firsts = ([name, id] + otherNames).compactMap { full -> String? in
+            let parts = full.split(separator: " ")
+            guard parts.count > 1, let first = parts.first.map(String.init), first.count > 2, first.allSatisfy(\.isLetter),
+                  !notNames.contains(first.lowercased()) else { return nil }
+            return first
+        }
+        return PersonMentions.words(name: name, otherNames: [id] + otherNames + firsts, relation: relation)
+    }
 }
 
 struct PeopleView: View {
