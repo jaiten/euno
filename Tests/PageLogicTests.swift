@@ -183,6 +183,13 @@ final class PeopleSortingTests: XCTestCase {
         XCTAssertNil(PeopleEdits.open(["sara", "sarah lee"], edits: edits, known: ["sarah", "sarah lee"]), "sarah took over what you said about sara")
     }
 
+    func testTheOverviewOpensWithOneSentence() {
+        XCTAssertEqual(PersonSummary.opening(of: "Dev is your manager, and you talk about him mostly around deadlines. Lately it's calmer."),
+                       "Dev is your manager, and you talk about him mostly around deadlines.")
+        XCTAssertEqual(PersonSummary.opening(of: "Dev is your manager. You see him most days at work. It's calmer."), "Dev is your manager. You see him most days at work.")
+        XCTAssertEqual(PersonSummary.opening(of: "No full stop"), "No full stop")
+    }
+
     func testComparingHundredsOfPeopleIsQuick() {
         let people = (0..<400).map { person("Name\($0) \(["Lee", "Kim", "Shah"][$0 % 3])") }
         let start = Date()

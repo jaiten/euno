@@ -15,11 +15,22 @@ struct PersonSummary: Codable, Equatable {
         (["v2", person.name, person.relation ?? "", person.about ?? ""] + person.notes.map(\.uuidString).sorted()).joined(separator: "|")
     }
 
+    /// The opening sentence, which says who they are to you; the next one too if it's very short.
+    static func opening(of text: String) -> String {
+        var end = text.startIndex
+        text.enumerateSubstrings(in: text.startIndex..., options: [.bySentences, .localized]) { _, _, range, stop in
+            end = range.upperBound
+            if text.distance(from: text.startIndex, to: end) >= 40 { stop = true }
+        }
+        return end == text.startIndex ? text : text[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static let system = """
         You are Afterword, a thoughtful mirror inside a private voice journal. From the notes below, write a short \
         portrait of one person in the user's life: who they seem to be to the user, what the user tends to talk about \
         when they come up, how the user has tended to feel around them, and how things have been most recently, \
-        including any change over time. 2 to 4 sentences, at most 80 words, speaking to the user as "you". \
+        including any change over time. Open with one plain sentence of at most 18 words saying who they are to the user. \
+        2 to 4 sentences, at most 80 words, speaking to the user as "you". \
         Use only what is in the notes and the user's own words; never invent events. No advice, no praise, \
         no questions. Plain text only, no lists or headings.
         """
