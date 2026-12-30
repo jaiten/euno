@@ -20,11 +20,13 @@ final class RecordingPresence {
     }
 
     /// Paused, resumed or interrupted: shown straight away.
-    func update(elapsed: TimeInterval, paused: Bool, levels: [Float]) {
-        guard let activity else { return }
+    /// The task finishes once it's showing, which a lock screen button waits for: iOS is slow to redraw otherwise.
+    @discardableResult
+    func update(elapsed: TimeInterval, paused: Bool, levels: [Float]) -> Task<Void, Never>? {
+        guard let activity else { return nil }
         lastUpdate = Date()
         let content = content(.recording(elapsed: elapsed, paused: paused, levels: Self.bars(levels)))
-        Task { await activity.update(content) }
+        return Task { await activity.update(content) }
     }
 
     /// The moving bars: every couple of seconds when the app is out of sight, rarely when it's on screen.

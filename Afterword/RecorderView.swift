@@ -82,14 +82,15 @@ final class VoiceRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate {
         }
     }
 
-    func togglePause() {
-        guard let recorder else { return }
+    @discardableResult
+    func togglePause() -> Task<Void, Never>? {
+        guard let recorder else { return nil }
         if state == .recording { recorder.pause(); state = .paused }
         else if state == .paused {
             try? AVAudioSession.sharedInstance().setActive(true)
             if recorder.record() { state = .recording; error = nil }
         }
-        presence?.update(elapsed: elapsed, paused: state == .paused, levels: levels)
+        return presence?.update(elapsed: elapsed, paused: state == .paused, levels: levels)
     }
 
     /// Stops and returns the finished file, or nil if nothing was recorded.
@@ -165,7 +166,7 @@ struct RecorderView: View {
                 // The Stop button on the lock screen and in the Dynamic Island.
                 .onAppear {
                     StopRecordingIntent.stop = { await stopFromOutside() }
-                    PauseRecordingIntent.toggle = { if active { recorder.togglePause() } }
+                    PauseRecordingIntent.toggle = { if active { await recorder.togglePause()?.value } }
                 }
                 .onDisappear { StopRecordingIntent.stop = nil; PauseRecordingIntent.toggle = nil }
                 .sensoryFeedback(trigger: recorder.state) { _, now in Self.feedback(for: now) }
