@@ -11,6 +11,9 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var rate = Playback.rate
     private var quietTicks = 0
+    /// The quote being played on its own, for lists of them, and where in the recording it ends.
+    @Published private(set) var clip: String?
+    private var clipEnd: Double?
     /// Recordings play without sound while the app is being tested in the simulator.
     private func hushIfTesting() {
         #if targetEnvironment(simulator)
@@ -19,7 +22,16 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         #endif
     }
 
+    /// Plays just one quote, then stops. The little extra at the end keeps the last word whole.
+    func play(clip id: String, of url: URL, from start: Double, to end: Double?) {
+        error = nil
+        play(url, at: start)
+        clip = id
+        clipEnd = end.map { $0 + 0.3 }
+    }
+
     func play(_ url: URL, at time: Double = 0) {
+        clip = nil; clipEnd = nil
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
             try AVAudioSession.sharedInstance().setActive(true)
@@ -42,6 +54,7 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     if player.isMeteringEnabled, player.isPlaying { self.skipIfQuiet(player) }
                     self.progress = player.currentTime / player.duration
                     self.currentTime = player.currentTime
+                    if let end = self.clipEnd, player.currentTime >= end { self.pause() }
                 }
             }
         } catch { self.error = "Couldn't play this recording: \(error.localizedDescription)" }

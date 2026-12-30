@@ -22,6 +22,12 @@ enum QuoteFinder {
 
     /// When the quote was said: the start of the segment it begins in.
     static func time(of quote: String, in segments: [TranscriptSegment]) -> Double? {
+        span(of: quote, in: segments)?.start
+    }
+
+    /// The stretch of the recording that holds the quote: from the segment it begins in to the start of the one
+    /// after it ends. No end means it runs to the end of the recording.
+    static func span(of quote: String, in segments: [TranscriptSegment]) -> (start: Double, end: Double?)? {
         let q = normalize(quote)
         guard !q.isEmpty else { return nil }
         var joined = ""
@@ -34,7 +40,9 @@ enum QuoteFinder {
             joined.append(part)
         }
         guard let range = joined.range(of: q) else { return nil }
-        let offset = joined.distance(from: joined.startIndex, to: range.lowerBound)
-        return starts.last(where: { $0.offset <= offset })?.time
+        let first = joined.distance(from: joined.startIndex, to: range.lowerBound)
+        let last = joined.distance(from: joined.startIndex, to: range.upperBound)
+        guard let start = starts.last(where: { $0.offset <= first })?.time else { return nil }
+        return (start, starts.first { $0.offset >= last && $0.time > start }?.time)
     }
 }

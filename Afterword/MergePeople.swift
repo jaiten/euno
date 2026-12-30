@@ -11,6 +11,8 @@ struct ComparePeople: View {
     @State private var overviewsOpen = false
     @State private var mentionsOpen = false
     @State private var naming = false
+    /// Held, not watched: only the quotes redraw while one plays.
+    @State private var player = AudioPlayer()
 
     var body: some View {
         let everyone = library.people
@@ -44,6 +46,8 @@ struct ComparePeople: View {
         .background(Theme.canvas)
         .foregroundStyle(Theme.ink)
         .safeAreaInset(edge: .bottom, spacing: 0) { if people.count > 1 { actions(people) } }
+        .onChange(of: ids) { player.stop() }
+        .onDisappear { player.stop() }
     }
 
     private func rows(_ people: [Person], _ mentions: [[VoiceNote]], width: CGFloat?) -> some View {
@@ -116,39 +120,20 @@ struct ComparePeople: View {
         .task(id: PersonSummary.fingerprint(for: person)) { await library.summarize(person) }
     }
 
-    /// The few words around their name, newest first. Each opens its note.
+    /// The few words around their name, newest first.
     private func said(_ person: Person, _ notes: [VoiceNote]) -> some View {
         // "Dev Patel" is usually just "Dev" out loud.
         let first = person.name.split(separator: " ").first.map(String.init) ?? ""
         let words = person.mentionWords + (first.count > 2 && first != person.name && !first.hasSuffix("'s") ? [first] : [])
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 20) {
             ForEach(mentionsOpen ? notes : Array(notes.prefix(4))) { note in
-                NavigationLink(value: note.id) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        mention(note, words)
-                        Text(note.recordedAt.formatted(.dateTime.month(.abbreviated).day())).font(.caption).foregroundStyle(.secondary)
-                    }
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle())
+                Mention(id: "\(person.id) \(note.id)", note: note, words: words, url: library.audioURL(note), player: player)
             }
             if notes.count > 4 {
                 Button(mentionsOpen ? "Less" : "All \(notes.count)") { withAnimation(.snappy) { mentionsOpen.toggle() } }
                     .font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent).buttonStyle(.plain)
                     .frame(minHeight: 32).contentShape(Rectangle())
             }
-        }
-    }
-
-    /// Your own words if they name them, otherwise what the note was about.
-    @ViewBuilder private func mention(_ note: VoiceNote, _ words: [String]) -> some View {
-        if let quote = PersonMentions.snippets(in: note.transcript, words: words, limit: 1).first {
-            Text(PersonNoteRow.highlighted(PersonMentions.trim(quote, around: PersonMentions.pattern(words), words: 16), words: words, style: .callout))
-                .font(.system(.callout, design: .serif).italic()).foregroundStyle(Theme.ink2)
-        } else {
-            Text(PersonMentions.whatWasSaid(in: note.insight, words: words).first ?? note.title)
-                .font(.callout).foregroundStyle(Theme.ink2).lineLimit(3)
         }
     }
 
@@ -187,6 +172,75 @@ struct ComparePeople: View {
         var counts: [UUID: Int] = [:]
         for person in people { for note in person.notes { counts[note, default: 0] += 1 } }
         return counts.values.filter { $0 > 1 }.count
+    }
+}
+
+/// One time you mentioned them. Tap your words to hear yourself say them; the link underneath opens the whole note.
+private struct Mention: View {
+    let id: String
+    let note: VoiceNote
+    let words: [String]
+    let url: URL
+    @ObservedObject var player: AudioPlayer
+
+    var body: some View {
+        // The full sentence is played even where only the words around the name are shown.
+        let quote = PersonMentions.snippets(in: note.transcript, words: words, limit: 1).first
+        let span = note.hasAudio ? quote.flatMap { QuoteFinder.span(of: $0, in: note.segments) } : nil
+        let playing = player.isPlaying && player.clip == id
+        VStack(alignment: .leading, spacing: 0) {
+            if let quote, let span {
+                Button {
+                    if playing { player.pause() } else { player.play(clip: id, of: url, from: span.start, to: span.end) }
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        said(quote, playing: playing)
+                        if player.clip == id, player.error != nil {
+                            Text("Couldn't play this recording").font(.caption).foregroundStyle(Theme.warning)
+                        }
+                        HStack(spacing: 6) {
+                            Image(systemName: playing ? "stop.fill" : "play.fill").font(.caption).foregroundStyle(Theme.accent)
+                                .contentTransition(.symbolEffect(.replace)).frame(minWidth: 14)
+                            date
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityHint(playing ? "Stops" : "Plays this part of the recording")
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let quote { said(quote, playing: false) }
+                    else {
+                        Text(PersonMentions.whatWasSaid(in: note.insight, words: words).first ?? note.title)
+                            .font(.callout).foregroundStyle(Theme.ink2).lineLimit(3)
+                    }
+                    date
+                }
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // On the same line as the date, so each quote takes no more room than it needs.
+        .overlay(alignment: .bottomTrailing) {
+            NavigationLink(value: note.id) {
+                HStack(spacing: 4) { Text("Open"); Image(systemName: "chevron.right").font(.caption2.weight(.semibold)) }
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink2)
+                    // Easy to hit without taking up the room.
+                    .contentShape(Rectangle().inset(by: -13))
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel("Open note, \(note.title)")
+        }
+    }
+
+    private var date: some View {
+        Text(note.recordedAt.formatted(.dateTime.month(.abbreviated).day())).font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func said(_ quote: String, playing: Bool) -> some View {
+        Text(PersonNoteRow.highlighted(PersonMentions.trim(quote, around: PersonMentions.pattern(words), words: 16), words: words, style: .callout))
+            .font(.system(.callout, design: .serif).italic()).foregroundStyle(playing ? Theme.ink : Theme.ink2)
     }
 }
 

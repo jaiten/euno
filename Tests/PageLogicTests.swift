@@ -183,6 +183,16 @@ final class PeopleSortingTests: XCTestCase {
         XCTAssertNil(PeopleEdits.open(["sara", "sarah lee"], edits: edits, known: ["sarah", "sarah lee"]), "sarah took over what you said about sara")
     }
 
+    func testAQuoteKnowsWhereItStartsAndEnds() {
+        let segments = [TranscriptSegment(start: 0, text: "Long day."), TranscriptSegment(start: 4, text: "I handed them to Dev,"),
+                        TranscriptSegment(start: 7, text: "and he said go home."), TranscriptSegment(start: 11, text: "So I did.")]
+        let middle = QuoteFinder.span(of: "…handed them to Dev, and he said go home.", in: segments)
+        XCTAssertEqual(middle?.start, 4); XCTAssertEqual(middle?.end, 11)
+        let last = QuoteFinder.span(of: "So I did.", in: segments)
+        XCTAssertEqual(last?.start, 11); XCTAssertNil(last?.end)
+        XCTAssertNil(QuoteFinder.span(of: "never said", in: segments))
+    }
+
     func testTheOverviewOpensWithOneSentence() {
         XCTAssertEqual(PersonSummary.opening(of: "Dev is your manager, and you talk about him mostly around deadlines. Lately it's calmer."),
                        "Dev is your manager, and you talk about him mostly around deadlines.")
