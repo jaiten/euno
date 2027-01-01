@@ -12,10 +12,8 @@ struct ComparePeople: View {
     @State private var mentionsOpen = false
     @State private var naming = false
     /// Whose name is being typed: one of them, or all of them for a merge under a new name.
-    @State private var renaming: [String] = []
-    @State private var newName = ""
-    /// Someone else who already has the name you typed.
-    @State private var taken: Person?
+    @State private var renaming: Renaming?
+    private struct Renaming: Identifiable { let id = UUID(); let people: [String]; let start: String }
     /// Held, not watched: only the quotes redraw while one plays.
     @State private var player = AudioPlayer()
 
@@ -51,15 +49,7 @@ struct ComparePeople: View {
         .background(Theme.canvas)
         .foregroundStyle(Theme.ink)
         .safeAreaInset(edge: .bottom, spacing: 0) { if people.count > 1 { actions(people) } }
-        .alert(renaming.count > 1 ? "Merge as" : "Edit name", isPresented: Binding(get: { !renaming.isEmpty && taken == nil }, set: { if !$0, taken == nil { renaming = [] } })) {
-            TextField("Name", text: $newName).textInputAutocapitalization(.words)
-            Button(renaming.count > 1 ? "Merge" : "Save") { [renaming] in save(newName, for: renaming) }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog("You already have someone called \(taken?.name ?? "")", isPresented: Binding(get: { taken != nil }, set: { if !$0 { taken = nil; renaming = [] } }),
-                            titleVisibility: .visible, presenting: taken) { [renaming] other in
-            Button("Merge into \(other.name)") { merge(renaming, into: other.id) }
-        } message: { _ in Text("Are they the same person?") }
+        .sheet(item: $renaming) { NameSheet(editing: $0.people, start: $0.start, merged: decided) }
         .onChange(of: ids) { player.stop() }
         .onDisappear { player.stop() }
     }
@@ -94,7 +84,7 @@ struct ComparePeople: View {
 
     /// Tap to change the name.
     private func who(_ person: Person) -> some View {
-        Button { newName = person.name; renaming = [person.id] } label: {
+        Button { renaming = Renaming(people: [person.id], start: person.name) } label: {
             HStack(spacing: 10) {
                 PersonAvatar(name: person.name, size: 40, shares: person.shares)
                 VStack(alignment: .leading, spacing: 1) {
@@ -111,24 +101,6 @@ struct ComparePeople: View {
         }
         .buttonStyle(PressStyle())
         .accessibilityHint("Edits their name")
-    }
-
-    /// A name someone else already has is never taken over without asking: that would be a merge.
-    private func save(_ name: String, for editing: [String]) {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, let first = editing.first else { return }
-        let key = library.peopleEdits.key(for: name)
-        if !editing.contains(key), let other = library.people.first(where: { $0.id == key }) {
-            // Once the box for typing has gone.
-            Task { try? await Task.sleep(for: .milliseconds(350)); renaming = editing; taken = other }
-        } else if editing.count > 1 {
-            let target = editing.contains(key) ? key : first
-            library.mergePeople(editing.filter { $0 != target }, into: target)
-            library.renamePerson(target, to: name)
-            Haptics.done(); decided()
-        } else {
-            library.renamePerson(first, to: name)
-        }
     }
 
     private func merge(_ editing: [String], into target: String) {
@@ -165,12 +137,18 @@ struct ComparePeople: View {
         .task(id: PersonSummary.fingerprint(for: person)) { await library.summarize(person) }
     }
 
-    /// The few words around their name, newest first.
+    /// The few words around their name, newest first. Notes that only mean them, without saying the name, come last.
     private func said(_ person: Person, _ notes: [VoiceNote]) -> some View {
-        let words = person.spokenWords
+        let who = person.spoken
+        let most = mentionsOpen ? notes.count : 4
+        var shown: [VoiceNote] = [], unsaid: [VoiceNote] = []
+        for note in notes where shown.count < most {
+            if SpokenMoment.of(who, in: note) != nil { shown.append(note) } else { unsaid.append(note) }
+        }
+        shown += unsaid.prefix(most - shown.count)
         return VStack(alignment: .leading, spacing: 20) {
-            ForEach(mentionsOpen ? notes : Array(notes.prefix(4))) { note in
-                Mention(id: "\(person.id) \(note.id)", note: note, words: words, url: library.audioURL(note), player: player)
+            ForEach(shown) { note in
+                Mention(id: "\(person.id) \(note.id)", name: person.name, note: note, who: who, url: library.audioURL(note), player: player)
             }
             if notes.count > 4 {
                 Button(mentionsOpen ? "Less" : "All \(notes.count)") { withAnimation(.snappy) { mentionsOpen.toggle() } }
@@ -185,29 +163,21 @@ struct ComparePeople: View {
             Button {
                 for (i, a) in people.enumerated() { for b in people.dropFirst(i + 1) { library.keepApart(a.id, b.id) } }
                 decided()
-            } label: { wide("Keep both", filled: false) }
+            } label: { wide(ids.count > 2 ? "Keep all" : "Keep both", filled: false) }
             Button { naming = true } label: { wide("Merge", filled: true) }
                 .confirmationDialog("Which name should they have?", isPresented: $naming, titleVisibility: .visible) {
                     ForEach(people) { person in
                         Button(person.name) { merge(people.map(\.id), into: person.id) }
                     }
                     Button("Another name…") {
-                        newName = ""
-                        Task { try? await Task.sleep(for: .milliseconds(350)); renaming = people.map(\.id) }
+                        // Once this dialog has gone.
+                        Task { try? await Task.sleep(for: .milliseconds(350)); renaming = Renaming(people: people.map(\.id), start: "") }
                     }
                 } message: { Text("You can separate them again on their page.") }
         }
         .buttonStyle(PressStyle())
         .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 8)
         .background(BarBackdrop())
-    }
-
-    private func wide(_ title: String, filled: Bool) -> some View {
-        Text(title == "Keep both" && ids.count > 2 ? "Keep all" : title).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            .foregroundStyle(filled ? Theme.onFill : Theme.ink)
-            .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 50)
-            .background(filled ? Theme.accentFill : Theme.well, in: Capsule()).contentShape(Capsule())
     }
 
     /// How many notes name more than one of them.
@@ -221,23 +191,23 @@ struct ComparePeople: View {
 /// One time you mentioned them. Tap your words to hear yourself say them; the link underneath opens the whole note.
 private struct Mention: View {
     let id: String
+    let name: String
     let note: VoiceNote
-    let words: [String]
+    let who: SpokenNames
     let url: URL
     @ObservedObject var player: AudioPlayer
 
     var body: some View {
-        // The full sentence is played even where only the words around the name are shown.
-        let quote = PersonMentions.snippets(in: note.transcript, words: words, limit: 1).first
-        let span = note.hasAudio ? quote.flatMap { QuoteFinder.span(of: $0, in: note.segments) } : nil
+        // What's played is what's shown, so their name always comes up.
+        let moment = SpokenMoment.of(who, in: note)
         let playing = player.isPlaying && player.clip == id
         VStack(alignment: .leading, spacing: 0) {
-            if let quote, let span {
+            if let moment, note.hasAudio {
                 Button {
-                    if playing { player.pause() } else { player.play(clip: id, of: url, from: span.start, to: span.end) }
+                    if playing { player.pause() } else { player.play(moment, id: id, of: url) }
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        said(quote, playing: playing)
+                        said(moment, playing: playing)
                         if player.clip == id, player.error != nil {
                             Text("Couldn't play this recording").font(.caption).foregroundStyle(Theme.warning)
                         }
@@ -253,10 +223,11 @@ private struct Mention: View {
                 .accessibilityHint(playing ? "Stops" : "Plays this part of the recording")
             } else {
                 VStack(alignment: .leading, spacing: 4) {
-                    if let quote { said(quote, playing: false) }
+                    if let moment { said(moment, playing: false) }
                     else {
-                        Text(PersonMentions.whatWasSaid(in: note.insight, words: words).first ?? note.title)
+                        Text(PersonMentions.whatWasSaid(in: note.insight, words: who.all).first ?? note.title)
                             .font(.callout).foregroundStyle(Theme.ink2).lineLimit(3)
+                        Text("Name not said").font(.caption).foregroundStyle(.secondary)
                     }
                     date
                 }
@@ -281,52 +252,79 @@ private struct Mention: View {
         Text(note.recordedAt.formatted(.dateTime.month(.abbreviated).day())).font(.caption).foregroundStyle(.secondary)
     }
 
-    private func said(_ quote: String, playing: Bool) -> some View {
-        Text(PersonNoteRow.highlighted(PersonMentions.trim(quote, around: PersonMentions.pattern(words), words: 16), words: words, style: .callout))
+    private func said(_ moment: SpokenMoment, playing: Bool) -> some View {
+        Text(PersonNoteRow.highlighted(moment.quote, words: [moment.heard], style: .callout))
             .font(.system(.callout, design: .serif).italic()).foregroundStyle(playing ? Theme.ink : Theme.ink2)
     }
 }
 
-/// Goes through every pair that might be one person, one after another.
+/// Goes through every pair that might be one person, one after another. Swipe to skip one or go back to it.
 struct DoublesReview: View {
     let pairs: [[String]]
     @EnvironmentObject private var library: LibraryStore
     @Environment(\.dismiss) private var dismiss
-    @State private var index = 0
+    @State private var index: Int
+    @State private var forward = true
+    @State private var path = NavigationPath()
+
+    init(pairs: [[String]], start: Int = 0) { self.pairs = pairs; _index = State(initialValue: start) }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if let ids = current(from: index)?.ids {
                     ComparePeople(ids: ids) { next() }
-                        .id(ids).transition(.opacity)
+                        .id(ids).transition(.push(from: forward ? .trailing : .leading))
                 } else { Color.clear }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.canvas)
+            .background {
+                SidePan(on: path.isEmpty, starts: { $0 < 0 ? current(from: index + 1) != nil : previous != nil }, moved: { _ in }) { end in
+                    guard let end, abs(end.heading) > 90 else { return }
+                    move(end.heading < 0)
+                }
+            }
             .navigationTitle("Same person?")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                if current(from: index + 1) != nil {
-                    ToolbarItem(placement: .primaryAction) { Button("Skip") { withAnimation { index += 1 } } }
+                if pairs.count > 1 {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        Button { move(false) } label: { Image(systemName: "chevron.left") }.disabled(previous == nil).accessibilityLabel("Go back one")
+                        Button { move(true) } label: { Image(systemName: "chevron.right") }.disabled(current(from: index + 1) == nil).accessibilityLabel("Skip")
+                    }
                 }
             }
             .navigationDestination(for: UUID.self) { NoteDetailView(id: $0) }
         }
     }
 
+    private func move(_ ahead: Bool) {
+        guard let found = ahead ? current(from: (current(from: index)?.index ?? index) + 1)?.index : previous else { return }
+        Haptics.select()
+        forward = ahead
+        // A moment for the direction to take, so the page going away leaves the right way too.
+        DispatchQueue.main.async { withAnimation(.snappy(duration: 0.3)) { index = found } }
+    }
+
+    private func open(_ i: Int, _ known: Set<String>) -> [String]? { PeopleEdits.open(pairs[i], edits: library.peopleEdits, known: known) }
+
     /// The first pair at or after `start` that's still a question: an earlier merge may have settled it.
     private func current(from start: Int) -> (index: Int, ids: [String])? {
         guard start < pairs.count else { return nil }
         let known = Set(library.people.map(\.id))
-        for i in start..<pairs.count {
-            if let ids = PeopleEdits.open(pairs[i], edits: library.peopleEdits, known: known) { return (i, ids) }
-        }
+        for i in start..<pairs.count { if let ids = open(i, known) { return (i, ids) } }
         return nil
+    }
+    private var previous: Int? {
+        let known = Set(library.people.map(\.id))
+        return (0..<min(index, pairs.count)).last { open($0, known) != nil }
     }
 
     private func next() {
-        if let found = current(from: index) { withAnimation { index = found.index } } else { dismiss() }
+        forward = true
+        if let found = current(from: index)?.index ?? previous { withAnimation(.snappy(duration: 0.3)) { index = found } } else { dismiss() }
     }
 }
 
@@ -401,16 +399,25 @@ struct PersonMerge: View {
         let names = [person.name] + chosen.compactMap { id in others.first { $0.id == id }?.name }
         return VStack(spacing: 10) {
             Text(names.joined(separator: " + ")).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
-            Button { path.append([person.id] + chosen) } label: {
-                Text("Compare").font(.body.weight(.semibold)).foregroundStyle(Theme.onFill)
-                    .frame(maxWidth: .infinity, minHeight: 48).background(Theme.accentFill, in: Capsule()).contentShape(Capsule())
+            HStack(spacing: 10) {
+                Button { path.append([person.id] + chosen) } label: { wide("Compare", filled: false) }
+                // You've already picked them by name, so there's no need to compare first.
+                Button { library.mergePeople(chosen, into: person.id); Haptics.done(); dismiss() } label: { wide("Merge", filled: true) }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
         }
         .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
         .background(BarBackdrop())
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
+}
+
+private func wide(_ title: String, filled: Bool) -> some View {
+    Text(title).font(.body.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .foregroundStyle(filled ? Theme.onFill : Theme.ink)
+        .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 50)
+        .background(filled ? Theme.accentFill : Theme.well, in: Capsule()).contentShape(Capsule())
 }
 
 /// Canvas behind pinned buttons, fading out above them so rows don't stop at a hard line.

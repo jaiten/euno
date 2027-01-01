@@ -37,7 +37,7 @@ struct PersonSummary: Codable, Equatable {
 
     /// The notes as the AI reads them, newest first: date, feelings, the gist, and the lines that mention them.
     static func prompt(for person: Person, notes: [VoiceNote]) -> String {
-        let words = person.mentionWords
+        let words = person.spoken.all
         var user = "Today is \(Date().formatted(.dateTime.month(.wide).day().year())).\n"
         user += "Person: \(person.name)" + (person.relation.map { " (\($0))" } ?? "")
         if !person.otherNames.isEmpty { user += ", also called \(person.otherNames.joined(separator: ", "))" }

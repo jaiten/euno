@@ -33,7 +33,12 @@ struct SidePan: UIViewRepresentable {
         override func didMoveToWindow() {
             super.didMoveToWindow()
             detach()
-            window?.rootViewController?.view.addGestureRecognizer(recognizer)
+            guard let window, let root = window.rootViewController?.view else { return }
+            if isDescendant(of: root) { root.addGestureRecognizer(recognizer); return }
+            // In a sheet, which lies beside the main page rather than in it.
+            var top: UIView = self
+            while let above = top.superview, above !== window { top = above }
+            top.addGestureRecognizer(recognizer)
         }
         func detach() { recognizer.view?.removeGestureRecognizer(recognizer) }
 

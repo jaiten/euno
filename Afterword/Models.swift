@@ -9,6 +9,29 @@ struct TranscriptSegment: Codable, Identifiable {
     var id = UUID()
     var start: Double
     var text: String
+
+    /// Groups timed words into phrases that end with the sentence, or after about ten words, so any moment can be found closely.
+    static func phrases(_ words: [(text: String, start: Double?)], most: Int = 10) -> [TranscriptSegment] {
+        var result: [TranscriptSegment] = []
+        var current = "", began: Double?, count = 0, last = 0.0
+        func close() {
+            let text = current.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { result.append(TranscriptSegment(start: began ?? last, text: text)) }
+            current = ""; began = nil; count = 0
+        }
+        for word in words {
+            // Only between words: "don" and "'t" can come apart.
+            if count >= most, word.text.first?.isWhitespace == true || current.last?.isWhitespace == true { close() }
+            if current.isEmpty { began = word.start ?? last }
+            if let start = word.start { last = start }
+            current += word.text
+            count += word.text.split(whereSeparator: \.isWhitespace).count
+            let trimmed = current.trimmingCharacters(in: .whitespaces)
+            if let end = trimmed.last, ".?!".contains(end), trimmed.count > 1 { close() }
+        }
+        close()
+        return result
+    }
 }
 struct VoiceFeatures: Codable {
     var rmsDB: Double

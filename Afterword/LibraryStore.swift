@@ -6,7 +6,9 @@ import SwiftUI
 final class LibraryStore: ObservableObject {
     /// The app's library, shared with the background tasks that run while the app is closed.
     static let app = LibraryStore()
-    @Published var notes: [VoiceNote] = []
+    @Published var notes: [VoiceNote] = [] { didSet { gathered = nil } }
+    /// Everyone in the notes, worked out once and again only when a note or a correction changes.
+    private var gathered: [Person]?
     @Published var message: String?
     /// Why the AI couldn't write the last reflection. Shown as a small warning icon, not a banner.
     @Published var aiProblem: String?
@@ -29,7 +31,7 @@ final class LibraryStore: ObservableObject {
     /// Quick daily check-ins, newest last.
     @Published private(set) var checkIns: [CheckIn] = []
     /// Your corrections to People: names, relationships, merges, removals.
-    @Published var peopleEdits = PeopleEdits()
+    @Published var peopleEdits = PeopleEdits() { didSet { gathered = nil } }
     /// Afterword AI's short read on each person, by person key.
     @Published var personSummaries: [String: PersonSummary] = [:]
     @Published var summarizingPeople: Set<String> = []
@@ -1008,7 +1010,12 @@ final class LibraryStore: ObservableObject {
     // MARK: People
 
     /// Everyone the notes mention, most-mentioned first.
-    var people: [Person] { Person.gather(from: notes, edits: peopleEdits) }
+    var people: [Person] {
+        if let gathered { return gathered }
+        let found = Person.gather(from: notes, edits: peopleEdits)
+        gathered = found
+        return found
+    }
 
     /// Who's who for the AI: your corrections, and the names used so far, so one person isn't spelled three ways.
     var peoplePromptLines: [String] {

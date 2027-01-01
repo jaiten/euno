@@ -77,7 +77,7 @@ struct TranscriptView: View {
                     LazyVStack(alignment: .leading, spacing: 18) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(note.title).font(Theme.Fonts.noteTitle)
-                            Text(note.recordedAt.formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()))
+                            Text(note.recordedAt.formatted(.dateTime.weekday(.wide).month(.wide).day().year().hour().minute()))
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                         if !note.hasWords {

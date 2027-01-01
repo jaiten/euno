@@ -40,11 +40,25 @@ struct PeopleEdits: Codable, Equatable {
         aliases.keys.filter { $0 != key && self.key(for: $0) == key }.sorted()
     }
 
+    /// The same for showing: with the name their notes use, if you've given them another, and without the one they go by now.
+    func otherNames(of key: String, called name: String) -> [String] {
+        let now = name.lowercased()
+        return ([key] + otherNames(of: key)).filter { $0 != now }.sorted()
+    }
+
+    /// Gives someone a new name. The old one still leads to them, and so will the new one when a note says it.
+    mutating func rename(_ key: String, to name: String, from old: String?) {
+        for written in [old, names[key], name].compactMap({ $0?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) })
+            where written != key && !written.isEmpty && self.key(for: written) == written { aliases[written] = key }
+        names[key] = name
+    }
+
     /// Folds `other` into `into`: its name becomes another way of saying `into`, and what you set for it carries over where `into` has nothing.
     mutating func merge(_ other: String, into target: String) {
         guard other != target else { return }
         for (alias, to) in aliases where to == other { aliases[alias] = target }
         aliases[other] = target
+        if let called = names[other]?.lowercased(), called != target, aliases[called] == nil { aliases[called] = target }
         if names[target] == nil, let name = names[other] { names[target] = name }
         if relations[target] == nil, let relation = relations[other] { relations[target] = relation }
         if let text = about[other] {
@@ -81,7 +95,7 @@ struct PeopleEdits: Codable, Equatable {
     /// A short line per person you corrected, for the AI's background: "Linda (mom), also called Mom, Mum. You said: ...".
     func promptLines(for people: [Person]) -> [String] {
         people.compactMap { person in
-            let others = otherNames(of: person.id)
+            let others = otherNames(of: person.id, called: person.name)
             let edited = names[person.id] != nil || relations[person.id] != nil || !others.isEmpty || about[person.id] != nil
             guard edited else { return nil }
             var line = person.name
@@ -111,9 +125,14 @@ extension LibraryStore {
             if existing != key, people.contains(where: { $0.id == existing }) {
                 edits.merge(key, into: existing)
             } else {
-                edits.names[key] = name
+                edits.rename(key, to: name, from: people.first { $0.id == key }?.name)
             }
         }
+    }
+    /// Who already has a name, other than `key` themselves.
+    func person(called name: String, besides keys: [String]) -> Person? {
+        let key = peopleEdits.key(for: name)
+        return key.isEmpty || keys.contains(key) ? nil : people.first { $0.id == key }
     }
     func setRelation(_ key: String, to relation: String) {
         updatePeople { $0.relations[key] = relation.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }

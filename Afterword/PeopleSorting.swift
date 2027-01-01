@@ -96,6 +96,31 @@ extension PersonMention {
     }
 }
 
+extension PersonMention {
+    /// Roles people also talk about without having one: "I want a girlfriend", "when I have kids".
+    private static let wished: [String: [String]] = [
+        "girlfriend": ["gf"], "boyfriend": ["bf"], "partner": [], "wife": [], "husband": [], "spouse": [], "crush": [], "date": [], "ex": [], "situationship": [],
+        "fiance": ["fianc\u{E9}"], "fianc\u{E9}": ["fiance"], "fiancee": ["fianc\u{E9}e"], "fianc\u{E9}e": ["fiancee"],
+        "kid": ["kids", "children"], "kids": ["kid", "children"], "child": ["kids", "children"], "children": ["kids", "kid"], "baby": [], "son": [], "daughter": [],
+    ]
+
+    static func couldBeWished(_ name: String) -> Bool { name.split { !$0.isLetter }.last.map { wished[String($0)] != nil } ?? false }
+
+    /// Whether a role is someone they have rather than someone they'd like: it has to be "my girlfriend" somewhere in the note.
+    /// Names, and roles nobody wishes for, always count.
+    static func isMeant(_ name: String, in transcript: String) -> Bool {
+        let words = name.lowercased().split { !$0.isLetter }.map(String.init)
+        guard let role = words.last, words.count <= 2, !name.contains("'s "), !name.contains("\u{2019}s "), let others = wished[role] else { return true }
+        // "Ava Baby" could be a name; "ex girlfriend" and "future wife" are roles.
+        if words.count == 2, !["ex", "future", "new", "old", "first", "last", "potential", "next"].contains(words[0]) { return true }
+        if ["future", "potential", "next"].contains(words[0]) { return false }
+        guard !transcript.isEmpty else { return true }
+        let pattern = #"(?<!\bbe )(?<!\bbecome )(?<!\bbeing )(?<!\blike )(?<!\bas )(?<!\bfind )\b(?:my|our) (?:(?!future|next|dream|ideal|potential|hypothetical|imaginary|eventual|his|her|their|and|or|a|an|no|any|the|to|in|on|with|for)\p{L}+[ -]){0,2}(?:"#
+            + ([role] + others).joined(separator: "|") + #")\b"#
+        return transcript.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+}
+
 /// Spots names that are probably one person, so you can merge them with a tap.
 enum LikelyDoubles {
     private static let sameRole: [Set<String>] = [
@@ -177,6 +202,18 @@ enum LikelyDoubles {
         return a.words.count == 1 ? sameSpelling(p, q, a.firstSound, b.firstSound)
             : a.words.dropFirst() == b.words.dropFirst() ? sameSpelling(p, q, a.firstSound, b.firstSound)
             : p == q && zip(a.words, b.words).dropFirst().allSatisfy { $0 == $1 || sameSpelling($0, $1, sound($0), sound($1)) }
+    }
+
+    /// Whether a word in a transcript is this name spelled another way: it has to sound the same, or be its usual short form.
+    static func saidTheSame(_ name: String, _ word: String) -> Bool {
+        if name == word || sameName.contains(where: { $0.contains(name) && $0.contains(word) }) { return true }
+        guard min(name.count, word.count) >= 4 else { return false }
+        return sound(name) == sound(word) && distance(Array(name), Array(word)) <= 2
+    }
+
+    /// Every word for the same family role: "mom" is also "mum" and "mother".
+    static func otherWords(for role: String) -> [String] {
+        sameRole.prefix(4).first { $0.contains(role) }.map { $0.filter { $0 != role && $0.count > 2 }.sorted() } ?? []
     }
 
     private static func sameSpelling(_ x: String, _ y: String, _ xs: String, _ ys: String) -> Bool {

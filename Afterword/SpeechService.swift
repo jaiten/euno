@@ -123,7 +123,16 @@ enum ModernTranscriber {
         let collector = Task {
             var segments: [TranscriptSegment] = []
             for try await result in transcriber.results {
-                if let segment = segment(text: String(result.text.characters), start: result.range.start) { segments.append(segment) }
+                let words = result.text.runs.map { run -> (text: String, start: Double?) in
+                    let start = run.audioTimeRange?.start.seconds
+                    return (String(result.text[run.range].characters), start.flatMap { $0.isFinite ? max(0, $0) : nil })
+                }
+                // Timed word by word, so a name in a long sentence can be played from where it's said.
+                if words.contains(where: { $0.start != nil }) {
+                    var phrases = TranscriptSegment.phrases(words)
+                    if let first = phrases.first, first.start == 0 { phrases[0].start = max(0, result.range.start.seconds.isFinite ? result.range.start.seconds : 0) }
+                    segments += phrases
+                } else if let segment = segment(text: String(result.text.characters), start: result.range.start) { segments.append(segment) }
             }
             return segments
         }

@@ -10,7 +10,9 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var progress: Double = 0
     @Published private(set) var currentTime: Double = 0
     @Published private(set) var rate = Playback.rate
-    private var quietTicks = 0
+    /// The pauses in this recording, for skipping.
+    private var quiet: [ClosedRange<Double>] = []
+    private var measuring: Task<Void, Never>?
     /// The quote being played on its own, for lists of them, and where in the recording it ends.
     @Published private(set) var clip: String?
     private var clipEnd: Double?
@@ -30,6 +32,21 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         clipEnd = end.map { $0 + 0.3 }
     }
 
+    /// Plays the moment someone's name is said. Inside a long phrase, its pauses are measured first, so it starts on the right words.
+    func play(_ moment: SpokenMoment, id: String, of url: URL) {
+        let estimated = max(moment.from.length, moment.to.length) > 4
+        guard estimated else { let clip = moment.clip(); return play(clip: id, of: url, from: clip.start, to: clip.end) }
+        pause()
+        clip = id; error = nil
+        let from = moment.from.start, to = moment.to.end
+        Task {
+            let quiet = await Task.detached(priority: .userInitiated) { Silences.find(in: url, from: from, to: to) }.value
+            guard clip == id, !isPlaying else { return }
+            let clip = moment.clip(quiet: quiet)
+            play(clip: id, of: url, from: clip.start, to: clip.end)
+        }
+    }
+
     func play(_ url: URL, at time: Double = 0) {
         clip = nil; clipEnd = nil
         do {
@@ -41,31 +58,38 @@ final class AudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 player?.prepareToPlay()
             }
             player?.rate = Float(rate)
-            player?.isMeteringEnabled = Playback.skipSilence
             player?.currentTime = time
             currentTime = time
             player?.play()
             isPlaying = true
-            quietTicks = 0
+            quiet = []
+            measuring?.cancel()
+            if Playback.skipSilence {
+                measuring = Task { [weak self] in
+                    let found = await Silences.shared.all(in: url)
+                    if !Task.isCancelled { self?.quiet = found }
+                }
+            }
             ticker?.invalidate()
-            ticker = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            let ticker = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
                 Task { @MainActor in
                     guard let self, let player = self.player, player.duration > 0 else { return }
-                    if player.isMeteringEnabled, player.isPlaying { self.skipIfQuiet(player) }
+                    if player.isPlaying { self.skipIfQuiet(player) }
                     self.progress = player.currentTime / player.duration
                     self.currentTime = player.currentTime
                     if let end = self.clipEnd, player.currentTime >= end { self.pause() }
                 }
             }
+            // Keeps going while a page is being scrolled, or quotes would run on and pauses wouldn't be skipped.
+            RunLoop.main.add(ticker, forMode: .common)
+            self.ticker = ticker
         } catch { self.error = "Couldn't play this recording: \(error.localizedDescription)" }
     }
-    /// Skip silences: after 0.3 s of near-silence, jump ahead in half-second steps until someone's talking again.
+    /// Skip silences: on reaching a pause, straight to where the talking starts again.
     private func skipIfQuiet(_ player: AVAudioPlayer) {
-        player.updateMeters()
-        if player.averagePower(forChannel: 0) < -42 {
-            quietTicks += 1
-            if quietTicks >= 3, player.currentTime + 0.6 < player.duration { player.currentTime += 0.5 }
-        } else { quietTicks = 0 }
+        let now = player.currentTime
+        guard let pause = quiet.first(where: { $0.contains(now) }), pause.upperBound - now > 0.25 else { return }
+        player.currentTime = min(pause.upperBound, player.duration - 0.05)
     }
     /// The next speed: 1×, 1.25×, 1.5×, 2×, then 0.75×. Remembered for every note.
     func cycleRate() {
@@ -312,7 +336,7 @@ struct NoteDetailView: View {
         let feelings = note.insight?.feelings ?? []
         return Section {
             VStack(alignment: .leading, spacing: 6) {
-                Text(note.recordedAt.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute()))
+                Text(note.recordedAt.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year().hour().minute()))
                     .font(.footnote).foregroundStyle(.secondary)
                 TextField("Title", text: Binding(
                     get: { draft?.title != original?.title ? (draft?.title ?? note.title) : note.title },
@@ -597,7 +621,7 @@ struct NoteDetailView: View {
                 HStack {
                     Text("Recorded")
                     Spacer()
-                    Text(date.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
+                    Text(date.formatted(.dateTime.month(.abbreviated).day().year().hour().minute()))
                         .foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                     Text(editingDate ? "Done" : "Edit").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent).padding(.leading, 6)
                 }

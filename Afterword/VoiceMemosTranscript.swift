@@ -12,7 +12,7 @@ enum VoiceMemosTranscript {
         return segments(fromJSON: payload)
     }
 
-    /// Turns the tsrp JSON into segments, merging word-level runs into sentence-sized ones.
+    /// Turns the tsrp JSON into segments, merging word-level runs into short phrases.
     static func segments(fromJSON data: Data) -> [TranscriptSegment]? {
         // Some files put a few bytes before the JSON; start at the first brace.
         guard let brace = data.firstIndex(of: UInt8(ascii: "{")),
@@ -38,23 +38,7 @@ enum VoiceMemosTranscript {
         let text = words.map(\.text).joined()
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
 
-        // Group words into segments that end at sentence punctuation, so playback jump points stay useful.
-        var segments: [TranscriptSegment] = []
-        var current = "", currentStart: Double?
-        var lastStart = 0.0
-        for word in words {
-            if current.isEmpty { currentStart = word.start ?? lastStart }
-            if let start = word.start { lastStart = start }
-            current += word.text
-            let trimmed = current.trimmingCharacters(in: .whitespaces)
-            if let last = trimmed.last, ".?!".contains(last), trimmed.count > 1 {
-                segments.append(TranscriptSegment(start: currentStart ?? 0, text: trimmed))
-                current = ""
-            }
-        }
-        let rest = current.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !rest.isEmpty { segments.append(TranscriptSegment(start: currentStart ?? lastStart, text: rest)) }
-        return segments
+        return TranscriptSegment.phrases(words)
     }
 
     // MARK: MP4 box walking

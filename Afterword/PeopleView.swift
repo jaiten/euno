@@ -38,6 +38,9 @@ struct Person: Identifiable, Equatable {
                 let key = edits.key(for: mention.name)
                 guard !key.isEmpty, !edits.hidden.contains(key), edits.notInNote[note.id]?.contains(key) != true,
                       !isNobody(key) else { continue }
+                // "I want a girlfriend" isn't about your girlfriend.
+                let written = mention.name.lowercased()
+                guard PersonMention.isMeant(written, in: PersonMention.couldBeWished(written) ? note.transcript : "") || (written == key && edits.touches(key)) else { continue }
                 var tally = tallies[key] ?? Tally()
                 guard !tally.notes.contains(where: { $0.id == note.id }) else { continue }
                 tally.names[mention.name, default: 0] += 1
@@ -61,7 +64,7 @@ struct Person: Identifiable, Equatable {
             return Person(id: key, name: name, relation: relation,
                           notes: sorted.map(\.id), first: sorted.last?.recordedAt ?? Date(), last: sorted.first?.recordedAt ?? Date(),
                           moods: moods, feelings: Array(top(tally.feelings).prefix(5)),
-                          otherNames: edits.otherNames(of: key), pinned: edits.pinned.contains(key), about: edits.about[key],
+                          otherNames: edits.otherNames(of: key, called: name), pinned: edits.pinned.contains(key), about: edits.about[key],
                           shares: FeelingArea.shares(of: sorted))
         }
         .sorted {
@@ -89,18 +92,20 @@ struct Person: Identifiable, Equatable {
         let pattern = PersonMentions.pattern([name, id] + otherNames)
         return all.filter { $0.text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
     }
-    /// The words that point at them in a transcript.
-    var mentionWords: [String] { PersonMentions.words(name: name, otherNames: [id] + otherNames, relation: relation) }
-    /// The same, and first names alone: "Dev Patel" is usually just "Dev" out loud, even after you've renamed them here.
-    var spokenWords: [String] {
-        let notNames: Set<String> = ["the", "dr", "mr", "mrs", "miss", "prof", "professor", "doctor", "coach", "uncle", "aunt", "auntie", "grandma", "grandpa", "old", "little", "big"]
-        let firsts = ([name, id] + otherNames).compactMap { full -> String? in
+    /// What they're called out loud: every name, and first names alone. "Dev Patel" is usually just "Dev" out loud, even after you've renamed them here.
+    var spoken: SpokenNames {
+        let notNames: Set<String> = ["the", "dr", "mr", "mrs", "miss", "prof", "professor", "doctor", "coach", "uncle", "aunt", "auntie", "grandma", "grandpa", "old", "little", "big", "best", "new"]
+        let full = [name, id] + otherNames
+        let firsts = full.compactMap { full -> String? in
             let parts = full.split(separator: " ")
             guard parts.count > 1, let first = parts.first.map(String.init), first.count > 2, first.allSatisfy(\.isLetter),
                   !notNames.contains(first.lowercased()) else { return nil }
             return first
         }
-        return PersonMentions.words(name: name, otherNames: [id] + otherNames + firsts, relation: relation)
+        let roles = full.flatMap { LikelyDoubles.otherWords(for: $0.lowercased()) }
+        let said = relation.map { [$0] + LikelyDoubles.otherWords(for: $0) } ?? []
+        return SpokenNames(names: PersonMentions.words(name: name, otherNames: [id] + otherNames + firsts + roles, relation: nil),
+                           roles: said.filter { !$0.isEmpty }.flatMap { ["my \($0)", "our \($0)"] })
     }
 }
 
@@ -113,7 +118,9 @@ struct PeopleView: View {
     /// Pairs that might be one person. Comparing everyone with everyone takes a moment, so it happens off to the side.
     @State private var pairs: [[String]] = []
     @State private var reviewing: Review?
-    private struct Review: Identifiable { let id = UUID(); let pairs: [[String]] }
+    private struct Review: Identifiable { let id = UUID(); let pairs: [[String]]; let start: Int }
+    /// The suggestion on show.
+    @State private var showing: [String]?
     private struct Basis: Equatable { let ids: [String]; let relations: [String?]; let edits: PeopleEdits }
 
     var body: some View {
@@ -133,10 +140,7 @@ struct PeopleView: View {
                                        description: Text("The people you talk about show up here."))
                     .listRowBackground(Color.clear)
             } else {
-                if search.isEmpty, group == nil, let pair = open.first,
-                   let a = everyone.first(where: { $0.id == pair[0] }), let b = everyone.first(where: { $0.id == pair[1] }) {
-                    Section { doubles(a, b, open) }
-                }
+                if search.isEmpty, group == nil, !open.isEmpty { Section { suggestions(open, everyone) } }
                 Section {
                     ForEach(people) { person in
                         NavigationLink(value: person.id) { PersonRow(person: person) }
@@ -183,7 +187,7 @@ struct PeopleView: View {
             }.value
             if !Task.isCancelled, found != pairs { withAnimation { pairs = found } }
         }
-        .sheet(item: $reviewing) { DoublesReview(pairs: $0.pairs) }
+        .sheet(item: $reviewing) { DoublesReview(pairs: $0.pairs, start: $0.start) }
         .sheet(item: $merging) { PersonMerge(person: $0) }
         .confirmationDialog("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible, presenting: removing) { person in
@@ -210,8 +214,30 @@ struct PeopleView: View {
             .accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    /// Every pair that might be one person, side by side: swipe to skip one or go back.
+    private func suggestions(_ open: [[String]], _ everyone: [Person]) -> some View {
+        let byID = Dictionary(everyone.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 0) {
+                ForEach(Array(open.enumerated()), id: \.element) { index, pair in
+                    if let a = byID[pair[0]], let b = byID[pair[1]] {
+                        doubles(a, b, open, index).padding(.horizontal, 18).padding(.vertical, 16)
+                            .containerRelativeFrame(.horizontal, alignment: .leading)
+                    }
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $showing)
+        .scrollDisabled(open.count < 2)
+        .fixedSize(horizontal: false, vertical: true)
+        .sensoryFeedback(.selection, trigger: showing)
+        .listRowInsets(EdgeInsets())
+    }
+
     /// Two names that look like one person: merge them, look closer, or say they're not.
-    private func doubles(_ a: Person, _ b: Person, _ open: [[String]]) -> some View {
+    private func doubles(_ a: Person, _ b: Person, _ open: [[String]], _ index: Int) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 HStack(spacing: -8) {
@@ -219,17 +245,22 @@ struct PeopleView: View {
                     PersonAvatar(name: b.name, size: 38, shares: b.shares)
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(a.name) and \(b.name)").font(Theme.Fonts.rowTitle)
-                    Text(open.count > 1 ? "Same person? \(open.count) to check" : "Same person?").font(.footnote).foregroundStyle(.secondary)
+                    // One line each, so every suggestion is the same height.
+                    Text("\(a.name) and \(b.name)").font(Theme.Fonts.rowTitle).lineLimit(1).minimumScaleFactor(0.75)
+                    Text("Same person?").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if open.count > 1 {
+                    Text("\(index + 1) of \(open.count)").font(.footnote.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
                 }
             }
-            WrapLayout(spacing: 8) {
-                Button("Compare") { reviewing = Review(pairs: open) }.buttonStyle(PillButtonStyle(filled: true))
+            HStack(spacing: 8) {
+                Button("Compare") { reviewing = Review(pairs: open, start: index) }.buttonStyle(PillButtonStyle(filled: true))
                 Button("Merge") { Haptics.done(); withAnimation { library.mergePeople([b.id], into: a.id) } }.buttonStyle(PillButtonStyle())
                 Button("Keep both") { withAnimation { library.keepApart(a.id, b.id) } }.buttonStyle(PillButtonStyle())
             }
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         }
-        .padding(.vertical, 6)
     }
 }
 
@@ -324,6 +355,10 @@ struct PersonView: View {
     @State private var confirmRemove = false
     @State private var separating: String?
     @State private var joining: String?
+    /// A name that's someone else's, before you've been asked about it.
+    @State private var collision: String?
+    /// Held, not watched: only the rows redraw while one plays.
+    @State private var player = AudioPlayer()
     @State private var summaryOpen = false
 
     var body: some View {
@@ -355,10 +390,12 @@ struct PersonView: View {
                     }
                 } header: { SectionLabel("Remembered") }
             }
-            let marks = PersonView.marks(notes)
+            let marks = PersonView.marks(notes), who = person.spoken
             Section {
                 ForEach(notes) { note in
-                    NavigationLink(value: note.id) { PersonNoteRow(note: note, words: person.mentionWords, mark: marks[note.id]) }
+                    NavigationLink(value: note.id) {
+                        PersonNoteRow(note: note, name: person.name, who: who, url: library.audioURL(note), mark: marks[note.id], player: player)
+                    }
                         .swipeActions {
                             Button(role: .destructive) { library.removePerson(person.id, fromNote: note.id) } label: {
                                 Label("Not them", systemImage: "person.badge.minus")
@@ -397,22 +434,28 @@ struct PersonView: View {
                             titleVisibility: .visible, presenting: separating) { alias in
             Button("Separate") { library.splitName(alias) }
         }
-        .confirmationDialog("There's already a \(joining ?? ""). Are they the same person?", isPresented: Binding(get: { joining != nil }, set: { if !$0 { joining = nil } }),
+        .confirmationDialog("There's already a \(joining ?? ""). Are they the same person?", isPresented: Binding(get: { joining != nil }, set: { if !$0 { joining = nil; collision = nil } }),
                             titleVisibility: .visible, presenting: joining) { name in
             Button("Merge") { library.renamePerson(person.id, to: name) }
+        }
+        .onChange(of: collision) { _, name in
+            guard let name else { return }
+            // Swiping back ends the typing too. That isn't a question, so give the page a moment to leave.
+            Task { try? await Task.sleep(for: .milliseconds(600)); if collision == name { joining = name } }
+        }
+        .onDisappear {
+            player.stop()
+            if let name = collision, joining == nil { collision = nil; library.renamePerson(person.id, to: name) }
         }
     }
 
     private func header(_ person: Person, mix: [FeelingShare]) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 16) {
+                HStack(alignment: .top, spacing: 16) {
                     PersonAvatar(name: person.name, size: 64, shares: person.shares)
                     VStack(alignment: .leading, spacing: 1) {
-                        EditableLine(text: person.name, placeholder: "Name", font: Theme.Fonts.title, capitalize: true, oneLine: true,
-                                     accepts: { library.peopleEdits.key(for: $0) == person.id || !library.people.map(\.id).contains(library.peopleEdits.key(for: $0)) }) { name in
-                            rename(person, to: name)
-                        }
+                        PersonNameField(person: person, collision: $collision)
                         EditableLine(text: person.relation ?? "", placeholder: "Add who they are", font: .subheadline, oneLine: true, canClear: true) {
                             library.setRelation(person.id, to: $0)
                         }
@@ -424,13 +467,18 @@ struct PersonView: View {
                     WrapLayout(spacing: 6) {
                         Text("Also").font(.footnote).foregroundStyle(.secondary).padding(.vertical, 6)
                         ForEach(person.otherNames, id: \.self) { alias in
-                            Button { separating = alias } label: {
-                                HStack(spacing: 5) { Text(alias.localizedCapitalized); Image(systemName: "xmark").font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink3) }
-                                    .font(.footnote.weight(.medium)).foregroundStyle(Theme.chipText)
-                                    .padding(.horizontal, 11).padding(.vertical, 6).background(Theme.well, in: Capsule()).fixedSize()
+                            // The name their notes use can't be taken away from them.
+                            let own = alias == person.id
+                            Button { remove(alias) } label: {
+                                HStack(spacing: 5) {
+                                    Text(alias.localizedCapitalized)
+                                    if !own { Image(systemName: "xmark").font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink3) }
+                                }
+                                .font(.footnote.weight(.medium)).foregroundStyle(Theme.chipText)
+                                .padding(.horizontal, 11).padding(.vertical, 6).background(Theme.well, in: Capsule()).fixedSize()
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityHint("Makes this name its own person again")
+                            .buttonStyle(.plain).disabled(own)
+                            .accessibilityHint(own ? "" : "Makes this name its own person again")
                         }
                     }
                 }
@@ -447,12 +495,10 @@ struct PersonView: View {
         }
     }
 
-    /// A name that's already someone else's joins the two, so it asks first.
-    private func rename(_ person: Person, to name: String) {
-        guard !name.isEmpty else { return }
-        let existing = library.peopleEdits.key(for: name)
-        if existing != person.id, let other = library.people.first(where: { $0.id == existing }) { joining = other.name }
-        else { library.renamePerson(person.id, to: name) }
+    /// An old name no note uses just goes; one that notes do use would become someone again, so that asks.
+    private func remove(_ alias: String) {
+        let used = library.notes.contains { $0.insight?.people?.contains { $0.name.lowercased() == alias } == true }
+        if used { separating = alias } else { withAnimation { library.splitName(alias) } }
     }
 
     /// Afterword AI's short read on them, in a box that holds its size while it's being written.
@@ -516,8 +562,6 @@ struct EditableLine: View {
     var oneLine = false
     /// Whether it may be left empty; otherwise the old words come back.
     var canClear = false
-    /// Says no to words that need a yes first (they go back until then). `save` still hears about them.
-    var accepts: (String) -> Bool = { _ in true }
     let save: (String) -> Void
     @State private var draft = ""
     @FocusState private var focused: Bool
@@ -541,7 +585,6 @@ struct EditableLine: View {
         let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value != text else { return }
         if value.isEmpty, !canClear { draft = text; return }
-        if !accepts(value) { draft = text }
         save(value)
     }
 }
@@ -549,13 +592,16 @@ struct EditableLine: View {
 /// A note on a person's page: when, what it was, the words where they come up, and what Afterword took from it about them.
 struct PersonNoteRow: View {
     let note: VoiceNote
-    let words: [String]
+    let name: String
+    let who: SpokenNames
+    let url: URL
     /// "Best" or "Hardest", when it's one of those.
     var mark: String? = nil
+    @ObservedObject var player: AudioPlayer
 
     var body: some View {
-        let snippets = PersonMentions.snippets(in: note.transcript, words: words)
-        let said = PersonMentions.whatWasSaid(in: note.insight, words: words)
+        let moment = SpokenMoment.of(who, in: note)
+        let said = PersonMentions.whatWasSaid(in: note.insight, words: who.all)
         HStack(alignment: .top, spacing: 14) {
         FeelingBar(mix: note.insight?.mix ?? [], fallback: note.mood == .unassigned ? Theme.line : note.mood.color).padding(.vertical, 3)
         VStack(alignment: .leading, spacing: 6) {
@@ -567,19 +613,42 @@ struct PersonNoteRow: View {
             if let mark {
                 Text(mark).font(.caption.weight(.semibold)).foregroundStyle(mark == "Best" ? Theme.Palette.sageText : Theme.Palette.brickText)
             }
-            ForEach(snippets, id: \.self) { snippet in
-                Text(PersonNoteRow.highlighted(snippet, words: words)).font(.system(.subheadline, design: .serif, weight: .regular).italic()).foregroundStyle(Theme.ink2).uncutItalics()
+            if let moment {
+                Text(PersonNoteRow.highlighted(moment.quote, words: [moment.heard])).font(.system(.subheadline, design: .serif, weight: .regular).italic()).foregroundStyle(Theme.ink2).uncutItalics()
             }
             ForEach(said, id: \.self) { line in
                 Text(line).font(.subheadline)
             }
-            if snippets.isEmpty && said.isEmpty, let summary = note.insight?.summary, !summary.isEmpty {
+            if moment == nil && said.isEmpty, let summary = note.insight?.summary, !summary.isEmpty {
                 Text(summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
+            if let moment, note.hasAudio { hear(moment) }
         }
         .padding(.trailing, 6)
         }
         .padding(.vertical, 4)
+    }
+
+    /// Plays you saying their name, with the words around it.
+    private func hear(_ moment: SpokenMoment) -> some View {
+        let clip = "\(name) \(note.id)"
+        let playing = player.isPlaying && player.clip == clip
+        return VStack(alignment: .leading, spacing: 4) {
+            Button { Haptics.tap(); if playing { player.pause() } else { player.play(moment, id: clip, of: url) } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: playing ? "stop.fill" : "play.fill").font(.caption2).contentTransition(.symbolEffect(.replace)).frame(width: 12)
+                    Text(name).lineLimit(1)
+                }
+                .font(.footnote.weight(.semibold)).foregroundStyle(playing ? Theme.onFill : Theme.ink)
+                .padding(.horizontal, 12).frame(minHeight: 32)
+                .background(playing ? Theme.accentFill : Theme.well, in: Capsule())
+                .contentShape(Capsule().inset(by: -6))
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(playing ? "Stop" : "Hear \(name) in this note")
+            if player.clip == clip, player.error != nil { Text("Couldn't play this recording").font(.caption).foregroundStyle(Theme.warning) }
+        }
+        .padding(.top, 2)
     }
 
     static func highlighted(_ text: String, words: [String], style: Font.TextStyle = .subheadline) -> AttributedString {

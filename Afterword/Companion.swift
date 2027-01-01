@@ -439,7 +439,9 @@ enum Companion {
         ("Maya"), otherwise a short role ("Mom", "Manager", "Roommate"). Add how they're related to the person \
         if it's said or already known ("sister", "friend", "coworker"). Only someone in particular: never a pronoun \
         ("he", "her") and never unnamed strangers or groups ("two girls", "some guy", "friends"); a family role like \
-        "Grandparents" is fine. If it's clearly someone already known, spell their name the same way. Leave it empty if nobody is mentioned.
+        "Grandparents" is fine. A role only counts when it's a real person in their life right now or before \
+        ("my girlfriend said"), never someone they wish for, imagine or talk about in general ("I want a girlfriend", \
+        "when I have kids", "a good boss"). If it's clearly someone already known, spell their name the same way. Leave it empty if nobody is mentioned.
         """
 
     /// Just the people in a transcript, for notes reflected on before Afterword kept track of people.

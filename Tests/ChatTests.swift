@@ -48,7 +48,7 @@ final class ChatTests: XCTestCase {
     func testInstructionsHoldNothingThatCouldBeSavedAsAFact() {
         for learn in [true, false] {
             let lines = (ChatContext.instructions(canLearn: learn, needsTitle: true) + "\n" + ChatContext.lookUpRule).components(separatedBy: "\n")
-            for line in lines where ["REMEMBER", "TITLE:", "LOOKUP:", "NOTES:"].contains(where: line.hasPrefix) {
+            for line in lines where ["REMEMBER", "TITLE:", "LOOKUP:", "NOTES:", "READ ALL:", "SHOW NOTES:", "QUOTE:", "FOLLOW UP:"].contains(where: line.hasPrefix) {
                 XCTAssertTrue(line.contains(": <") && line.hasSuffix(">"), line)
             }
         }
@@ -122,6 +122,63 @@ final class ChatTests: XCTestCase {
         let system = ((MockURLProtocol.sent.last?.body?["messages"] as? [[String: Any]])?.first?["content"] as? String) ?? ""
         XCTAssertTrue(system.contains("the pottery class with Theo"))
         XCTAssertTrue(system.contains("You already looked up: pottery"))
+    }
+
+    /// It used to keep "let me look" as the answer and wait to be asked again.
+    func testLooksEvenWhenItTalksFirst() async {
+        let store = ChatStore(library: library([note("Class", "pottery with Theo", daysAgo: 1)]))
+        MockURLProtocol.handler = { _, n in (200, Self.stream, Self.events([n == 1 ? "Let me check.\nLOOKUP: pottery" : "With Theo."])) }
+        store.send("Who was there?"); await wait(store)
+        XCTAssertEqual(store.chat(store.current)?.messages.map(\.text), ["Who was there?", "With Theo."])
+    }
+
+    func testReadsEveryNoteWithoutBeingAskedTwice() async {
+        for first in ["READ ALL: how work has changed", "I'll need to go through all your voice notes to answer that."] {
+            MockURLProtocol.reset()
+            let store = ChatStore(library: library((0..<40).map { note("Note \($0)", "work thing number \($0)", daysAgo: Double($0)) }))
+            MockURLProtocol.handler = { _, _ in
+                let system = ((MockURLProtocol.sent.last?.body?["messages"] as? [[String: Any]])?.first?["content"] as? String) ?? ""
+                if system.hasPrefix("You are reading one part") {
+                    return (200, ["Content-Type": "application/json"], Data(#"{"choices":[{"message":{"content":"[3] Work got calmer."}}]}"#.utf8))
+                }
+                return (200, Self.stream, Self.events([system.contains("YOU HAVE NOW READ EVERY NOTE") && system.contains("Work got calmer") ? "It got calmer.\nNOTES: 3" : first]))
+            }
+            store.send("How has work changed?"); await wait(store)
+            let answer = store.chat(store.current)?.messages.last
+            XCTAssertEqual(answer?.text, "It got calmer."); XCTAssertEqual(answer?.read, 40)
+        }
+        XCTAssertFalse(ChatReply("I'll be honest: that sounds hard.").onlyPromises)
+        XCTAssertFalse(ChatReply("In your notes you said you need to look after yourself. That matters.").onlyPromises)
+    }
+
+    func testEveryNoteFitsInTheParts() {
+        let long = String(repeating: "I talked about work again today. ", count: 200)
+        let context = ChatContext(library((0..<900).map { note("Note \($0)", long, daysAgo: Double($0) / 3) }))
+        let parts = context.parts(for: "what have I said about work")
+        XCTAssertEqual(parts.reduce(0) { $0 + $1.count }, 900)
+        XCTAssertLessThanOrEqual(parts.count, 8)
+        XCTAssertTrue(parts.allSatisfy { $0.text.count < 60_000 })
+        let month = Date().formatted(.dateTime.month(.wide).year())
+        XCTAssertLessThan(context.parts(for: "what did I say in \(month)").reduce(0) { $0 + $1.count }, 200)
+    }
+
+    func testShownNotesQuotesAndNextSteps() async {
+        let library = library([note("Trip", "We booked flights to Lisbon, finally.", daysAgo: 3), note("Later", "Lisbon was lovely.", daysAgo: 1)])
+        MockURLProtocol.handler = { _, _ in (200, Self.stream, Self.events(["Twice.\nSHOW NOTES: 2, 1\nQUOTE: 1 | we booked flights to Lisbon finally\nQUOTE: 2 | I never said this at all\nFOLLOW UP: How did I feel about it?"])) }
+        let store = ChatStore(library: library)
+        store.send("When did I mention Lisbon?"); await wait(store)
+        let answer = store.chat(store.current)?.messages.last
+        XCTAssertEqual(answer?.text, "Twice."); XCTAssertEqual(answer?.showNotes, true); XCTAssertEqual(answer?.notes.count, 2)
+        XCTAssertEqual(answer?.quotes?.map(\.text), ["We booked flights to Lisbon, finally."])
+        XCTAssertEqual(answer?.next, ["How did I feel about it?"])
+        let system = ((MockURLProtocol.sent.last?.body?["messages"] as? [[String: Any]])?.first?["content"] as? String) ?? ""
+        XCTAssertTrue(system.contains("\"lisbon\": 2 notes"))
+        XCTAssertEqual(ChatReply("Quote: be kind").text, "Quote: be kind")
+        // Saying it differently starts again from there; older chats without any of this still open.
+        store.resend(store.chat(store.current)!.messages[0].id, as: "And Porto?", in: store.current!); await wait(store)
+        XCTAssertEqual(store.chat(store.current)?.messages.count, 2)
+        XCTAssertEqual(store.chat(store.current)?.messages.first?.text, "And Porto?")
+        XCTAssertNotNil(try? JSONDecoder().decode(Chat.Message.self, from: Data(#"{"id":"\#(UUID())","role":"afterword","text":"a","date":0,"notes":[],"saved":[]}"#.utf8)))
     }
 
     func testWithLearningOffOnlyWhatYouAskIsRemembered() async {

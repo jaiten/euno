@@ -23,18 +23,30 @@ struct ChatView: View {
     @State private var sidebar = false
     @State private var path = NavigationPath()
     @FocusState private var typing: Bool
+    /// The message being said differently, if one is.
+    @State private var rewording: UUID?
+    /// Held, not watched: only the quotes redraw while one plays.
+    @State private var player = AudioPlayer()
 
     var body: some View {
         SideDrawer(isOpen: $sidebar, canSwipe: nav.tab == .chat && path.isEmpty, page: page,
                    drawer: ChatSidebar(store: store, isOpen: sidebar) { setSidebar(false) })
         .background(Theme.canvas)
         .foregroundStyle(Theme.ink, Theme.ink2, Theme.ink3)
-        .onChange(of: nav.tab) { _, tab in if tab != .chat { typing = false; sidebar = false; keepSpoken() } }
+        .onChange(of: nav.tab) { _, tab in if tab != .chat { typing = false; sidebar = false; player.stop(); keepSpoken() } }
         .onChange(of: nav.closeAll) { typing = false; sidebar = false; keepSpoken() }
         .onChange(of: phase) { _, now in if now == .background { keepSpoken() } }
         .onChange(of: nav.draft, initial: true) { _, text in if let text { draft = text; nav.draft = nil; path = NavigationPath() } }
         .onChange(of: sidebar) { _, open in if open { typing = false } }
-        .onDisappear { voice.cancel() }
+        .onChange(of: path.count) { player.stop() }
+        .onChange(of: store.current) { player.stop(); stopRewording() }
+        .onDisappear { voice.cancel(); player.stop() }
+    }
+
+    private func stopRewording() { if rewording != nil { rewording = nil; draft = "" } }
+
+    private func send(_ text: String) {
+        if let message = rewording, let id = store.current { rewording = nil; store.resend(message, as: text, in: id) } else { store.send(text) }
     }
 
     private func setSidebar(_ on: Bool) {
@@ -105,7 +117,8 @@ struct ChatView: View {
 
     private var starters: [String] {
         library.notes.contains(where: \.hasWords)
-            ? ["How have I been lately?", "What keeps coming up in my notes?", "Help me think something through"]
+            ? ["How have I been lately?", "What keeps coming up in my notes?"]
+                + (library.people.first.map { ["When did I last talk about \($0.name)?"] } ?? []) + ["Help me think something through"]
             : ["Help me think something through", "Ask me about my day"]
     }
 
@@ -116,11 +129,11 @@ struct ChatView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
                     ForEach(chat.messages) { message in
-                        MessageView(message: message, chat: chat.id, store: store)
+                        MessageView(message: message, chat: chat.id, last: message.id == chat.messages.last?.id, store: store, player: player) { reword(message) }
                     }
                     if let text = store.writing[chat.id] {
                         if text.isEmpty {
-                            Thinking(text: store.lookingUp.contains(chat.id) ? "Looking through your notes" : "Thinking")
+                            Thinking(text: store.doing[chat.id] ?? "Thinking")
                                 .transition(.opacity)
                         } else {
                             AnswerText(text: text, arriving: true)
@@ -147,6 +160,10 @@ struct ChatView: View {
             }
         }
         .id(chat.id)
+    }
+
+    private func reword(_ message: Chat.Message) {
+        rewording = message.id; draft = message.text; typing = true
     }
 
     // MARK: Writing
@@ -181,7 +198,26 @@ struct ChatView: View {
     private var written: some View {
         let answering = store.isAnswering(store.current)
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return HStack(alignment: .bottom, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
+            if rewording != nil {
+                HStack {
+                    Text("Editing your message").font(.footnote.weight(.medium)).foregroundStyle(Theme.ink2)
+                    Spacer()
+                    Button { stopRewording(); typing = false } label: {
+                        Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(Theme.ink2).frame(width: 40, height: 30).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("Stop editing")
+                }
+                .padding(.leading, 18).padding(.top, 8)
+            }
+            writing(answering: answering, empty: empty)
+        }
+        .animation(.snappy(duration: 0.2), value: answering || !empty)
+        .animation(.snappy(duration: 0.2), value: rewording)
+    }
+
+    private func writing(answering: Bool, empty: Bool) -> some View {
+        HStack(alignment: .bottom, spacing: 0) {
             TextField("Message", text: $draft, axis: .vertical)
                 .lineLimit(1...6).focused($typing)
                 .padding(.leading, 18).padding(.vertical, 15)
@@ -194,14 +230,13 @@ struct ChatView: View {
             if answering || !empty {
                 round(answering ? "stop.fill" : "arrow.up", filled: true) {
                     Haptics.tap()
-                    if answering { if let id = store.current { store.stop(id) } } else { let text = draft; draft = ""; store.send(text) }
+                    if answering { if let id = store.current { store.stop(id) } } else { let text = draft; draft = ""; send(text) }
                 }
                 .accessibilityLabel(answering ? "Stop" : "Send")
                 .transition(.scale.combined(with: .opacity))
             }
         }
         .padding(.trailing, 6)
-        .animation(.snappy(duration: 0.2), value: answering || !empty)
     }
 
     /// While you speak: throw it away, see it hear you, put it in the message, or send it straight off.
@@ -239,7 +274,7 @@ struct ChatView: View {
         Task {
             guard let words = await voice.finish() else { return }
             let text = draft.isEmpty ? words : draft.trimmingCharacters(in: .whitespacesAndNewlines) + " " + words
-            if send, nav.tab == .chat, !store.isAnswering(store.current) { draft = ""; store.send(text) } else { draft = text }
+            if send, nav.tab == .chat, !store.isAnswering(store.current) { draft = ""; self.send(text) } else { draft = text }
         }
     }
     /// Leaving mid-sentence: what you said waits in the message field.
@@ -329,10 +364,15 @@ private struct SpokenWave: View {
 private struct MessageView: View {
     let message: Chat.Message
     let chat: UUID
+    let last: Bool
     /// Not observed: an answer being written must not redraw every message above it.
     let store: ChatStore
+    let player: AudioPlayer
+    let reword: () -> Void
     @EnvironmentObject private var library: LibraryStore
-    @State private var open = false
+    /// Whether the notes are laid out; nil until you choose, when they are only if you asked to see them.
+    @State private var opened: Bool?
+    private var open: Bool { opened ?? (message.showNotes == true) }
 
     var body: some View {
         switch message.role {
@@ -341,16 +381,28 @@ private struct MessageView: View {
                 Text(message.text).foregroundStyle(Theme.ink)
                     .padding(.horizontal, 16).padding(.vertical, 11)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .contextMenu { copy }
+                    .contextMenu {
+                        copy
+                        if !store.isAnswering(chat) { Button(action: reword) { Label("Edit", systemImage: "pencil") } }
+                    }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.leading, 48)
                 if Companion.mentionsCrisis(message.text) { support }
             }
         case .afterword:
             VStack(alignment: .leading, spacing: 4) {
-                AnswerText(text: message.text).textSelection(.enabled).contextMenu { copy }
+                AnswerText(text: message.text).textSelection(.enabled).contextMenu {
+                    copy
+                    ShareLink(item: message.text)
+                    if last, !store.isAnswering(chat) { Button { store.again(chat) } label: { Label("Answer again", systemImage: "arrow.clockwise") } }
+                }
+                ForEach(message.quotes ?? [], id: \.self) { quote in
+                    if let note = library.notes.first(where: { $0.id == quote.note }) {
+                        SaidQuote(id: "\(message.id) \(quote.text)", quote: quote.text, note: note, url: library.audioURL(note), player: player)
+                    }
+                }
                 let used = message.notes.compactMap { id in library.notes.first { $0.id == id } }
-                if !used.isEmpty || !message.saved.isEmpty {
+                if !used.isEmpty || !message.saved.isEmpty || message.read != nil {
                     extras(notes: used.count, memories: message.saved.count)
                     if open {
                         VStack(alignment: .leading, spacing: 0) {
@@ -360,24 +412,37 @@ private struct MessageView: View {
                         .transition(.opacity)
                     }
                 }
+                if last, let next = message.next, !store.isAnswering(chat) {
+                    WrapLayout(spacing: 8) {
+                        ForEach(next, id: \.self) { text in
+                            Button { Haptics.tap(); store.send(text) } label: {
+                                Text(text).font(.subheadline.weight(.medium)).foregroundStyle(Theme.ink).multilineTextAlignment(.leading)
+                                    .padding(.horizontal, 14).padding(.vertical, 9)
+                                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                    }
+                    .padding(.top, 8)
+                }
             }
         }
     }
 
     /// "3 notes · 1 memory", closed until you ask, so the answer has the page.
     private func extras(notes: Int, memories: Int) -> some View {
-        let parts = [notes > 0 ? "\(notes) \(notes == 1 ? "note" : "notes")" : nil,
+        let parts = [message.read.map { "Read \($0) \($0 == 1 ? "note" : "notes")" }, notes > 0 ? "\(notes) \(message.read != nil ? "used" : notes == 1 ? "note" : "notes")" : nil,
                      memories > 0 ? "\(memories) \(memories == 1 ? "memory" : "memories") saved" : nil].compactMap { $0 }
-        return Button { Haptics.tap(); withAnimation(.snappy(duration: 0.25)) { open.toggle() } } label: {
+        return Button { Haptics.tap(); withAnimation(.snappy(duration: 0.25)) { opened = !open } } label: {
             HStack(spacing: 5) {
                 Text(parts.joined(separator: " \u{00B7} "))
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).rotationEffect(.degrees(open ? 180 : 0))
+                if notes + memories > 0 { Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).rotationEffect(.degrees(open ? 180 : 0)) }
             }
             .font(.footnote).foregroundStyle(Theme.ink2)
             .frame(minHeight: 32).padding(.trailing, 16)
             .contentShape(Rectangle().inset(by: -6))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).allowsHitTesting(notes + memories > 0)
         .accessibilityValue(open ? "Open" : "Closed")
     }
 
@@ -402,7 +467,7 @@ private struct MessageView: View {
             FeelingBar(mix: note.insight?.mix ?? [], fallback: Theme.line).frame(height: 14)
             Text(note.title).font(.footnote.weight(.medium)).foregroundStyle(Theme.ink).oneLine()
             Spacer(minLength: 8)
-            Text(note.recordedAt.formatted(.dateTime.month(.abbreviated).day())).font(.caption).foregroundStyle(Theme.ink2)
+            Text(note.recordedAt.formatted(.dateTime.month(.abbreviated).day().year())).font(.caption).foregroundStyle(Theme.ink2)
             Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.ink3)
         }
         .padding(.vertical, 9)
@@ -420,6 +485,49 @@ private struct MessageView: View {
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+/// Something you once said, to hear again. The date opens its note.
+private struct SaidQuote: View {
+    let id: String
+    let quote: String
+    let note: VoiceNote
+    let url: URL
+    @ObservedObject var player: AudioPlayer
+
+    var body: some View {
+        let playing = player.isPlaying && player.clip == id
+        HStack(alignment: .top, spacing: 12) {
+            Button { Haptics.tap(); play(playing) } label: {
+                Image(systemName: playing ? "stop.fill" : "play.fill").font(.footnote.weight(.semibold)).foregroundStyle(Theme.onFill)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 34, height: 34).background(Theme.accentFill, in: Circle()).contentShape(Circle().inset(by: -6))
+            }
+            .buttonStyle(PressStyle()).opacity(note.hasAudio ? 1 : 0.3).disabled(!note.hasAudio)
+            .accessibilityLabel(playing ? "Stop" : "Hear yourself say this")
+            VStack(alignment: .leading, spacing: 5) {
+                Text("\u{201C}\(quote)\u{201D}").font(.system(.body, design: .serif).italic()).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+                NavigationLink(value: note.id) {
+                    HStack(spacing: 4) {
+                        Text(note.recordedAt.formatted(.dateTime.month(.abbreviated).day().year()))
+                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+                    }
+                    .font(.footnote).foregroundStyle(Theme.ink2).contentShape(Rectangle().inset(by: -8))
+                }
+                .buttonStyle(.plain).accessibilityLabel("Open note, \(note.title)")
+                if player.clip == id, player.error != nil { Text("Couldn\u{2019}t play this recording").font(.caption).foregroundStyle(Theme.warning) }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(.top, 8)
+    }
+
+    private func play(_ playing: Bool) {
+        if playing { player.pause() }
+        else if let moment = SpokenMoment.find(quote: quote, in: note.segments, duration: note.duration) { player.play(moment, id: id, of: url) }
     }
 }
 
@@ -545,8 +653,8 @@ private struct ChatSidebar: View {
                         .background(Theme.accentFill, in: Capsule())
                 }
                 .buttonStyle(PressStyle())
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, 16).padding(.top, 10).padding(.bottom, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 16).padding(.top, 10).padding(.bottom, 4)
                 .background { BlurFade() }
             }
         }

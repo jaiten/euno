@@ -221,7 +221,7 @@ final class PeopleSortingTests: XCTestCase {
 
     func testFirstNamesStillCountAfterARename() {
         func words(_ id: String, _ name: String) -> [String] {
-            Person(id: id, name: name, notes: [], first: Date(), last: Date(), moods: [:], feelings: []).spokenWords.map { $0.lowercased() }
+            Person(id: id, name: name, notes: [], first: Date(), last: Date(), moods: [:], feelings: []).spoken.names.map { $0.lowercased() }
         }
         XCTAssertEqual(words("dev patel", "Devan"), ["devan", "dev patel", "dev"])
         XCTAssertEqual(words("dr. lin", "Dr. Lin"), ["dr. lin"])

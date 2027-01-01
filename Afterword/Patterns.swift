@@ -14,8 +14,34 @@ struct Pattern: Codable, Identifiable, Hashable {
 struct PatternBook: Codable {
     var items: [Pattern] = []
     var dismissed: [String] = []
+    /// Titles you swiped off the You page. They stay on the page with every pattern. Optional: older saves don't have it.
+    var hidden: [String]? = nil
     var fingerprint = ""
     var generatedAt = Date.distantPast
+}
+
+extension PatternBook {
+    /// At most this many on the You page.
+    static let front = 3
+    func isHidden(_ pattern: Pattern) -> Bool { hidden?.contains(pattern.title.lowercased()) == true }
+    var open: [Pattern] { items.filter { !isHidden($0) } }
+    var away: [Pattern] { items.filter(isHidden) }
+
+    mutating func hide(_ pattern: Pattern, _ on: Bool) {
+        var titles = hidden ?? []
+        titles.removeAll { $0 == pattern.title.lowercased() }
+        if on { titles.append(pattern.title.lowercased()) }
+        hidden = titles
+    }
+
+    /// What was just found takes the place of what was there, but the ones you put away are kept.
+    mutating func replace(with found: [Pattern]) {
+        let gone = Set(dismissed.map { $0.lowercased() }), new = Set(found.map { $0.title.lowercased() })
+        let kept = away.filter { !new.contains($0.title.lowercased()) }.prefix(20)
+        items = found.filter { !gone.contains($0.title.lowercased()) } + kept
+        let titles = Set(items.map { $0.title.lowercased() })
+        hidden = hidden?.filter(titles.contains)
+    }
 }
 
 /// Finds patterns: what goes with what is counted here on the phone, then the AI reads the notes with those counts beside them.
@@ -158,11 +184,13 @@ extension LibraryStore {
         guard let reply, let object = CloudAI.jsonObject(in: reply),
               let found = PatternFinder.parse(object, notes: notes, hasCounts: !counts.isEmpty) else { patternsFailedAt = Date(); return }
         patternsFailedAt = nil
-        let gone = Set(patterns.dismissed.map { $0.lowercased() })
-        patterns.items = found.filter { !gone.contains($0.title.lowercased()) }
+        patterns.replace(with: found)
         patterns.fingerprint = fingerprint; patterns.generatedAt = Date()
         savePatterns()
     }
+
+    /// Off the You page, or back on it.
+    func hidePattern(_ pattern: Pattern, _ on: Bool) { patterns.hide(pattern, on); savePatterns() }
 
     /// "Not right": gone, and not brought back.
     func dismissPattern(_ id: UUID) {
@@ -180,8 +208,7 @@ struct YouView: View {
     @ObservedObject private var health = HealthSync.shared
     @State private var path = NavigationPath()
     @State private var scroll = OnScreen()
-    @State private var allPatterns = false
-    enum Page: Hashable { case trends, people, memory, settings, health }
+    enum Page: Hashable { case trends, people, memory, settings, health, patterns }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -222,6 +249,7 @@ struct YouView: View {
                 case .memory: AISettingsView()
                 case .settings: SettingsView()
                 case .health: HealthView()
+                case .patterns: PatternsView()
                 }
             }
             .navigationDestination(for: Pattern.self) { PatternView(pattern: $0) }
@@ -238,23 +266,12 @@ struct YouView: View {
     }
 
     @ViewBuilder private var patterns: some View {
-        let found = library.patterns.items
+        let found = library.patterns.items, open = library.patterns.open
         Section {
             if !found.isEmpty {
-                ForEach(allPatterns ? found : Array(found.prefix(3))) { pattern in
-                    NavigationLink(value: pattern) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(pattern.title).font(Theme.Fonts.rowTitle)
-                            Text(pattern.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button { withAnimation { library.dismissPattern(pattern.id) } } label: { Label("Not right", systemImage: "hand.thumbsdown") }.tint(Theme.ink2)
-                    }
-                }
-                if found.count > 3, !allPatterns {
-                    Button { withAnimation(.snappy) { allPatterns = true } } label: { Text("\(found.count - 3) more").foregroundStyle(Theme.accent) }
+                ForEach(open.prefix(PatternBook.front)) { PatternRow(pattern: $0) }
+                if found.count > min(open.count, PatternBook.front) {
+                    NavigationLink(value: Page.patterns) { row("All patterns", "square.stack", "\(found.count)") }
                 }
             } else if library.findingPatterns {
                 HStack(spacing: 10) { ProgressView(); Text("Reading across your notes…").foregroundStyle(.secondary) }
@@ -286,6 +303,48 @@ struct YouView: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A pattern in a list. Swipe left to put it away, right to say it's wrong.
+struct PatternRow: View {
+    let pattern: Pattern
+    @EnvironmentObject private var library: LibraryStore
+    var body: some View {
+        let hidden = library.patterns.isHidden(pattern)
+        NavigationLink(value: pattern) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(pattern.title).font(Theme.Fonts.rowTitle)
+                Text(pattern.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+            .padding(.vertical, 4)
+        }
+        .swipeActions(edge: .trailing) {
+            Button { withAnimation { library.hidePattern(pattern, !hidden) } } label: {
+                Label(hidden ? "Show" : "Hide", systemImage: hidden ? "eye" : "eye.slash").foregroundStyle(.white)
+            }.tint(Theme.ink3)
+        }
+        .swipeActions(edge: .leading) {
+            Button { withAnimation { library.dismissPattern(pattern.id) } } label: { Label("Not right", systemImage: "hand.thumbsdown").foregroundStyle(.white) }.tint(Theme.ink2)
+        }
+    }
+}
+
+/// Every pattern, with the ones you took off the You page underneath.
+struct PatternsView: View {
+    @EnvironmentObject private var library: LibraryStore
+    var body: some View {
+        let open = library.patterns.open, away = library.patterns.away
+        CardList {
+            if !open.isEmpty { Section { ForEach(open) { PatternRow(pattern: $0) } } }
+            if !away.isEmpty { Section { ForEach(away) { PatternRow(pattern: $0) } } header: { SectionLabel("Hidden from You") } }
+            if open.isEmpty, away.isEmpty { ContentUnavailableView("No patterns yet", systemImage: "square.stack").listRowBackground(Color.clear) }
+        }
+        .listStyle(.insetGrouped)
+        .edgeFades()
+        .navigationTitle("Patterns")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await library.findPatternsIfNeeded(force: true) }
     }
 }
 
