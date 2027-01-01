@@ -21,13 +21,13 @@ final class SpeechService {
     }
 
     /// Transcribes a recording: the newer transcriber on the whole file when it's available, otherwise
-    /// (or if it fails) the older recognizer on 45-second chunks, written and deleted one at a time. `status` reports progress to show.
-    func transcribe(file: URL, status: (String) -> Void) async throws -> [TranscriptSegment] {
+    /// (or if it fails) the older recognizer on 45-second chunks, written and deleted one at a time. `most` is how many words a phrase may have. `status` reports progress to show.
+    func transcribe(file: URL, most: Int = 10, status: (String) -> Void) async throws -> [TranscriptSegment] {
         #if compiler(>=6.2)
         if #available(iOS 26, *), Self.modernAvailable {
             do {
                 status("Transcribing")
-                return try await ModernTranscriber.transcribe(file, download: { status("Downloading speech model") })
+                return try await ModernTranscriber.transcribe(file, most: most, download: { status("Downloading speech model") })
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -108,7 +108,7 @@ final class SpeechService {
 /// is a one-time system download shared with other apps.
 @available(iOS 26, *)
 enum ModernTranscriber {
-    static func transcribe(_ url: URL, locale: Locale = .current, download: () -> Void = {}) async throws -> [TranscriptSegment] {
+    static func transcribe(_ url: URL, locale: Locale = .current, most: Int = 10, download: () -> Void = {}) async throws -> [TranscriptSegment] {
         var supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
         if supported == nil { supported = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) }
         guard let supported else { throw CocoaError(.featureUnsupported) }
@@ -129,7 +129,7 @@ enum ModernTranscriber {
                 }
                 // Timed word by word, so a name in a long sentence can be played from where it's said.
                 if words.contains(where: { $0.start != nil }) {
-                    var phrases = TranscriptSegment.phrases(words)
+                    var phrases = TranscriptSegment.phrases(words, most: most)
                     if let first = phrases.first, first.start == 0 { phrases[0].start = max(0, result.range.start.seconds.isFinite ? result.range.start.seconds : 0) }
                     segments += phrases
                 } else if let segment = segment(text: String(result.text.characters), start: result.range.start) { segments.append(segment) }

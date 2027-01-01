@@ -21,6 +21,13 @@ final class SmartSearchTests: XCTestCase {
         XCTAssertTrue(q.topics[0].contains("boss"))
     }
 
+    func testSeveralMonthsAreAllOfThem() {
+        let all = SmartSearch.parse("how did work change from October to December", now: date(2027, 1, 1), calendar: cal).range
+        XCTAssertEqual(all?.start, cal.startOfDay(for: date(2026, 10, 1))); XCTAssertEqual(all?.contains(date(2026, 12, 30)), true)
+        let years = SmartSearch.parse("between november 2025 and february 2026", now: date(2027, 1, 1), calendar: cal).range
+        XCTAssertEqual(years?.start, cal.startOfDay(for: date(2025, 11, 1))); XCTAssertEqual(years?.contains(date(2026, 2, 27)), true); XCTAssertEqual(years?.contains(date(2026, 3, 2)), false)
+    }
+
     func testMonthStillAheadMeansLastYear() {
         let q = SmartSearch.parse("what did I say in november", now: date(2026, 3, 1), calendar: cal)
         XCTAssertEqual(q.rangeLabel, "November 2025")

@@ -242,7 +242,6 @@ struct HistoryView: View {
     private func show(_ date: Date) {
         withAnimation(.snappy) { month = min(date, Date()); picked = nil }
     }
-    private func beside(_ step: Int) -> Date { calendar.date(byAdding: .month, value: step, to: span.start) ?? span.start }
 
     // MARK: Calendar
 
@@ -274,12 +273,18 @@ struct HistoryView: View {
             }
             .foregroundStyle(Theme.ink)
             .buttonStyle(.plain)
-            Turnable(on: nav.tab == .history && path.isEmpty, page: grid(span.start, days), before: grid(beside(-1), index(beside(-1))),
-                     after: isThisMonth ? nil : grid(beside(1), index(beside(1))), asked: $asked) { step in
-                month = beside(step); picked = nil
+            // Months counted from this one, back as far as anyone's notes go.
+            Turnable(on: nav.tab == .history && path.isEmpty, index: back(span.start), pages: -2_400...0, asked: $asked) { page in
+                month = start(page); picked = nil
+            } page: { page in
+                let first = start(page)
+                grid(first, first == span.start ? days : index(first))
             }
         }
     }
+    private var thisMonth: Date { calendar.dateInterval(of: .month, for: Date())?.start ?? Date() }
+    private func start(_ page: Int) -> Date { calendar.date(byAdding: .month, value: page, to: thisMonth) ?? thisMonth }
+    private func back(_ start: Date) -> Int { min(0, calendar.dateComponents([.month], from: thisMonth, to: start).month ?? 0) }
 
     private func index(_ start: Date) -> [Date: DayEntries] {
         guard let span = calendar.dateInterval(of: .month, for: start) else { return [:] }

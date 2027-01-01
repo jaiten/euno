@@ -119,8 +119,6 @@ struct PeopleView: View {
     @State private var pairs: [[String]] = []
     @State private var reviewing: Review?
     private struct Review: Identifiable { let id = UUID(); let pairs: [[String]]; let start: Int }
-    /// The suggestion on show.
-    @State private var showing: [String]?
     private struct Basis: Equatable { let ids: [String]; let relations: [String?]; let edits: PeopleEdits }
 
     var body: some View {
@@ -140,7 +138,11 @@ struct PeopleView: View {
                                        description: Text("The people you talk about show up here."))
                     .listRowBackground(Color.clear)
             } else {
-                if search.isEmpty, group == nil, !open.isEmpty { Section { suggestions(open, everyone) } }
+                if search.isEmpty, group == nil, !open.isEmpty { Section {
+                    Suggestions(pairs: open, people: Dictionary(everyone.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })) {
+                        reviewing = Review(pairs: open, start: $0)
+                    }
+                } }
                 Section {
                     ForEach(people) { person in
                         NavigationLink(value: person.id) { PersonRow(person: person) }
@@ -213,53 +215,56 @@ struct PeopleView: View {
             .buttonStyle(PillButtonStyle(filled: on))
             .accessibilityAddTraits(on ? .isSelected : [])
     }
+}
 
-    /// Every pair that might be one person, side by side: swipe to skip one or go back.
-    private func suggestions(_ open: [[String]], _ everyone: [Person]) -> some View {
-        let byID = Dictionary(everyone.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(spacing: 0) {
-                ForEach(Array(open.enumerated()), id: \.element) { index, pair in
-                    if let a = byID[pair[0]], let b = byID[pair[1]] {
-                        doubles(a, b, open, index).padding(.horizontal, 18).padding(.vertical, 16)
-                            .containerRelativeFrame(.horizontal, alignment: .leading)
-                    }
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $showing)
-        .scrollDisabled(open.count < 2)
-        .fixedSize(horizontal: false, vertical: true)
-        .sensoryFeedback(.selection, trigger: showing)
-        .listRowInsets(EdgeInsets())
+/// Pairs that might be one person, one at a time: swipe to skip one or go back.
+/// It keeps its place to itself, so the list around it isn't rebuilt as the cards move.
+private struct Suggestions: View {
+    let pairs: [[String]]
+    let people: [String: Person]
+    let compare: (Int) -> Void
+    @EnvironmentObject private var library: LibraryStore
+    @State private var index = 0
+    @State private var asked: Int?
+
+    var body: some View {
+        // A merge takes its pair away, and the next one moves up into its place.
+        let now = min(index, pairs.count - 1)
+        Turnable(on: pairs.count > 1, index: now, pages: 0...max(0, pairs.count - 1), asked: $asked) { index = $0 } page: { card($0) }
+            .clipped()
+            .listRowInsets(EdgeInsets())
+            .accessibilityAction(named: "Next") { asked = 1 }
+            .accessibilityAction(named: "Previous") { asked = -1 }
     }
 
     /// Two names that look like one person: merge them, look closer, or say they're not.
-    private func doubles(_ a: Person, _ b: Person, _ open: [[String]], _ index: Int) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                HStack(spacing: -8) {
-                    PersonAvatar(name: a.name, size: 38, shares: a.shares)
-                    PersonAvatar(name: b.name, size: 38, shares: b.shares)
+    @ViewBuilder private func card(_ index: Int) -> some View {
+        if pairs.indices.contains(index), let a = people[pairs[index][0]], let b = people[pairs[index][1]] {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    HStack(spacing: -8) {
+                        PersonAvatar(name: a.name, size: 38, shares: a.shares)
+                        PersonAvatar(name: b.name, size: 38, shares: b.shares)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        // One line each, so every suggestion is the same height.
+                        Text("\(a.name) and \(b.name)").font(Theme.Fonts.rowTitle).lineLimit(1).minimumScaleFactor(0.75)
+                        Text("Same person?").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    if pairs.count > 1 {
+                        Text("\(index + 1) of \(pairs.count)").font(.footnote.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+                    }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    // One line each, so every suggestion is the same height.
-                    Text("\(a.name) and \(b.name)").font(Theme.Fonts.rowTitle).lineLimit(1).minimumScaleFactor(0.75)
-                    Text("Same person?").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 8) {
+                    Button("Compare") { compare(index) }.buttonStyle(PillButtonStyle(filled: true))
+                    Button("Merge") { Haptics.done(); withAnimation { library.mergePeople([b.id], into: a.id) } }.buttonStyle(PillButtonStyle())
+                    Button("Keep both") { withAnimation { library.keepApart(a.id, b.id) } }.buttonStyle(PillButtonStyle())
                 }
-                Spacer(minLength: 0)
-                if open.count > 1 {
-                    Text("\(index + 1) of \(open.count)").font(.footnote.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
-                }
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             }
-            HStack(spacing: 8) {
-                Button("Compare") { reviewing = Review(pairs: open, start: index) }.buttonStyle(PillButtonStyle(filled: true))
-                Button("Merge") { Haptics.done(); withAnimation { library.mergePeople([b.id], into: a.id) } }.buttonStyle(PillButtonStyle())
-                Button("Keep both") { withAnimation { library.keepApart(a.id, b.id) } }.buttonStyle(PillButtonStyle())
-            }
-            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+            .padding(.horizontal, 18).padding(.vertical, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

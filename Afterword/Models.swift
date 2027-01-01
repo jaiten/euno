@@ -93,6 +93,8 @@ struct VoiceNote: Codable, Identifiable {
     /// How many times the AI couldn't read this note for a reason that won't fix itself. After a few, it's left alone.
     var aiFailures: Int? = nil
     static let aiFailureLimit = 3
+    /// Its older, loosely timed transcript has been matched to the recording again (or couldn't be).
+    var timed: Bool? = nil
     /// You chose to keep only the words: the recording itself has been deleted.
     var audioRemoved: Bool? = nil
     var hasAudio: Bool { audioRemoved != true }

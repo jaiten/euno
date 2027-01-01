@@ -425,6 +425,9 @@ final class LibraryStore: ObservableObject {
     /// What recordings sound like, to recognise the same one in a different file.
     let soundPrints = SoundPrints()
 
+    /// Older notes are being listened to again for their word times.
+    var retiming = false
+
     @Published private(set) var compacting = false
     /// Once a note has been transcribed and measured, its audio is re-encoded at voice quality so 800 imports
     /// don't take gigabytes. It doesn't wait for the AI: that can be days behind on the free allowance.
@@ -576,6 +579,7 @@ final class LibraryStore: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed != notes[index].transcript else { return }
         notes[index].segments = trimmed.isEmpty ? [] : [TranscriptSegment(start: 0, text: trimmed)]
+        notes[index].timed = nil
         notes[index].sentiment = TextAnalysis.sentiment(trimmed)
         notes[index].features = nil
         // With a transcript, the queue skips speech recognition and only measures the audio and reflects.

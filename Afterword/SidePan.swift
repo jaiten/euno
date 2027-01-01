@@ -45,12 +45,22 @@ struct SidePan: UIViewRepresentable {
         override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
             guard gesture === recognizer else { return super.gestureRecognizerShouldBegin(gesture) }
             guard let pan, pan.on, bounds.contains(recognizer.location(in: self)) else { return false }
-            let speed = recognizer.velocity(in: self)
+            // A quick flick can begin before it has a speed; how far it's gone says the same.
+            var speed = recognizer.velocity(in: self)
+            if abs(speed.x) + abs(speed.y) < 1 { speed = recognizer.translation(in: self) }
             return abs(speed.x) > abs(speed.y) * 1.3 && pan.starts(speed.x < 0 ? -1 : 1)
         }
 
+        /// Only touches that land here, so nothing elsewhere ever waits for it.
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            pan?.on == true && bounds.contains(touch.location(in: self))
+        }
+
         func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            pan?.first == true && (other.delegate as? Catcher)?.pan?.first == false
+            if let catcher = other.delegate as? Catcher { return pan?.first == true && catcher.pan?.first == false }
+            // Going back a screen by swiping anywhere on it waits until this has had its chance, or the two move at once.
+            // iOS counts that as an edge swipe too, so it's where the finger landed that tells the real ones apart.
+            return other is UIPanGestureRecognizer && !(other.view is UIScrollView) && gesture.location(in: nil).x > 24
         }
 
         @objc private func swiped() {
@@ -120,58 +130,114 @@ struct SideDrawer<Page: View, Drawer: View>: View {
 }
 
 /// Pages you turn sideways, like a calendar's months: the next one comes in beside the one leaving, under your finger.
+/// Each page keeps its own place in the row, so another swipe or tap can take over while one is still moving.
 struct Turnable<Page: View>: View {
     let on: Bool
-    let page: Page
-    let before: Page
-    /// Nil when there's nothing further on; the page then only leans.
-    let after: Page?
+    /// The page on show, and the pages there are.
+    let index: Int
+    let pages: ClosedRange<Int>
     /// Set to -1 or 1 to turn it without a swipe.
     @Binding var asked: Int?
-    let turned: (Int) -> Void
+    /// Told once the pages have come to rest, so whatever depends on it isn't worked out while they move.
+    let rested: (Int) -> Void
+    @ViewBuilder let page: (Int) -> Page
+    /// Where it's heading, which is ahead of `index` until it rests there.
+    @State private var at: Int
+
+    init(on: Bool, index: Int, pages: ClosedRange<Int>, asked: Binding<Int?>, rested: @escaping (Int) -> Void, @ViewBuilder page: @escaping (Int) -> Page) {
+        self.on = on; self.index = index; self.pages = pages; _asked = asked; self.rested = rested; self.page = page
+        _at = State(initialValue: index)
+    }
+
+    var body: some View {
+        let now = min(max(at, pages.lowerBound), pages.upperBound)
+        // Everything between where it was and where it's going, and one more either side, ready to slide in.
+        let first = max(pages.lowerBound, min(index, now) - 1), last = min(pages.upperBound, max(index, now) + 1)
+        PageSlider(on: on, at: now, index: index, pages: pages, shown: (first...max(first, last)).map { .init(id: $0, view: page($0)) },
+                   asked: $asked, go: { at = $0 }, rested: { if $0 != index { rested($0) } })
+            .onChange(of: index) { _, new in if new != at { at = new } }
+    }
+}
+
+/// The moving part of `Turnable`. It alone redraws as your finger moves.
+private struct PageSlider<Page: View>: View {
+    struct Item: Identifiable { let id: Int; let view: Page }
+    let on: Bool
+    let at: Int, index: Int
+    let pages: ClosedRange<Int>
+    let shown: [Item]
+    @Binding var asked: Int?
+    let go: (Int) -> Void
+    let rested: (Int) -> Void
     @State private var lean: CGFloat = 0
     @State private var width: CGFloat = 0
-    @State private var turning = false
-    /// Tapped again before the last turn finished: done next, so quick taps aren't lost.
-    @State private var waiting: Int?
+    /// Kept out of the view's state: changing it must not redraw the pages in the middle of a move.
+    private final class Motion { var turn = 0, resting = true }
+    @State private var motion = Motion()
+    /// Wide enough that the next page doesn't show in the margins.
+    private let gap: CGFloat = 24
     @Environment(\.accessibilityReduceMotion) private var still
 
     var body: some View {
-        page
-            .offset(x: lean)
-            .overlay(alignment: .top) { if lean > 0 { before.offset(x: lean - width).allowsHitTesting(false).accessibilityHidden(true) } }
-            .overlay(alignment: .top) { if lean < 0, let after { after.offset(x: lean + width).allowsHitTesting(false).accessibilityHidden(true) } }
-            .background {
-                GeometryReader { geo in Color.clear.onChange(of: geo.size.width, initial: true) { _, now in width = now } }
-            }
-            .background {
-                SidePan(on: on && !turning, moved: { lean = $0 < 0 && after == nil ? $0 * 0.2 : min(max($0, -width), width) }) { end in
-                    let way = (end?.heading ?? 0) < 0 ? 1 : -1
-                    if let end, abs(end.heading) > width * 0.35, end.distance * end.heading > 0 { turn(way) } else { settle() }
-                }
-            }
-            .onChange(of: asked) { _, way in if let way { asked = nil; turn(way) } }
-    }
-
-    private func settle() { withAnimation(.snappy(duration: 0.3)) { lean = 0 } }
-
-    private func turn(_ way: Int) {
-        guard !turning else { waiting = way; return }
-        guard way < 0 || after != nil else { return settle() }
-        Haptics.select()
-        if still { lean = 0; turned(way); return }
-        turning = true
-        // The page coming in has to be on screen before it can slide.
-        if lean == 0 { lean = way < 0 ? 0.5 : -0.5 }
-        DispatchQueue.main.async {
-            withAnimation(.snappy(duration: 0.3), completionCriteria: .logicallyComplete) { lean = way < 0 ? width : -width } completion: {
-                // It's exactly where the real page will be, so the swap can't be seen.
-                var swap = Transaction(); swap.disablesAnimations = true
-                withTransaction(swap) { lean = 0; turned(way) }
-                turning = false
-                if let next = waiting { waiting = nil; DispatchQueue.main.async { turn(next) } }
+        PageStack {
+            ForEach(shown) { item in
+                item.view
+                    .geometryGroup() // Moves as one piece, whatever's animating inside it
+                    .offset(x: CGFloat(item.id) * (width + gap)) // Its own place, which never changes
+                    .layoutValue(key: PageStack.Sizes.self, value: item.id == index)
+                    .allowsHitTesting(item.id == at)
+                    .accessibilityHidden(item.id != at)
+                    .transition(.identity)
             }
         }
+        // Only the row as a whole moves, so a page added halfway through a move is in step with the rest.
+        .offset(x: lean - CGFloat(at) * (width + gap))
+        .background {
+            GeometryReader { geo in Color.clear.onChange(of: geo.size.width, initial: true) { _, now in width = now } }
+        }
+        .background {
+            // While the pages move, every swipe is for them. At the first page, a swipe back is left to the screen.
+            SidePan(on: on, starts: { $0 < 0 || at > pages.lowerBound || !motion.resting }, moved: drag) { end in
+                let way = (end?.heading ?? 0) < 0 ? 1 : -1
+                let far = end.map { abs($0.heading) > width * 0.35 && $0.distance * $0.heading > 0 } ?? false
+                // A moment later, so it isn't mixed up with the button under the finger letting go.
+                DispatchQueue.main.async { move(far ? way : 0) }
+            }
+        }
+        .onChange(of: asked) { _, way in if let way { asked = nil; move(way) } }
+    }
+
+    private func drag(_ distance: CGFloat) {
+        let end = distance < 0 ? at == pages.upperBound : at == pages.lowerBound
+        let to = end ? distance * 0.2 : min(max(distance, -width), width)
+        // Caught while still moving: ease to the finger rather than jump to it.
+        if motion.resting { lean = to } else { withAnimation(.interactiveSpring(response: 0.16, dampingFraction: 1)) { lean = to } }
+    }
+
+    private func move(_ way: Int) {
+        let to = min(max(at + way, pages.lowerBound), pages.upperBound)
+        if to != at { Haptics.select() }
+        motion.turn += 1
+        let mine = motion.turn
+        if still { lean = 0; go(to); DispatchQueue.main.async { rested(to) }; return }
+        motion.resting = false
+        withAnimation(.snappy(duration: 0.3), completionCriteria: .logicallyComplete) { lean = 0; go(to) } completion: {
+            guard mine == motion.turn else { return }
+            motion.resting = true
+            var quiet = Transaction(); quiet.disablesAnimations = true
+            withTransaction(quiet) { rested(to) }
+        }
+    }
+}
+
+/// Pages on top of each other, as tall as the one that counts.
+private struct PageStack: Layout {
+    struct Sizes: LayoutValueKey { static let defaultValue = false }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        (subviews.first { $0[Sizes.self] } ?? subviews.first)?.sizeThatFits(.init(width: proposal.width, height: nil)) ?? .zero
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for view in subviews { view.place(at: bounds.origin, proposal: .init(width: bounds.width, height: nil)) }
     }
 }
 

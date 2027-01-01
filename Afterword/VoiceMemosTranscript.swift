@@ -7,13 +7,13 @@ import Foundation
 /// where each text run is followed by the index of its attributes (the time range it was spoken).
 /// The format is undocumented, so anything unexpected returns nil and the app transcribes instead.
 enum VoiceMemosTranscript {
-    static func segments(in url: URL) -> [TranscriptSegment]? {
+    static func segments(in url: URL, most: Int = 10) -> [TranscriptSegment]? {
         guard let payload = tsrpPayload(in: url) else { return nil }
-        return segments(fromJSON: payload)
+        return segments(fromJSON: payload, most: most)
     }
 
     /// Turns the tsrp JSON into segments, merging word-level runs into short phrases.
-    static func segments(fromJSON data: Data) -> [TranscriptSegment]? {
+    static func segments(fromJSON data: Data, most: Int = 10) -> [TranscriptSegment]? {
         // Some files put a few bytes before the JSON; start at the first brace.
         guard let brace = data.firstIndex(of: UInt8(ascii: "{")),
               let object = try? JSONSerialization.jsonObject(with: data[brace...]) as? [String: Any],
@@ -38,7 +38,7 @@ enum VoiceMemosTranscript {
         let text = words.map(\.text).joined()
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
 
-        return TranscriptSegment.phrases(words)
+        return TranscriptSegment.phrases(words, most: most)
     }
 
     // MARK: MP4 box walking

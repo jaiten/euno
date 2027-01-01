@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var nav: Navigator
+    @Environment(\.scenePhase) private var phase
     @State private var query = ""
     /// Search results, worked out once you pause typing rather than on every key and every redraw.
     @State private var hits: [NoteSearch.Hit] = []
@@ -200,6 +201,13 @@ struct LibraryView: View {
             }
             // On its own, not behind the AI's backlog: tidying up and shrinking recordings needs no AI.
             .task(id: "\(library.shrinkable)|\(library.reflecting.count)") { await Task { await library.compactAudioIfNeeded() }.value }
+            // Last in line: only while the app is open with nothing else going on.
+            .task(id: "\(library.untimed > 0)|\(library.processing)|\(library.importing)|\(phase == .active)") {
+                guard phase == .active, library.untimed > 0, !library.processing, Retiming.available else { return }
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled else { return }
+                await Task { await library.retimeNotes() }.value
+            }
             .onChange(of: nav.closeAll) { bringingIn = false; openWeek = nil; showProgress = false; importer = false; showActivity = false }
             // Tapping Notes again: back from a note, then to the top, then into search, all from the bottom of the screen.
             .onChange(of: nav.again) {

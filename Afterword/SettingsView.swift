@@ -42,6 +42,7 @@ struct SettingsView: View {
                 } label: { row("Speed", "gauge.with.dots.needle.50percent") }
                 .tint(Theme.ink2)
                 Toggle(isOn: $skipSilence) { row("Skip silences", "forward.end") }
+                if library.untimed > 0 { row("Timing older notes", "text.word.spacing", "\(library.untimed.formatted()) left") }
             } header: { SectionLabel("Playback") }
             Section {
                 Button {

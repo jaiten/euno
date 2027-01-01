@@ -71,13 +71,19 @@ enum SmartSearch {
 
         // "May" is also a verb, so it only counts as the month after "in" or before a year.
         let saysMay = text.contains("in may") || words.indices.contains { words[$0] == "may" && $0 + 1 < words.count && Int(words[$0 + 1]) != nil }
-        if let month = months.first(where: { m in m.number == 5 ? saysMay : m.names.contains { words.contains($0) } }) {
-            // A month without a year means the most recent one: October asked in March is last October.
-            var y = year ?? thisYear
-            if year == nil, month.number > calendar.component(.month, from: now) { y -= 1 }
-            if let first = calendar.date(from: DateComponents(year: y, month: month.number, day: 1)), let span = interval(.month, containing: first) {
-                range = span; label = first.formatted(.dateTime.month(.wide).year())
-            }
+        // Every month named, with its year: the one right after it, or else the most recent (October asked in March is last October).
+        let named: [DateInterval] = words.indices.compactMap { i in
+            guard let month = months.first(where: { $0.names.contains(words[i]) }), month.number != 5 || saysMay else { return nil }
+            let own = i + 1 < words.count ? Int(words[i + 1]).flatMap { (1990...2100).contains($0) ? $0 : nil } : nil
+            var y = own ?? year ?? thisYear
+            if own == nil, year == nil, month.number > calendar.component(.month, from: now) { y -= 1 }
+            return calendar.date(from: DateComponents(year: y, month: month.number, day: 1)).flatMap { interval(.month, containing: $0) }
+        }
+        if let first = named.min(by: { $0.start < $1.start }), let last = named.max(by: { $0.start < $1.start }) {
+            // "October to December" is all three.
+            range = DateInterval(start: first.start, end: last.end)
+            label = first.start.formatted(.dateTime.month(.wide).year())
+            if last != first { label! += " to " + last.start.formatted(.dateTime.month(.wide).year()) }
         } else if text.contains("last week") || text.contains("past week") {
             if let ago = calendar.date(byAdding: .weekOfYear, value: -1, to: now) { range = interval(.weekOfYear, containing: ago); label = "last week" }
         } else if text.contains("this week") {

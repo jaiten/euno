@@ -123,6 +123,8 @@ extension LibraryStore {
             // Renaming to someone who already exists is a merge.
             let existing = edits.key(for: name)
             if existing != key, people.contains(where: { $0.id == existing }) {
+                // They go by the name you just chose, not one you'd given the other before.
+                if edits.names[existing] == nil { edits.names[existing] = people.first { $0.id == existing }?.name ?? name }
                 edits.merge(key, into: existing)
             } else {
                 edits.rename(key, to: name, from: people.first { $0.id == key }?.name)

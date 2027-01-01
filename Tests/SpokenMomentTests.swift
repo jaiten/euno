@@ -129,6 +129,12 @@ final class PeopleNamesTests: XCTestCase {
         XCTAssertEqual(library.people.map(\.name), ["Priya"]); XCTAssertEqual(library.people[0].otherNames, ["dev", "devan"])
     }
 
+    func testRenamingToSomeoneTakesTheirName() {
+        let library = library([note("Dev was late", ["Dev"]), note("Priya too", ["Priya"])])
+        library.renamePerson("dev", to: "Ti"); library.renamePerson("dev", to: "priya")
+        XCTAssertEqual(library.people.map(\.name), ["Priya"])
+    }
+
     func testNamesFillInOnceThreeAreLeft() {
         let library = library([note("x", ["Maya", "Mark", "Mary", "Mateo"]), note("y", ["Sam Maddox"])])
         XCTAssertEqual(library.peopleStarting("M", besides: []).count, 0, "five could still be meant")

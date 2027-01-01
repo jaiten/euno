@@ -270,9 +270,7 @@ struct YouView: View {
         Section {
             if !found.isEmpty {
                 ForEach(open.prefix(PatternBook.front)) { PatternRow(pattern: $0) }
-                if found.count > min(open.count, PatternBook.front) {
-                    NavigationLink(value: Page.patterns) { row("All patterns", "square.stack", "\(found.count)") }
-                }
+                if open.isEmpty { Text("All hidden").font(.subheadline).foregroundStyle(.secondary) }
             } else if library.findingPatterns {
                 HStack(spacing: 10) { ProgressView(); Text("Reading across your notes…").foregroundStyle(.secondary) }
             } else {
@@ -287,8 +285,19 @@ struct YouView: View {
             }
         } header: {
             HStack {
-                SectionLabel("Patterns", ai: true)
-                Spacer()
+                if found.isEmpty { SectionLabel("Patterns", ai: true) } else {
+                    Button { path.append(Page.patterns) } label: {
+                        HStack(spacing: 6) {
+                            SectionLabel("Patterns", ai: true)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink3)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).accessibilityLabel("All patterns, \(found.count)")
+                    .padding(.vertical, -10)
+                }
+                if found.isEmpty { Spacer() }
                 if library.findingPatterns, !found.isEmpty { ProgressView().controlSize(.small) }
             }
         }
@@ -324,7 +333,8 @@ struct PatternRow: View {
                 Label(hidden ? "Show" : "Hide", systemImage: hidden ? "eye" : "eye.slash").foregroundStyle(.white)
             }.tint(Theme.ink3)
         }
-        .swipeActions(edge: .leading) {
+        // Never all the way by itself: swiping back a screen starts the same way, and this can't be undone.
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
             Button { withAnimation { library.dismissPattern(pattern.id) } } label: { Label("Not right", systemImage: "hand.thumbsdown").foregroundStyle(.white) }.tint(Theme.ink2)
         }
     }

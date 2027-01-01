@@ -95,7 +95,7 @@ struct ChatReply: Equatable {
                 case "SHOW NOTES:": show += value.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
                 case "FOLLOW UP:":
                     // One that asks them something isn't theirs to send.
-                    if value.range(of: #"\b(your|do you|did you|are you|were you|have you|would you like)\b"#, options: [.regularExpression, .caseInsensitive]) == nil {
+                    if value.range(of: #"\b(your|yourself|you['\x{2019}](re|ve|d|ll)|do you|did you|are you|were you|have you|would you like)\b"#, options: [.regularExpression, .caseInsensitive]) == nil {
                         next.append(value.trimmingCharacters(in: CharacterSet(charactersIn: "\"\u{201C}\u{201D}")))
                     }
                 case "QUOTE:":
@@ -612,7 +612,7 @@ final class ChatStore: ObservableObject {
                 let asked = chat.messages.last { $0.role == .you }?.text ?? ""
                 if findings == nil, !context.notes.isEmpty, let question = reply.readAll ?? (reply.lookUp == nil && reply.onlyPromises ? asked : nil) {
                     startOver(id)
-                    (findings, read) = try await readEverything(for: question == asked ? asked : "\(asked)\n(\(question))", context: context, ai: ai, chat: id)
+                    (findings, read) = try await readEverything(for: question == asked ? asked : "\(asked)\n(\(question))", times: asked, context: context, ai: ai, chat: id)
                     continue
                 }
                 if let query = reply.lookUp, canLookUp {
@@ -652,8 +652,9 @@ final class ChatStore: ObservableObject {
     }
 
     /// Goes through every note in parts, a few at a time, and gathers what each part has to say about the question.
-    private func readEverything(for question: String, context: ChatContext, ai: CloudAI, chat id: UUID) async throws -> (String, Int) {
-        let parts = await Task.detached(priority: .userInitiated) { context.parts(for: question) }.value
+    /// Only your own words (`times`) can narrow it to a month or a year, never how the AI puts it.
+    private func readEverything(for question: String, times: String, context: ChatContext, ai: CloudAI, chat id: UUID) async throws -> (String, Int) {
+        let parts = await Task.detached(priority: .userInitiated) { context.parts(for: times) }.value
         let total = parts.reduce(0) { $0 + $1.count }
         var found: [Int: String] = [:], done = 0, missed = 0
         var problem: Error?
