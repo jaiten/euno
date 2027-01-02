@@ -1,21 +1,23 @@
 import AVFoundation
 import Foundation
+import Observation
 import SwiftUI
 
-@MainActor
-final class LibraryStore: ObservableObject {
+/// Observed piece by piece: a screen redraws only when something it actually shows changes.
+@MainActor @Observable
+final class LibraryStore {
     /// The app's library, shared with the background tasks that run while the app is closed.
     static let app = LibraryStore()
-    @Published var notes: [VoiceNote] = [] { didSet { gathered = nil } }
+    var notes: [VoiceNote] = [] { didSet { gathered = nil } }
     /// Everyone in the notes, worked out once and again only when a note or a correction changes.
-    private var gathered: [Person]?
-    @Published var message: String?
+    @ObservationIgnored private var gathered: [Person]?
+    var message: String?
     /// Why the AI couldn't write the last reflection. Shown as a small warning icon, not a banner.
-    @Published var aiProblem: String?
-    @Published var importing = false
-    @Published var processing = false
-    @Published var progress = ""
-    @Published var paused = false
+    var aiProblem: String?
+    var importing = false
+    var processing = false
+    var progress = ""
+    var paused = false
     /// You tapped Pause: analysis waits for "Analyze now" instead of resuming on its own.
     var pausedByYou = false
     /// Picks the queue back up (after a relaunch or a trip to the background) unless you paused it.
@@ -27,27 +29,27 @@ final class LibraryStore: ObservableObject {
         await processQueue()
     }
     /// What the companion has learned about the person; see Memory.swift.
-    @Published private(set) var memories: [Memory] = []
+    private(set) var memories: [Memory] = []
     /// Quick daily check-ins, newest last.
-    @Published private(set) var checkIns: [CheckIn] = []
+    private(set) var checkIns: [CheckIn] = []
     /// Your corrections to People: names, relationships, merges, removals.
-    @Published var peopleEdits = PeopleEdits() { didSet { gathered = nil } }
+    var peopleEdits = PeopleEdits() { didSet { gathered = nil } }
     /// Afterword AI's short read on each person, by person key.
-    @Published var personSummaries: [String: PersonSummary] = [:]
-    @Published var summarizingPeople: Set<String> = []
+    var personSummaries: [String: PersonSummary] = [:]
+    var summarizingPeople: Set<String> = []
     /// What Afterword noticed across your notes.
-    @Published var patterns = PatternBook()
-    @Published var findingPatterns = false
-    @Published var patternsFailedAt: Date?
+    var patterns = PatternBook()
+    var findingPatterns = false
+    var patternsFailedAt: Date?
     /// Whether the companion adds new memories after reflecting. Existing ones are still used.
-    @Published var learningEnabled = true { didSet { saveMemories() } }
+    var learningEnabled = true { didSet { saveMemories() } }
     /// Send each recording (made small) with its transcript, so Afterword AI can hear how you sounded. Off by default.
-    @Published var hearVoice = UserDefaults.standard.bool(forKey: "hearVoice") {
+    var hearVoice = UserDefaults.standard.bool(forKey: "hearVoice") {
         didSet { UserDefaults.standard.set(hearVoice, forKey: "hearVoice") }
     }
     /// The cloud model to use; `.none` reads Settings. Tests inject one along with a mock session.
-    var companionCloud: CloudAI.Configuration?? = .none
-    var companionSession: URLSession = .shared
+    @ObservationIgnored var companionCloud: CloudAI.Configuration?? = .none
+    @ObservationIgnored var companionSession: URLSession = .shared
     /// The calendar week holding today. Every week summary, on Home and in History, is keyed to calendar weeks,
     /// so the same week always has one story.
     var currentWeek: Period { Period.all(.week, from: Date()).last ?? Period(scope: .week, start: Date(), end: Date()) }
@@ -66,7 +68,7 @@ final class LibraryStore: ObservableObject {
         await refreshOverview(for: currentWeek, force: force)
     }
 
-    private var fillingWeeks = false
+    @ObservationIgnored private var fillingWeeks = false
     /// Writes the summary for every week on Home that doesn't have one yet (or whose notes changed), newest first,
     /// one at a time. Runs alongside the note backlog rather than waiting for it, and stops when the AI says no.
     func fillWeekSummaries() async {
@@ -108,15 +110,15 @@ final class LibraryStore: ObservableObject {
 
     // MARK: Looking back over a week or month
 
-    @Published private(set) var periodOverviews: [String: WeekOverview] = [:]
-    @Published private(set) var periodsLoading: Set<String> = []
+    private(set) var periodOverviews: [String: WeekOverview] = [:]
+    private(set) var periodsLoading: Set<String> = []
 
     func entries(in period: Period) -> (notes: [VoiceNote], checkIns: [CheckIn]) {
         (notes.filter { period.contains($0.recordedAt) }.sorted { $0.recordedAt < $1.recordedAt },
          checkIns.filter { period.contains($0.date) }.sorted { $0.date < $1.date })
     }
 
-    private(set) var overviewFailedAt: [String: Date] = [:]
+    @ObservationIgnored private(set) var overviewFailedAt: [String: Date] = [:]
     static let overviewRetryAfter: TimeInterval = 10 * 60
 
     /// Writes (or rewrites, when its notes changed) the overview for a past or current week or month.
@@ -166,7 +168,7 @@ final class LibraryStore: ObservableObject {
     let root: URL
     let audioDirectory: URL
     private let speech = SpeechService()
-    private var canSave = true
+    @ObservationIgnored private var canSave = true
 
     /// Start processing as soon as new recordings arrive. Off in tests.
     let autoProcess: Bool
@@ -278,7 +280,7 @@ final class LibraryStore: ObservableObject {
     }
 
     /// The library was there but couldn't be read, usually because iOS woke the app before the phone was unlocked.
-    private(set) var couldNotOpen = false
+    @ObservationIgnored private(set) var couldNotOpen = false
     /// Tries again once the app is in front of you.
     func reopenIfNeeded() async {
         guard loaded, couldNotOpen else { return }
@@ -288,7 +290,7 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Whether the library has been read from disk yet.
-    @Published private(set) var loaded = false
+    private(set) var loaded = false
     /// Waits until the library is in. Anything that reads or changes notes at launch starts here.
     func untilLoaded() async {
         while !loaded { try? await Task.sleep(for: .milliseconds(20)) }
@@ -426,9 +428,9 @@ final class LibraryStore: ObservableObject {
     let soundPrints = SoundPrints()
 
     /// Older notes are being listened to again for their word times.
-    var retiming = false
+    @ObservationIgnored var retiming = false
 
-    @Published private(set) var compacting = false
+    private(set) var compacting = false
     /// Once a note has been transcribed and measured, its audio is re-encoded at voice quality so 800 imports
     /// don't take gigabytes. It doesn't wait for the AI: that can be days behind on the free allowance.
     func compactAudioIfNeeded() async {
@@ -539,7 +541,7 @@ final class LibraryStore: ObservableObject {
         return insight
     }
 
-    @Published private(set) var detailing: Set<UUID> = []
+    private(set) var detailing: Set<UUID> = []
     /// The takeaway, key points and quotes for one note, written once its reflection exists.
     func addDetails(_ id: UUID) async {
         guard !detailing.contains(id), let note = notes.first(where: { $0.id == id }),
@@ -556,7 +558,7 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
-    private var backfillingDetails = false
+    @ObservationIgnored private var backfillingDetails = false
     /// Notes reflected on before details existed get them, newest first, a few at a time between other work.
     func addDetailsIfNeeded(limit: Int = 25) async {
         await untilLoaded()
@@ -592,8 +594,8 @@ final class LibraryStore: ObservableObject {
         if !trimmed.isEmpty { Task { await processQueue() } }
     }
 
-    private var consolidating = false
-    private var factsAfterMerge = 0
+    @ObservationIgnored private var consolidating = false
+    @ObservationIgnored private var factsAfterMerge = 0
     private func consolidateMemoriesIfNeeded() async {
         // Only lasting facts are merged; situations expire on their own and keep their dates.
         let learned = memories.filter { !$0.addedByYou && !$0.isSituation }
@@ -811,7 +813,7 @@ final class LibraryStore: ObservableObject {
         return files
     }
 
-    private var drainRequested = false
+    @ObservationIgnored private var drainRequested = false
     private let inboxes: [URL]?
 
     /// Imports everything waiting in the inboxes. Safe to call at any time: a request that
@@ -841,8 +843,8 @@ final class LibraryStore: ObservableObject {
     /// A recording made in Afterword. It goes through the inbox like a share, so it is imported even
     /// if another import is running, then analysed automatically.
     /// Questions recordings were made to answer, by file name, until they're imported.
-    private var pendingPrompts: [String: (prompt: String?, replyTo: UUID?)] = [:]
-    private var quietImport = false
+    @ObservationIgnored private var pendingPrompts: [String: (prompt: String?, replyTo: UUID?)] = [:]
+    @ObservationIgnored private var quietImport = false
 
     func addRecording(_ url: URL, prompt: String? = nil, replyTo: UUID? = nil) async {
         if prompt != nil || replyTo != nil { pendingPrompts[url.lastPathComponent] = (prompt, replyTo) }
@@ -888,7 +890,7 @@ final class LibraryStore: ObservableObject {
     }
 
     /// When Afterword AI last gave up on deepening simple reflections; it waits a while before trying again.
-    private(set) var lastDeepenFailure: Date?
+    @ObservationIgnored private(set) var lastDeepenFailure: Date?
     static let deepenRetryAfter: TimeInterval = 15 * 60
     /// Notes that only got a simple word-based reading (the AI was busy or offline) get another go on their own.
     func deepenIfNeeded() async {
@@ -968,7 +970,7 @@ final class LibraryStore: ObservableObject {
     }
     /// True while iOS gives Afterword time with the app closed. Only the AI's work happens then:
     /// transcribing on the phone waits until the app is open again.
-    @Published var inBackground = false
+    var inBackground = false
 
     /// Everything Afterword AI still has to do, done while iOS allows: the queue, simple readings,
     /// details for older notes, and week summaries. Stops when `paused` is set (iOS taking the time back).
@@ -1001,7 +1003,7 @@ final class LibraryStore: ObservableObject {
     /// How many notes the AI reads at once. Requests are paced to the free tier's per-minute limit
     /// (see `AIProvider.minimumInterval`); six notes keep that pace full without each one taking longer.
     static let analysesAtOnce = 6
-    @Published var reflecting: Set<UUID> = []
+    var reflecting: Set<UUID> = []
     /// Generate (or regenerate) the companion's reflection for one note on request.
     func reflect(_ id: UUID) async {
         guard let note = notes.first(where: { $0.id == id }), note.hasWords, !reflecting.contains(id) else { return }
@@ -1015,6 +1017,8 @@ final class LibraryStore: ObservableObject {
 
     /// Everyone the notes mention, most-mentioned first.
     var people: [Person] {
+        // Read even when the answer is ready, so a screen showing people hears about the next change.
+        _ = notes; _ = peopleEdits
         if let gathered { return gathered }
         let found = Person.gather(from: notes, edits: peopleEdits)
         gathered = found
@@ -1029,10 +1033,13 @@ final class LibraryStore: ObservableObject {
             + (names.isEmpty ? [] : ["Names of people in earlier notes, as they're spelled: " + names.joined(separator: ", ")])
     }
 
+    /// The day weeks start on changed: everything drawn from the notes is worked out again.
+    func redrawEverything() { notes = notes }
+
     /// Follow-ups to a note, oldest first.
     func replies(to id: UUID) -> [VoiceNote] { notes.filter { $0.replyTo == id }.sorted { $0.recordedAt < $1.recordedAt } }
 
-    @Published private(set) var findingPeople = false
+    private(set) var findingPeople = false
     /// Notes reflected on before Afterword kept track of people get them looked for once.
     func findPeopleIfNeeded() async {
         guard !findingPeople, !processing else { return }
@@ -1050,7 +1057,7 @@ final class LibraryStore: ObservableObject {
         save()
     }
 
-    private var naming = false
+    @ObservationIgnored private var naming = false
     /// Gives notes still called "Recording …" a real heading, once, for notes reflected on before titles existed.
     func nameNotesIfNeeded() async {
         guard !naming, !processing else { return }
@@ -1110,7 +1117,7 @@ final class LibraryStore: ObservableObject {
     // MARK: Recently deleted
 
     /// Deleted notes, kept with their audio for 30 days so a delete can be undone.
-    @Published private(set) var trash: [VoiceNote] = []
+    private(set) var trash: [VoiceNote] = []
     static let keepDeletedFor: TimeInterval = 30 * 86_400
 
     /// Moves a note to Recently deleted. What Afterword AI learned from it is forgotten now.

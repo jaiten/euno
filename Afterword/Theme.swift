@@ -154,6 +154,33 @@ struct PrimaryButtonStyle: ButtonStyle {
     }
 }
 
+/// More of something, opening beneath what's already there. Its height is worked out for every frame, so a card in a list
+/// grows with it and nothing above it moves. (Adding the words all at once has iOS resize the card first and slide
+/// everything in it back into place.)
+struct Unfold<Content: View>: View {
+    let open: Bool
+    @ViewBuilder var content: Content
+    var body: some View {
+        Slice(amount: open ? 1 : 0) { content }
+            .clipped()
+            .opacity(open ? 1 : 0)
+            .allowsHitTesting(open)
+            .accessibilityHidden(!open)
+    }
+
+    private struct Slice: Layout {
+        var amount: CGFloat
+        var animatableData: CGFloat { get { amount } set { amount = newValue } }
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let full = subviews.first?.sizeThatFits(.init(width: proposal.width, height: nil)) ?? .zero
+            return CGSize(width: full.width, height: max(0, full.height * amount))
+        }
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews.first?.place(at: bounds.origin, proposal: .init(width: bounds.width, height: nil))
+        }
+    }
+}
+
 /// A row that opens in place, with the same quiet arrow as every other row.
 struct QuietDisclosure: DisclosureGroupStyle {
     func makeBody(configuration: Configuration) -> some View {

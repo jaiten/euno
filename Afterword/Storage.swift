@@ -77,7 +77,7 @@ struct StorageUse: Equatable {
 
 /// Settings → Storage: the total, what it's made of, and the longest recordings, any of which can be kept as words only.
 struct StorageView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @StateObject private var player = AudioPlayer()
     @State private var use: StorageUse?
     @State private var sizes: [UUID: Int] = [:]

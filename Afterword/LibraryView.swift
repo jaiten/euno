@@ -2,9 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @EnvironmentObject private var nav: Navigator
-    @Environment(\.scenePhase) private var phase
     @State private var query = ""
     /// Search results, worked out once you pause typing rather than on every key and every redraw.
     @State private var hits: [NoteSearch.Hit] = []
@@ -33,8 +32,6 @@ struct LibraryView: View {
         library.notes.filter { moodFilter == nil || FeelingArea.of($0) == moodFilter }
             .sorted { $0.recordedAt > $1.recordedAt }
     }
-    private var queued: Int { library.notes.filter { $0.status == .queued }.count }
-    private var busy: Bool { library.importing || library.processing || library.overviewLoading || !library.reflecting.isEmpty || !library.detailing.isEmpty }
 
     /// Notes on screen, for the date scrubber. Only the scrubber reads it, so scrolling doesn't redraw Home.
     @State private var onScreen = OnScreen()
@@ -183,31 +180,8 @@ struct LibraryView: View {
     /// What Home keeps going while it's open, and what the tab bar asks of it.
     private func upkeep(_ content: some View) -> some View {
         content
-            .task(id: library.message) {
-                // Notices clear themselves; nothing at the top of the list waits to be dismissed.
-                guard library.message != nil else { return }
-                try? await Task.sleep(for: .seconds(5))
-                if !Task.isCancelled { withAnimation { library.message = nil } }
-            }
+            .modifier(HomeUpkeep())
             .sheet(isPresented: $showProgress) { ProgressDetailView() }
-            .task(id: "\(library.weekFingerprint)|\(library.processing)") {
-                // In its own task: this re-runs whenever analysis starts or stops, and that must not cancel
-                // work already under way (it used to, turning AI readings into simple ones). Each step guards
-                // against running twice.
-                await Task {
-                    library.purge(); await library.refreshWeekOverview(); await library.deepenIfNeeded(); await library.nameNotesIfNeeded()
-                    await library.addDetailsIfNeeded(); await library.fillWeekSummaries(); await library.findPatternsIfNeeded()
-                }.value
-            }
-            // On its own, not behind the AI's backlog: tidying up and shrinking recordings needs no AI.
-            .task(id: "\(library.shrinkable)|\(library.reflecting.count)") { await Task { await library.compactAudioIfNeeded() }.value }
-            // Last in line: only while the app is open with nothing else going on.
-            .task(id: "\(library.untimed > 0)|\(library.processing)|\(library.importing)|\(phase == .active)") {
-                guard phase == .active, library.untimed > 0, !library.processing, Retiming.available else { return }
-                try? await Task.sleep(for: .seconds(4))
-                guard !Task.isCancelled else { return }
-                await Task { await library.retimeNotes() }.value
-            }
             .onChange(of: nav.closeAll) { bringingIn = false; openWeek = nil; showProgress = false; importer = false; showActivity = false }
             // Tapping Notes again: back from a note, then to the top, then into search, all from the bottom of the screen.
             .onChange(of: nav.again) {
@@ -243,21 +217,7 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var barButtons: some View {
-        if busy || queued > 0 {
-            Button { showActivity = true } label: {
-                Group {
-                    if busy { ProgressView().controlSize(.small) }
-                    else { Image(systemName: "waveform.badge.magnifyingglass") }
-                }
-                .frame(width: 40, height: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(busy ? "Working: show what's in progress" : "\(queued) waiting to be analyzed")
-            .popover(isPresented: $showActivity) {
-                ActivityView { showActivity = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showProgress = true } }
-                    .presentationCompactAdaptation(.popover)
-            }
-        }
+        ActivityButton(showActivity: $showActivity, showProgress: $showProgress)
         if library.aiProblem != nil {
             barButton("exclamationmark.triangle.fill", "AI reflection didn't work") { showAIProblem = true }.foregroundStyle(Theme.warning)
         }
@@ -462,6 +422,66 @@ struct LibraryGroup: Identifiable {
     }
 }
 
+/// What Home keeps going while it's open. Apart from the page itself, because these watch the work in progress: every step
+/// of it would otherwise have the whole list of notes worked out again.
+private struct HomeUpkeep: ViewModifier {
+    @Environment(LibraryStore.self) private var library
+    @Environment(\.scenePhase) private var phase
+    func body(content: Content) -> some View {
+        content
+            .task(id: library.message) {
+                // Notices clear themselves; nothing at the top of the list waits to be dismissed.
+                guard library.message != nil else { return }
+                try? await Task.sleep(for: .seconds(5))
+                if !Task.isCancelled { withAnimation { library.message = nil } }
+            }
+            .task(id: "\(library.weekFingerprint)|\(library.processing)") {
+                // In its own task: this re-runs whenever analysis starts or stops, and that must not cancel
+                // work already under way (it used to, turning AI readings into simple ones). Each step guards
+                // against running twice.
+                await Task {
+                    library.purge(); await library.refreshWeekOverview(); await library.deepenIfNeeded(); await library.nameNotesIfNeeded()
+                    await library.addDetailsIfNeeded(); await library.fillWeekSummaries(); await library.findPatternsIfNeeded()
+                }.value
+            }
+            // On its own, not behind the AI's backlog: tidying up and shrinking recordings needs no AI.
+            .task(id: "\(library.shrinkable)|\(library.reflecting.count)") { await Task { await library.compactAudioIfNeeded() }.value }
+            // Last in line: only while the app is open with nothing else going on.
+            .task(id: "\(library.untimed > 0)|\(library.processing)|\(library.importing)|\(phase == .active)") {
+                guard phase == .active, library.untimed > 0, !library.processing, Retiming.available else { return }
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled else { return }
+                await Task { await library.retimeNotes() }.value
+            }
+    }
+}
+
+/// The spinner in the search bar while something is going on, or the sign that notes are waiting.
+private struct ActivityButton: View {
+    @Environment(LibraryStore.self) private var library
+    @Binding var showActivity: Bool
+    @Binding var showProgress: Bool
+    private var queued: Int { library.notes.filter { $0.status == .queued }.count }
+    private var busy: Bool { library.importing || library.processing || library.overviewLoading || !library.reflecting.isEmpty || !library.detailing.isEmpty }
+    var body: some View {
+        if busy || queued > 0 {
+            Button { showActivity = true } label: {
+                Group {
+                    if busy { ProgressView().controlSize(.small) }
+                    else { Image(systemName: "waveform.badge.magnifyingglass") }
+                }
+                .frame(width: 40, height: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(busy ? "Working: show what's in progress" : "\(queued) waiting to be analyzed")
+            .popover(isPresented: $showActivity) {
+                ActivityView { showActivity = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showProgress = true } }
+                    .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+}
+
 struct NoteRow: View {
     let note: VoiceNote
     @Environment(\.dynamicTypeSize) private var size
@@ -570,7 +590,7 @@ extension Mood {
 
 /// Explains why the AI couldn't reflect, behind the small warning icon in the toolbar.
 struct AIProblemAlert: ViewModifier {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @Binding var isPresented: Bool
     func body(content: Content) -> some View {
         content.alert("AI reflection didn’t work", isPresented: $isPresented) {
@@ -585,7 +605,7 @@ struct AIProblemAlert: ViewModifier {
 /// Whether the AI has reflected on a note: lit sparkles when it has, an orange warning when it tried and
 /// failed, and faint sparkles when the note only has a simple word-choice suggestion so far.
 struct AIStatusIcon: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     let note: VoiceNote
     var body: some View {
         if note.status == .processing || library.reflecting.contains(note.id) {
@@ -610,7 +630,7 @@ struct AIStatusIcon: View {
 
 /// What Afterword is doing right now, behind the spinner in the top bar.
 struct ActivityView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     var onMore: () -> Void = {}
     private var queued: Int { library.notes.filter { $0.status == .queued }.count }
     private func title(_ id: UUID) -> String { library.notes.first { $0.id == id }?.title ?? "A note" }

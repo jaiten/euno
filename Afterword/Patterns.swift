@@ -203,7 +203,7 @@ extension LibraryStore {
 
 /// The You tab: what Afterword noticed about you, then the pages about you, then settings.
 struct YouView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @EnvironmentObject private var nav: Navigator
     @ObservedObject private var health = HealthSync.shared
     @State private var path = NavigationPath()
@@ -318,7 +318,7 @@ struct YouView: View {
 /// A pattern in a list. Swipe left to put it away, right to say it's wrong.
 struct PatternRow: View {
     let pattern: Pattern
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     var body: some View {
         let hidden = library.patterns.isHidden(pattern)
         NavigationLink(value: pattern) {
@@ -342,7 +342,7 @@ struct PatternRow: View {
 
 /// Every pattern, with the ones you took off the You page underneath.
 struct PatternsView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     var body: some View {
         let open = library.patterns.open, away = library.patterns.away
         CardList {
@@ -361,7 +361,7 @@ struct PatternsView: View {
 /// One pattern: what it is, what to do with it, and the notes it came from.
 struct PatternView: View {
     let pattern: Pattern
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @EnvironmentObject private var nav: Navigator
     @Environment(\.dismiss) private var dismiss
 

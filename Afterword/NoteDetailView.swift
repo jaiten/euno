@@ -129,7 +129,7 @@ struct NoteDetailView: View {
     let id: UUID
     /// The search match that opened this note, shown at the top with a way to play from that moment.
     var match: NoteSearch.Hit? = nil
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @StateObject private var player = AudioPlayer()
@@ -429,24 +429,28 @@ struct NoteDetailView: View {
             if isReflecting {
                 HStack(spacing: 10) { ProgressView(); Text("Reflecting…").foregroundStyle(.secondary) }
             } else if let insight = note.insight, !insight.summary.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 0) {
                     Text(insight.summary).font(.system(.title3, design: .serif, weight: .regular))
                         .fixedSize(horizontal: false, vertical: true)
-                    if showRetelling, let story = insight.story {
-                        Text(story).font(.body).foregroundStyle(Theme.ink2)
-                            .lineSpacing(3)
-                            .fixedSize(horizontal: false, vertical: true)
+                    if let story = insight.story {
+                        Unfold(open: showRetelling) {
+                            Text(story).font(.body).foregroundStyle(Theme.ink2)
+                                .lineSpacing(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, 10)
+                        }
                     }
                     if insight.story != nil || insight.fallbackReason != nil {
                         HStack {
                             if insight.story != nil {
-                                Button(showRetelling ? "Less" : "More") { withAnimation(.snappy) { showRetelling.toggle() } }
-                                    .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
-                            }
-                            Spacer()
+                                Button { withAnimation(.snappy) { showRetelling.toggle() } } label: {
+                                    Text(showRetelling ? "Less" : "More").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.accent)
+                                        .padding(.top, 10).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                                }
+                            } else { Spacer() }
                             if let reason = insight.fallbackReason {
                                 Button { aiProblem = reason } label: {
-                                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
+                                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning).padding(.top, 10)
                                 }
                                 .accessibilityLabel("AI reflection didn't work")
                             }
@@ -545,7 +549,7 @@ struct NoteDetailView: View {
         let open = openTopics.contains(thread.topic)
         let time = thread.quote.flatMap { QuoteFinder.time(of: $0, in: note.segments) }
         let canOpen = !thread.more.isEmpty || thread.quote != nil || !intentions.isEmpty
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.snappy) { if open { openTopics.remove(thread.topic) } else { openTopics.insert(thread.topic) } }
             } label: {
@@ -571,13 +575,16 @@ struct NoteDetailView: View {
             .buttonStyle(.plain)
             .disabled(!canOpen)
             .accessibilityHint(canOpen ? (open ? "Closes the details" : "Opens the details") : "")
-            if open {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(thread.more, id: \.self) { bullet($0) }
-                    if let quote = thread.quote { quoteButton(quote, note: note, showTime: false) }
-                    ForEach(intentions, id: \.self) { intentionLine($0) }
+            if canOpen {
+                Unfold(open: open) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(thread.more, id: \.self) { bullet($0) }
+                        if let quote = thread.quote { quoteButton(quote, note: note, showTime: false) }
+                        ForEach(intentions, id: \.self) { intentionLine($0) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 10)
                 }
-                .transition(.opacity)
             }
         }
         .padding(.vertical, 4)

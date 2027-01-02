@@ -2,7 +2,7 @@ import SwiftUI
 
 /// What Afterword remembers about you, on one page: add a line, change one where it stands, swipe to forget it.
 struct AISettingsView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @State private var newMemory = ""
     @State private var confirmForget = false
     @FocusState private var adding: Bool
@@ -23,6 +23,7 @@ struct AISettingsView: View {
             if !lately.isEmpty { list(lately, "Lately", dated: true) }
             if !lasting.isEmpty { list(lasting, "Lasting", dated: false) }
             Section {
+                @Bindable var library = library
                 Toggle("Learn from my notes", isOn: $library.learningEnabled)
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("Hear my voice", isOn: $library.hearVoice)

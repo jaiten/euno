@@ -106,6 +106,27 @@ extension PersonMention {
 
     static func couldBeWished(_ name: String) -> Bool { name.split { !$0.isLetter }.last.map { wished[String($0)] != nil } ?? false }
 
+    /// Looking through a transcript is the slow part, and its answer never changes until the words do.
+    private static let answers = Answers()
+    private final class Answers: @unchecked Sendable {
+        private var known: [Int: Bool] = [:]
+        private let lock = NSLock()
+        func answer(_ key: Int, _ work: () -> Bool) -> Bool {
+            lock.lock(); let have = known[key]; lock.unlock()
+            if let have { return have }
+            let found = work()
+            lock.lock(); known[key] = found; lock.unlock()
+            return found
+        }
+    }
+    static func isMeant(_ name: String, in note: VoiceNote) -> Bool {
+        guard couldBeWished(name) else { return isMeant(name, in: "") }
+        var hasher = Hasher()
+        hasher.combine(name)
+        for segment in note.segments { hasher.combine(segment.text) }
+        return answers.answer(hasher.finalize()) { isMeant(name, in: note.transcript) }
+    }
+
     /// Whether a role is someone they have rather than someone they'd like: it has to be "my girlfriend" somewhere in the note.
     /// Names, and roles nobody wishes for, always count.
     static func isMeant(_ name: String, in transcript: String) -> Bool {

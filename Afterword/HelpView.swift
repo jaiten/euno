@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Where your words go, in three lines, then short answers a tap away.
 struct HelpView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     static var version: String {
         let info = Bundle.main.infoDictionary
         return "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"

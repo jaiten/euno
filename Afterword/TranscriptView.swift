@@ -61,7 +61,7 @@ struct TranscriptParagraph: Identifiable, Equatable {
 struct TranscriptView: View {
     let id: UUID
     @ObservedObject var player: AudioPlayer
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @State private var editing = false
     @State private var paragraphs: [TranscriptParagraph] = []
 
@@ -163,7 +163,7 @@ struct TranscriptView: View {
 struct TranscriptEditor: View {
     let id: UUID
     let initial: String
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
     @FocusState private var focused: Bool

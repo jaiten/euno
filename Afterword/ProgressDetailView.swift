@@ -3,7 +3,7 @@ import SwiftUI
 /// Where the AI stands: a tick when everything's read, only the notes that need you, and today's requests.
 struct ProgressDetailView: View {
     var embedded = false
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var showAll = false
 

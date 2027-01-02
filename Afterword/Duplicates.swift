@@ -63,7 +63,7 @@ enum NotDuplicates {
 
 /// Settings → Duplicates: both copies side by side, which one stays, and either one to play before you decide.
 struct DuplicatesView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @StateObject private var player = AudioPlayer()
     @State private var groups: [DuplicateGroup]?
     @State private var progress = 0.0

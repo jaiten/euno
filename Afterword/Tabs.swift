@@ -78,7 +78,7 @@ final class Navigator: ObservableObject {
 /// The app's four tabs. Each stays alive once opened, so it's where you left it.
 struct RootView: View {
     @StateObject private var nav = Navigator.shared
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @ObservedObject private var reminder = CheckInReminder.shared
     @State private var opened: Set<Navigator.Tab> = [.notes]
     @Namespace private var zoom

@@ -6,7 +6,7 @@ struct ComparePeople: View {
     let ids: [String]
     /// Called once they're merged, or you say they're different people.
     let decided: () -> Void
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var size
     @State private var overviewsOpen = false
     @State private var mentionsOpen = false
@@ -261,7 +261,7 @@ private struct Mention: View {
 /// Goes through every pair that might be one person, one after another. Swipe to skip one or go back to it.
 struct DoublesReview: View {
     let pairs: [[String]]
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var index: Int
     @State private var forward = true
@@ -341,7 +341,7 @@ extension PeopleEdits {
 /// Pick the other names that are really this person ("Mum", "Mom", "Linda"), then compare them before merging.
 struct PersonMerge: View {
     let person: Person
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var chosen: [String] = []
     @State private var search = ""

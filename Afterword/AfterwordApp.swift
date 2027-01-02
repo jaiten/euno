@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct AfterwordApp: App {
-    @StateObject private var library = LibraryStore.app
+    @State private var library = LibraryStore.app
     @Environment(\.scenePhase) private var phase
     init() {
         Theme.applyAppearance()
@@ -12,7 +12,7 @@ struct AfterwordApp: App {
     }
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(library)
+            RootView().environment(library)
                 .tint(Theme.ink)
                 .task { await StorageUse.cleanUp(library); await library.drainInbox(); await library.resumeIfNeeded() }
                 // Share sheet → Afterword: iOS opens the app with the recording.

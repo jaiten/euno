@@ -188,7 +188,7 @@ struct GeneratedWeek {
 /// The top of Home: one card per week, swipe back through earlier weeks. Each card is the same
 /// summary History shows for that week; tapping it opens the week in detail.
 struct WeekCarousel: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     var onOpen: (Period) -> Void
     /// Every card's height, which grows with the text size so four lines always fit.
     @ScaledMetric(relativeTo: .title3) private var height = WeekCard.height
@@ -224,7 +224,7 @@ struct WeekCard: View {
     static let height: CGFloat = 164
     let period: Period
     var open: () -> Void
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
 
     var body: some View {
         let overview = library.periodOverviews[period.id]
@@ -277,7 +277,7 @@ struct WeekCard: View {
 struct PeriodDetailView: View {
     let period: Period
     var onQuestion: (String) -> Void
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var editing: CheckIn?
     @State private var reading = false

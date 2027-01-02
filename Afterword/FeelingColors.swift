@@ -22,14 +22,17 @@ enum FeelingColor {
         "settled": .lowPleasant, "hopeful": .highPleasant, "at peace": .lowPleasant, "light": .lowPleasant,
     ]
 
+    /// Every known word, looked up in one step: this is asked for every feeling in every row.
+    private static let known: [String: FeelingArea] = extra.merging(
+        FeelingArea.allCases.flatMap { area in area.words.map { ($0, area) } }.reversed(), uniquingKeysWith: { $1 })
+
     /// Which kind of feeling a word is, or nil if unknown.
     static func area(of feeling: String) -> FeelingArea? {
         let word = feeling.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if let area = FeelingArea.allCases.first(where: { $0.words.contains(word) }) { return area }
-        if let area = extra[word] { return area }
+        if let area = known[word] { return area }
         // "a bit anxious", "really tired": match on any known word inside.
         for part in word.split(separator: " ").reversed() {
-            if let area = FeelingArea.allCases.first(where: { $0.words.contains(String(part)) }) ?? extra[String(part)] { return area }
+            if let area = known[String(part)] { return area }
         }
         return nil
     }

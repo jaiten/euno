@@ -20,7 +20,7 @@ struct NameMatches: View {
     let editing: [String]
     /// Nil where the page has its own button for it.
     var merge: ((Person) -> Void)? = nil
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
 
     var body: some View {
         let exact = library.person(called: draft, besides: editing)
@@ -47,7 +47,7 @@ struct PersonNameField: View {
     let person: Person
     /// A name you finished typing that someone else already has. The page asks what to do with it.
     @Binding var collision: String?
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @State private var draft = ""
     @FocusState private var focused: Bool
 
@@ -90,7 +90,7 @@ struct NameSheet: View {
     let start: String
     /// Called when people were merged.
     let merged: () -> Void
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
     @FocusState private var focused: Bool

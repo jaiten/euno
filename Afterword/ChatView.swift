@@ -14,7 +14,7 @@ private extension View {
 /// Your chats are in a sidebar: swipe right anywhere, or tap the button at the top left.
 struct ChatView: View {
     @StateObject private var store = ChatStore.app
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @EnvironmentObject private var nav: Navigator
     @Environment(\.scenePhase) private var phase
     @StateObject private var voice = SpokenMessage()
@@ -369,7 +369,7 @@ private struct MessageView: View {
     let store: ChatStore
     let player: AudioPlayer
     let reword: () -> Void
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     /// Whether the notes are laid out; nil until you choose, when they are only if you asked to see them.
     @State private var opened: Bool?
     private var open: Bool { opened ?? (message.showNotes == true) }

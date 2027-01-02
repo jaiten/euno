@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Settings: one line each, with what it's set to on the right.
 struct SettingsView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @ObservedObject private var health = HealthSync.shared
     // Redraws the Reminders row when one is turned on.
     @ObservedObject private var reminder = CheckInReminder.shared
@@ -29,7 +29,7 @@ struct SettingsView: View {
                     ForEach([2, 1, 7], id: \.self) { Text(WeekStart.dayName($0)).tag($0) }
                 } label: { row("Week starts", "calendar") }
                 .tint(Theme.ink2)
-                .onChange(of: weekStart) { _, _ in library.objectWillChange.send() }
+                .onChange(of: weekStart) { _, _ in library.redrawEverything() }
                 Picker(selection: $answers) {
                     ForEach(AnswerLength.allCases) { Text($0.label).tag($0) }
                 } label: { row("Chat answers", "bubble.left") }
@@ -115,7 +115,7 @@ struct NotesExport: Transferable {
 
 /// Settings → Apple Health.
 struct HealthView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @ObservedObject fileprivate var health = HealthSync.shared
     @State private var note: String?
     @State private var sending = false
@@ -188,7 +188,7 @@ private extension HealthView {
 
 /// Notes you deleted in the last 30 days: hear one, bring it back, or delete them all for good.
 struct RecentlyDeletedView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @StateObject private var player = AudioPlayer()
     @State private var confirmEmpty = false
     @State private var purging: VoiceNote?

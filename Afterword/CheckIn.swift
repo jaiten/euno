@@ -377,7 +377,7 @@ enum CheckIns {
 
 /// A check-in on one screen: drag to how you feel, tap a word or two, slide what else you want to say, done.
 struct CheckInView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var checkIn: CheckIn
     @State private var spot: FeelingSpot
@@ -673,7 +673,7 @@ struct CheckInTrendsView: View {
         var id: Int { rawValue }
         var label: String { self == .year ? "Year" : "\(rawValue) days" }
     }
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @State private var span: Span = .month
     @State private var open: CheckIn.Measure?
 
@@ -815,7 +815,7 @@ struct RemindersView: View {
 }
 
 struct CheckInListView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @State private var editing: CheckIn?
     var body: some View {
         CardList {

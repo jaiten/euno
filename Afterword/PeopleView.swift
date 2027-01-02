@@ -23,7 +23,7 @@ struct Person: Identifiable, Equatable {
     var shares: [AreaShare] = []
 
     static func gather(from notes: [VoiceNote], edits: PeopleEdits = .init()) -> [Person] {
-        struct Tally { var names: [String: Int] = [:]; var relations: [String: Int] = [:]; var notes: [VoiceNote] = []; var feelings: [String: Int] = [:] }
+        struct Tally { var names: [String: Int] = [:]; var relations: [String: Int] = [:]; var notes: [Int] = []; var feelings: [String: Int] = [:] }
         var tallies: [String: Tally] = [:]
         // The same names come up again and again, so each is judged once.
         var vague: [String: Bool] = [:]
@@ -33,25 +33,24 @@ struct Person: Identifiable, Equatable {
             vague[key] = answer
             return answer
         }
-        for note in notes {
+        for (place, note) in notes.enumerated() {
             for mention in note.insight?.people ?? [] {
                 let key = edits.key(for: mention.name)
                 guard !key.isEmpty, !edits.hidden.contains(key), edits.notInNote[note.id]?.contains(key) != true,
                       !isNobody(key) else { continue }
                 // "I want a girlfriend" isn't about your girlfriend.
                 let written = mention.name.lowercased()
-                guard PersonMention.isMeant(written, in: PersonMention.couldBeWished(written) ? note.transcript : "") || (written == key && edits.touches(key)) else { continue }
-                var tally = tallies[key] ?? Tally()
-                guard !tally.notes.contains(where: { $0.id == note.id }) else { continue }
-                tally.names[mention.name, default: 0] += 1
-                if let relation = mention.relation { tally.relations[relation, default: 0] += 1 }
-                tally.notes.append(note)
-                for feeling in note.insight?.feelings ?? [] { tally.feelings[feeling.lowercased(), default: 0] += 1 }
-                tallies[key] = tally
+                guard PersonMention.isMeant(written, in: note) || (written == key && edits.touches(key)) else { continue }
+                // Changed in place: taking a tally out and putting it back copies everything in it. A note's mentions come together.
+                guard tallies[key]?.notes.last != place else { continue }
+                tallies[key, default: Tally()].notes.append(place)
+                tallies[key]?.names[mention.name, default: 0] += 1
+                if let relation = mention.relation { tallies[key]?.relations[relation, default: 0] += 1 }
+                for feeling in note.insight?.feelings ?? [] { tallies[key]?.feelings[feeling.lowercased(), default: 0] += 1 }
             }
         }
         return tallies.map { key, tally in
-            let sorted = tally.notes.sorted { $0.recordedAt > $1.recordedAt }
+            let sorted = tally.notes.map { notes[$0] }.sorted { $0.recordedAt > $1.recordedAt }
             var moods: [Mood: Int] = [:]
             for note in sorted {
                 let mood = note.mood != .unassigned ? note.mood : note.insight?.suggestedMood
@@ -110,7 +109,7 @@ struct Person: Identifiable, Equatable {
 }
 
 struct PeopleView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @State private var search = ""
     @State private var removing: Person?
     @State private var merging: Person?
@@ -223,7 +222,7 @@ private struct Suggestions: View {
     let pairs: [[String]]
     let people: [String: Person]
     let compare: (Int) -> Void
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @State private var index = 0
     @State private var asked: Int?
 
@@ -354,7 +353,7 @@ struct PersonRow: View {
 /// tapped and changed where it stands; there's no separate edit page.
 struct PersonView: View {
     let id: String
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var merging = false
     @State private var confirmRemove = false

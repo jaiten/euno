@@ -178,7 +178,7 @@ struct DayEntries {
 /// Looking back, a month at a time: every day in the colour it mostly felt like, the month's recap right under it,
 /// then its days. Swipe the calendar for another month; tap a day to see only that one.
 struct HistoryView: View {
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @EnvironmentObject private var nav: Navigator
     @ObservedObject private var health = HealthSync.shared
     /// Any moment in the month shown.
@@ -402,7 +402,7 @@ struct HistoryView: View {
 private struct MonthRecap: View {
     let period: Period
     let name: String
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -435,7 +435,7 @@ private struct MonthRecap: View {
 struct MonthPicker: View {
     let month: Date
     let choose: (Date) -> Void
-    @EnvironmentObject private var library: LibraryStore
+    @Environment(LibraryStore.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var year = Calendar.current.component(.year, from: Date())
 
